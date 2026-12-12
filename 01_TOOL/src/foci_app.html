@@ -127,6 +127,9 @@ table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text
     <div class="hint" id="stepHint"></div>
     <div class="card" id="entForm" data-stepcard="profile"></div>
     <div class="card hidden" id="leverL1" data-stepcard="L1"></div>
+    <div class="card hidden" id="leverL2" data-stepcard="L2"></div>
+    <div class="card hidden" id="leverL3" data-stepcard="L3"></div>
+    <div class="card hidden" id="leverL4" data-stepcard="L4"></div>
     <div class="card hidden" id="leverL5" data-stepcard="L5"></div>
     <div class="card hidden" id="evalView" data-stepcard="eval"></div>
     <div class="card" id="findPanel"></div>
@@ -139,7 +142,7 @@ table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text
 <script>
 'use strict';
 /* ============================================================
-   FOCI Prep Tool: application (slice S3: L1 and L5 tables, Q1 and Q2 derivations, baseline evaluation)
+   FOCI Prep Tool: application (slice S4: L1 to L5 tables, Q1 to Q4 and Q8 derivations, KMP rules, baseline evaluation)
    Helpers, record shape, storage, dialogs, settings and the
    dashboard are adapted from the SF 328 tool (sf328-ref v1.0.0,
    019e17d, MIT, same author). Comments say why, not what.
@@ -429,6 +432,14 @@ rule('DATA-05','error',A_DATA,'Citizenship or country recorded where an answer d
    follow the SF 328 tool where the design says so (country, pctEquity,
    pctVoting, kind, indirect, ...). t: cb checkbox, select, num percentage. */
 const OWNER_KINDS=['','Individual','Company','Fund','Trust','Government','Other'];
+/* Vocabularies for people and rights. CLEARANCE and the "acts" options are copied
+   verbatim from the SF 328 tool (CLEARANCE; controls.consent) so the export maps without conversion. */
+const CLEARANCE=['','Cleared (personnel security clearance)','Excluded from classified access','Neither yet (action pending)'];
+const RIGHT_KINDS=['','Elect or appoint directors','Remove directors','Appoint or remove officers or managers','Veto or consent over decisions','Binding authority to act for the entity','Other power over decisions or activities','Observer or attendance right','Information right'];
+const RIGHT_BASIS=['','Ownership or voting rights','Governance documents','Contract, side letter or investor rights','Debt covenant','Informal or oral understanding','Other'];
+const RIGHT_ACTS=['','Alone','Only with consent of others'];
+/* Roles a person can hold (DESIGN.md 2.3). A person whose only role is observer is not in a management position (Q3-02, OD-4). */
+const ROLE_KEYS=[['director','Director or governing-body member'],['committee','Committee member'],['officer','Officer or executive'],['manager','Manager'],['smo','Senior management official (SMO)'],['fso','Facility security officer (FSO)'],['itpso','Insider threat program senior official (ITPSO)'],['otherKmp','Other key management personnel'],['observer','Observer (no vote)']];
 const FC_FIELDS=[{k:'foreignControlled',l:'Controlled by a foreign person',t:'cb'},{k:'controlledBy',l:'Controlled by (name)'},{k:'controllerCountry',l:'Country of the controller'}];
 const LISTS={
   owners:{lever:'L1',title:'Foreign owners and investors',add:'Add foreign owner',hint:'List each foreign person with any ownership, beneficial ownership or subscribed capital, direct or indirect. Enter every percentage you know: the highest of equity, voting, largest single class and share of total capital commitment is the figure compared with 5%.',fields:[
@@ -446,14 +457,33 @@ const LISTS={
   affiliates:{lever:'L5',title:'Subsidiaries, affiliates and joint ventures',add:'Add subsidiary or affiliate',hint:'Question 2 counts a foreign interest the organization owns 10% or more of, directly or through subsidiaries or affiliates.',fields:[
     {k:'name',l:'Name'},{k:'relation',l:'Relationship',t:'select',o:['','Subsidiary','Affiliate','Joint venture']},{k:'country',l:'Country of registration'},{k:'address',l:'Address'}].concat(FC_FIELDS,[
     {k:'owner',l:'Held by (which family member)'},{k:'pctOwned',l:'% owned by the organization',t:'num'},{k:'cleared',l:'Cleared',t:'cb'},{k:'cage',l:'CAGE code'},
-    {k:'purpose',l:'Purpose of the venture'},{k:'controlling',l:'Controlling partner'},{k:'techShare',l:'Technology or IP sharing with a partner',t:'cb'}])}
+    {k:'purpose',l:'Purpose of the venture'},{k:'controlling',l:'Controlling partner'},{k:'techShare',l:'Technology or IP sharing with a partner',t:'cb'}])},
+  rights:{lever:'L2',title:'Foreign board seats, observers, veto, consent and other control rights',add:'Add foreign right',hint:'List each right a foreign person holds over the governing body, management or decisions, whether written in governance documents, a contract, a side letter, a debt covenant or an understanding. A right counts whether or not it is exercised and whether or not it has been waived, until it has ended.',fields:[
+    {k:'holder',l:'Holder (name)'},{k:'country',l:'Citizenship or country of registration'}].concat(FC_FIELDS,[
+    {k:'govt',l:'Foreign government holder',t:'cb'},{k:'kind',l:'Kind of right',t:'select',o:RIGHT_KINDS},
+    {k:'seats',l:'Seats the right covers (elect or appoint)',t:'num'},{k:'decisions',l:'Decisions or activities covered'},
+    {k:'basis',l:'Source of the right',t:'select',o:RIGHT_BASIS},{k:'acts',l:'Acts',t:'select',o:RIGHT_ACTS},
+    {k:'consentForeign',l:'Those whose consent is needed include foreign persons',t:'cb'},{k:'waived',l:'Waived or not used (still counts until it has ended)',t:'cb'}])},
+  people:{lever:'L3',title:'Key management personnel, governing body, observers and the senior management official',add:'Add person',hint:'List each director, officer, committee member, manager, security official (SMO, FSO, ITPSO) and observer, whatever their citizenship. A person whose only role is observer is not counted as a member of the governing body.',fields:[
+    {k:'name',l:'Name'},{k:'title',l:'Title or position'},{k:'citizenship',l:'Citizenship'},{k:'immigration',l:'Immigration status (if not a U.S. citizen)'},
+    {k:'residesUS',l:'Resides in the U.S.',t:'select',o:['','Yes','No']},{k:'clearance',l:'Clearance or exclusion status',t:'select',o:CLEARANCE},
+    {k:'roles',l:'Roles',t:'roles'},{k:'requiresPCL',l:'Position requires a personnel security clearance',t:'cb'},
+    {k:'appointedBy',l:'Appointed by (name)'},{k:'appointedByForeign',l:'Appointed by a foreign person',t:'cb'},
+    {k:'foreignRole',l:'Position with, or consultant or representative for, a foreign person (capacity)'},{k:'foreignRoleParty',l:'Name of that foreign person'},{k:'foreignAddress',l:'Address of that foreign person'},{k:'foreignRoleCountry',l:'Country of that foreign person'},
+    {k:'reportsToForeign',l:'Takes direction from, or needs approval of, a foreign person',t:'cb'},{k:'reportsToParty',l:'Name of that foreign person'},
+    {k:'heldAt',l:'Held at (family member or segment; blank means the entity)'}]}
 };
+/* Fields outside any list: the number of voting seats on the governing body (L2). */
+const LEVER_FIELDS=[{path:'baseline.board.votingSeats',label:'Voting seats on the governing body',type:'text',hint:'The count of seats with a vote; observers are not counted.'}];
 const LEVERS={
   L1:{title:'L1 Foreign ownership percentage and chain',lists:['owners'],confirm:'I have recorded every foreign owner, investor and subscriber in this area'},
+  L2:{title:'L2 Board seats, observers, veto and negative-control rights',lists:['rights'],fields:['baseline.board.votingSeats'],confirm:'I have recorded every foreign board seat, observer, veto, consent and other control right in this area'},
+  L3:{title:'L3 Key management personnel',lists:['people'],confirm:'I have recorded every director, officer, committee member, manager, observer and security official in this area'},
   L5:{title:'L5 Corporate structure',lists:['parents','affiliates'],confirm:'I have recorded every parent, subsidiary, affiliate and joint venture in this area'}
 };
 function leverRows(r,list){ return LISTS[list]?rows(r,'baseline.'+list):[]; }
-function blankLeverRow(list){ const o={id:uid('row')}; LISTS[list].fields.forEach(function(f){ o[f.k]=f.t==='cb'?false:''; }); return o; }
+function blankRoles(){ const o={}; ROLE_KEYS.forEach(function(x){ o[x[0]]=false; }); return o; }
+function blankLeverRow(list){ const o={id:uid('row')}; LISTS[list].fields.forEach(function(f){ o[f.k]=f.t==='cb'?false:(f.t==='roles'?blankRoles():''); }); return o; }
 /* Add, update and remove return the row (or true/false); the whitelist is the spec, and prototype keys are refused. */
 function addLeverRow(r,list,fields){
   if(!LISTS[list]||!r||!r.baseline) return null;
@@ -467,6 +497,13 @@ function updateLeverRow(r,list,id,fields){
   const row=rows(r,'baseline.'+list).find(function(x){ return x.id===id; }); if(!row) return false;
   Object.keys(fields).forEach(function(k){
     if(BAD_KEYS[k]) return; const f=sp.fields.find(function(x){ return x.k===k; }); if(!f) return;
+    if(f.t==='roles'){
+      /* Roles take an object of booleans; only the known role names are written, and only true sets one. */
+      const v=fields[k]; if(!v||typeof v!=='object'||Array.isArray(v)) return;
+      if(!row.roles||typeof row.roles!=='object'||Array.isArray(row.roles)) row.roles=blankRoles();
+      ROLE_KEYS.forEach(function(x){ if(Object.prototype.hasOwnProperty.call(v,x[0])) row.roles[x[0]]=v[x[0]]===true; });
+      return;
+    }
     row[k]=f.t==='cb'?fields[k]===true:(fields[k]==null?'':String(fields[k]));
   });
   r.updated=nowIso(); return true;
@@ -556,6 +593,41 @@ rule('Q2-01','warn',A_Q2,'A 10% foreign interest is within Question 5\'s coverag
   return foreignAffiliates(r).filter(function(a){ return !named[normName(a.name)]; }).map(function(a){
     return {msg:rowLabel(a,'name')+' is a 10% or greater foreign interest and no arrangement names it.',go:'l-'+a.id+'-name',key:a.id}; }); });
 
+/* People (L3). A person's roles are an object of booleans; a row without it (an older record or a fixture) has no role set.
+   A person whose only role is observer is not in a management position (Q3-02, OD-4). A person with no role set is not counted
+   in any role-based rule; it is a blank input, so Q3 and Q8 are Undetermined (blankCauses). */
+const ROLE_LABEL={director:'director or governing-body member',committee:'committee member',officer:'officer or executive',manager:'manager',smo:'senior management official',fso:'FSO',itpso:'ITPSO',otherKmp:'other key management personnel',observer:'observer'};
+function hasRole(p,k){ return !!(p&&p.roles&&typeof p.roles==='object'&&p.roles[k]===true); }
+function roleNames(p){ return ROLE_KEYS.map(function(x){ return x[0]; }).filter(function(k){ return hasRole(p,k); }); }
+function observerOnly(p){ const n=roleNames(p); return n.length>0&&n.every(function(k){ return k==='observer'; }); }
+function noRole(p){ return roleNames(p).length===0; }
+function inMgmt(p){ return roleNames(p).some(function(k){ return k!=='observer'; }); }
+function nonUS(c){ return txt(c)!==''&&!isUS(c); }
+function rolesText(p){ const n=roleNames(p).map(function(k){ return ROLE_LABEL[k]; }); return n.length?n.join(', '):'listed in the management personnel'; }
+const A_Q3='Question 3: foreign persons in governance or management', A_KMP='Key management personnel and SMO', A_Q69='Questions 6 to 9';
+
+rule('Q3-D1','info',A_Q3,'A foreign person on the governing body or in a management position makes Question 3 Yes','Management positions include directors, officers, executive personnel, partners, regents, trustees, SMOs, managers, governing board and committee members, the FSO and the ITPSO.','S01 Q3; S01 Instructions Q3 NOTE; S01 Definitions "Management Positions" [sf328.md §3, §4, §5]',function(r){
+  return rows(r,'baseline.people').filter(function(p){ return inMgmt(p)&&nonUS(p.citizenship); }).map(function(p){
+    return {msg:rowLabel(p,'name')+' ('+txt(p.citizenship)+') is recorded as '+rolesText(p)+' and is not a U.S. citizen, so Question 3 is Yes.',go:'l-'+p.id+'-name',key:p.id}; }); },'3');
+rule('Q3-01','info',A_Q3,'A dual national who holds U.S. citizenship is not a foreign national','"Foreign national" means a person who is not a citizen or national of the United States (I-8).','S03 §117.3(b) "Foreign national" [reg_117_foci.md §9]',function(r){
+  return rows(r,'baseline.people').filter(function(p){ const c=txt(p.citizenship); if(!c||!isUS(c)) return false;
+    return c.split(/[\/,;&+]|\band\b/i).some(function(t){ return txt(t)!==''&&!isUS(t); }); }).map(function(p){
+    return {msg:rowLabel(p,'name')+' is recorded with citizenship "'+txt(p.citizenship)+'", which includes U.S. citizenship, so the person is not counted as a foreign national.',go:'l-'+p.id+'-citizenship',key:p.id}; }); });
+rule('Q3-02','info',A_Q3,'A foreign observer is not counted as a governing-body member','The form, Part 117 and DoDM V2 do not mention observers; the definition of management positions does not list them. Answer SC-3. Depends on OD-4.','S01 Definitions "Management Positions"; lever_map.md §3 (searched, none); foci_sources.md G11, OQ-6',function(r){
+  return rows(r,'baseline.people').filter(function(p){ return observerOnly(p)&&nonUS(p.citizenship); }).map(function(p){
+    return {msg:rowLabel(p,'name')+' ('+txt(p.citizenship)+') is recorded only as an observer and is not counted as a member of the governing body.',go:'l-'+p.id+'-roles-observer',key:p.id}; }); });
+
+/* Foreign rights (L2). The rights table lists foreign persons; a blank country is unknown, not U.S., so the row counts (isForeignRow).
+   A waived right still counts: power counts whether or not exercised, and only a right that has ended is out of Q4 (I-7, T5). */
+function foreignRightsOf(r,kinds){ return rows(r,'baseline.rights').filter(function(x){ return isForeignRow(x)&&kinds.indexOf(x.kind)>=0; }); }
+function rightMsg(x,tail){ return 'Right holder '+rowLabel(x,'holder')+' holds a right of kind "'+x.kind+'"'+(txt(x.decisions)?' ('+txt(x.decisions)+')':'')+(x.waived===true?', recorded as waived,':'')+' '+tail; }
+const ELECT_KINDS=['Elect or appoint directors','Remove directors','Appoint or remove officers or managers'];
+rule('Q4-D1','info',A_Q4,'A foreign right to elect, appoint or remove a director or a manager makes Question 4 Yes','Q4 covers power, direct or indirect, whether or not exercised, over the election, appointment or tenure of governing-body members or management positions.','S01 Q4; S03 §117.11(a)(1)(ii)(B) (see OQ-4) [sf328.md §3; reg_117_foci.md §1]',function(r){
+  return foreignRightsOf(r,ELECT_KINDS).map(function(x){ return {msg:rightMsg(x,'over the election, appointment or tenure of directors or managers. Power counts whether or not it is exercised, so Question 4 is Yes.'),go:'l-'+x.id+'-kind',key:x.id}; }); },'4');
+rule('Q4-D2','info',A_Q4,'A foreign veto or consent right, or other power over decisions, makes Question 4 Yes','Q4 covers the power to control or direct any decisions; the instructions ask which decisions a person may make unilaterally or with consent, and count power invoked by contract or other means. Depends on OD-5.','S01 Q4; S01 Instructions Q4 and NOTE; foci_sources.md OQ-6 [sf328.md §3, §4]',function(r){
+  return foreignRightsOf(r,['Veto or consent over decisions','Other power over decisions or activities']).map(function(x){ return {msg:rightMsg(x,'over decisions or activities. Power counts whether or not it is exercised, so Question 4 is Yes.'),go:'l-'+x.id+'-kind',key:x.id}; }); },'4');
+rule('Q4-D3','info',A_Q4,'Foreign binding authority makes Question 4 Yes','Q4 was updated to include binding authority as a means of foreign control.','S01 Q4; S07 SF 328 UPDATES b [sf328.md §3]',function(r){
+  return foreignRightsOf(r,['Binding authority to act for the entity']).map(function(x){ return {msg:rightMsg(x,'to act for the entity, so Question 4 is Yes.'),go:'l-'+x.id+'-kind',key:x.id}; }); },'4');
 /* Q4-D4: more than 50% of the vote (strictly above), the 117.3(b) parent definition (I-2). */
 rule('Q4-D4','info',A_Q4,'A foreign voting majority, a foreign parent, or foreign rights to appoint a board majority make Question 4 Yes','A holder of a majority of voting securities is a parent and can control the election of the governing body (I-2).','S01 Q4; S03 §117.3(b) "Parent"; S05 Encl. 3 para 3.a [reg_117_foci.md §1, §6]',function(r){
   const out=[];
@@ -569,6 +641,28 @@ rule('Q4-D4','info',A_Q4,'A foreign voting majority, a foreign parent, or foreig
   if(seats>0){ const held=r6(rows(r,'baseline.rights').filter(function(x){ return x.kind==='Elect or appoint directors'&&isForeignRow(x); }).reduce(function(s,x){ const n=num(x.seats); return s+(isNaN(n)?0:n); },0));
     if(held>seats/2) out.push({msg:'Foreign rights to elect or appoint directors cover '+held+' of '+seats+' voting seats, which is more than half, so Question 4 is Yes.',key:'seats'}); }
   return out; },'4');
+
+rule('Q4-D5','info',A_Q4,'A foreign lender\'s covenant to assume operational control makes Question 4 Yes','Power that may be invoked by contractual arrangement counts; the Q6 instructions ask for covenants allowing external parties to assume operational control.','S01 Instructions Q4 NOTE; S01 Instructions Q6 [sf328.md §4]',function(r){
+  return rows(r,'baseline.debts').filter(function(d){ return d.controlCovenant===true&&(isForeignRow(d)||d.lenderForeignControlledUS===true); }).map(function(d){
+    return {msg:'The debt to '+rowLabel(d,'creditor')+' carries a covenant that lets the lender assume operational control. Power invoked by contract counts, so Question 4 is Yes.',key:'debt:'+d.id}; }); },'4');
+rule('Q4-D6','info',A_Q4,'A manager who takes direction from, or needs approval of, a foreign person makes Question 4 Yes','That foreign person has the power to control or direct decisions or activities (I-4).','S01 Q4; lever_map.md §2 "Reporting lines and dual roles"',function(r){
+  return rows(r,'baseline.people').filter(function(p){ return p.reportsToForeign===true; }).map(function(p){
+    return {msg:rowLabel(p,'name')+' is recorded as taking direction from, or needing the approval of, '+(txt(p.reportsToParty)?txt(p.reportsToParty):'a foreign person')+'. That person has power over decisions or activities, so Question 4 is Yes.',go:'l-'+p.id+'-reportsToForeign',key:p.id}; }); },'4');
+rule('Q4-01','warn',A_Q4,'A director appointed by a foreign person has a matching right recorded','Q4 asks about power over appointment and tenure, whether or not exercised; an appointment made by a foreign person indicates the power may exist.','S01 Q4; S01 Instructions Q4 NOTE [sf328.md §3, §4]',function(r){
+  if(foreignRightsOf(r,['Elect or appoint directors','Appoint or remove officers or managers']).length) return [];
+  return rows(r,'baseline.people').filter(function(p){ return p.appointedByForeign===true; }).map(function(p){
+    return {msg:rowLabel(p,'name')+' is recorded as appointed by a foreign person'+(txt(p.appointedBy)?' ('+txt(p.appointedBy)+')':'')+' and no foreign right to elect or appoint is recorded.',go:'l-'+p.id+'-appointedByForeign',key:p.id}; }); });
+/* Q4-02 needs a scenario (slice S6). Without ctx.scenario it cannot fire. A scenario op that adds a right with waived true, or updates a right's waived to true, fires it. */
+rule('Q4-02','warn',A_Q4,'A waived or unused right still counts','Power counts whether or not exercised; only a right that has ended takes it out of Question 4 (I-7).','S01 Q4; S05 Encl. 3 para 3.a [sf328.md §3; reg_117_foci.md §1]',function(r,ctx){
+  if(!ctx||!ctx.scenario||!Array.isArray(ctx.scenario.ops)) return [];
+  const out=[];
+  ctx.scenario.ops.forEach(function(o,i){
+    if(!o||o.list!=='rights') return;
+    const sets=(o.op==='add'&&o.row&&o.row.waived===true)||(o.op==='update'&&o.fields&&o.fields.waived===true); if(!sets) return;
+    const row=o.op==='add'?o.row:rows(r,'baseline.rights').find(function(x){ return x.id===o.rowId; });
+    if(row&&!isForeignRow(row)) return;
+    out.push({msg:'The scenario sets a foreign right'+(row&&txt(row.holder)?' ('+txt(row.holder)+')':'')+' as waived. A waived or unused right still counts toward Question 4 until it has ended.',key:String(o.id||i)}); });
+  return out; });
 
 rule('STR-01','warn',A_STR,'A parent holds a majority of the voting securities','117.3(b) defines a parent that way; a minority holder belongs under owners.','S03 §117.3(b) "Parent" [reg_117_foci.md §6]',function(r){
   return rows(r,'baseline.parents').filter(function(p){ const v=num(p.pctOfEntity); return !isNaN(v)&&v<=50; }).map(function(p){
@@ -589,10 +683,30 @@ rule('STR-05','warn',A_STR,'A new parent: excluded-parent SF 328 and exclusion r
   return ctx.scenario.ops.filter(function(o){ return o&&o.list==='parents'&&o.op==='add'; }).map(function(o,i){
     return {msg:'The scenario adds a parent'+(o.row&&txt(o.row.name)?' ('+txt(o.row.name)+')':'')+'.',key:String(o.id||i)}; }); });
 
+rule('Q8-D1','info',A_Q69,'A manager who holds a position with, consults for or represents a foreign person makes Question 8 Yes','The question\'s own wording.','S01 Q8 [sf328.md §3]',function(r){
+  return rows(r,'baseline.people').filter(function(p){ return inMgmt(p)&&filled(p.foreignRole); }).map(function(p){
+    return {msg:rowLabel(p,'name')+' holds a management position and is recorded as '+txt(p.foreignRole)+(txt(p.foreignRoleParty)?' for '+txt(p.foreignRoleParty):'')+', so Question 8 is Yes.',go:'l-'+p.id+'-foreignRole',key:p.id}; }); },'8');
+
+rule('KMP-01','warn',A_KMP,'The entity has and identifies exactly one SMO','Entity eligibility requires the entity to have and identify the SMO, who holds ultimate authority over the facility\'s operations.','S03 §117.9(d)(1)(ii); S03 §117.3(b) "SMO" [reg_117_foci.md §5]',function(r){
+  const s=rows(r,'baseline.people').filter(function(p){ return hasRole(p,'smo'); });
+  if(s.length===1) return [];
+  return [{msg:s.length===0?'No person is recorded with the role of senior management official.':plural(s.length,'person')+' ('+s.map(function(p){ return rowLabel(p,'name'); }).join(', ')+') are recorded with the role of senior management official.',go:s.length?'l-'+s[0].id+'-roles-smo':'step-L4',key:'smo'}]; });
+rule('KMP-02','warn',A_KMP,'SMO, FSO and ITPSO are U.S. citizens','Security officials are U.S. citizens except in exceptional circumstances; FSO and ITPSO are U.S. citizen employees.','S03 §117.7(b); S03 §117.9(d)(1)(iii)-(iv) [reg_117_foci.md §5]',function(r){
+  return rows(r,'baseline.people').filter(function(p){ return (hasRole(p,'smo')||hasRole(p,'fso')||hasRole(p,'itpso'))&&nonUS(p.citizenship); }).map(function(p){
+    return {msg:rowLabel(p,'name')+' is recorded as '+['smo','fso','itpso'].filter(function(k){ return hasRole(p,k); }).map(function(k){ return ROLE_LABEL[k]; }).join(', ')+' with citizenship "'+txt(p.citizenship)+'", which is not U.S. citizenship.',go:'l-'+p.id+'-citizenship',key:p.id}; }); });
+rule('KMP-03','info',A_KMP,'A foreign officer, partner or director needs an exclusion action','DoDM V1: such a company may get an FCL if otherwise eligible and not under FOCI, with an exclusion action; the SMO will be a U.S. citizen. Exclusion language is prescribed in 117.7(c)(2) Table 1.','S15 para 4.9; S03 §117.7(c)(2) (cited instead of the defective cross-reference, OQ-5) [reg_117_foci.md §5]',function(r){
+  return rows(r,'baseline.people').filter(function(p){ return nonUS(p.citizenship)&&(hasRole(p,'director')||hasRole(p,'officer')); }).map(function(p){
+    return {msg:rowLabel(p,'name')+' ('+txt(p.citizenship)+') is recorded as '+rolesText(p)+' and is not a U.S. citizen, which fires Q3-D1 for a director or officer.',go:'l-'+p.id+'-name',key:p.id}; }); });
+/* KMP-04 needs the tier indication (slice S8): ctx.tier.low as 'T1'..'T4' or 1..4. Without it the rule cannot fire. */
+function tierLowNum(ctx){ const t=ctx&&ctx.tier&&ctx.tier.low; const n=parseInt(String(t==null?'':t).replace(/\D/g,''),10); return isNaN(n)?0:n; }
+rule('KMP-04','warn',A_KMP,'Under a FOCI action plan, positions requiring PCLs are held by eligible U.S. citizens residing in the U.S.','DoDM V2 states this for any FOCI action plan.','S05 Encl. 3 para 3.d(1) [reg_117_foci.md §5]',function(r,ctx){
+  if(tierLowNum(ctx)<1) return [];
+  return rows(r,'baseline.people').filter(function(p){ return (p.requiresPCL===true||hasRole(p,'smo')||hasRole(p,'fso')||hasRole(p,'itpso'))&&(nonUS(p.citizenship)||p.residesUS==='No'); }).map(function(p){
+    return {msg:rowLabel(p,'name')+' holds a position that requires a personnel security clearance'+(nonUS(p.citizenship)?' and has citizenship "'+txt(p.citizenship)+'"':'')+(p.residesUS==='No'?' and does not reside in the U.S.':'')+'.',go:'l-'+p.id+'-name',key:p.id}; }); });
+
 /* ── SF 328 items and the evaluation (DESIGN.md 3.2) ─────────────
-   Pure functions, no DOM. Only items 1 and 2, and item 4's voting-majority,
-   foreign-parent and board-seat derivation (Q4-D4), are live in this
-   slice; every other item reports 'notEvaluated', which is never a No. */
+   Pure functions, no DOM. Items 1, 2, 3, 4 and 8 are live in this slice;
+   every other item reports 'notEvaluated', which is never a No. */
 const FORM_ITEMS=[
   {key:'1',label:'Q1',wording:'Does any foreign person(s), directly or indirectly, own, beneficially own, or subscribe to 5 percent or more of the outstanding shares of any class of stock, participation interest, units, or total capital commitment for your organization?'},
   {key:'2',label:'Q2',wording:'Does your organization directly or indirectly through your subsidiaries and/or affiliates, own 10 percent or more of any foreign interest(s)?'},
@@ -609,7 +723,7 @@ const ITEM_KEYS=FORM_ITEMS.map(function(i){ return i.key; });
 /* Areas each item depends on (DESIGN.md 2.5). */
 const ITEM_DEPS={'1':['L1','L5'],'2':['L5'],'3':['L2','L3'],'4':['L1','L2','L3','L5','L7'],'5':['L2','L5','L7','L8','L9'],'6':['L7'],'7a':['L8'],'7b':['L8'],'8':['L3'],'9':['OTHER']};
 /* Items whose answer this build can fully decide. */
-const LIVE_ITEMS={'1':true,'2':true};
+const LIVE_ITEMS={'1':true,'2':true,'3':true,'4':true,'8':true};
 const AREA_NAMES={L1:'L1 Foreign ownership',L2:'L2 Board seats and rights',L3:'L3 Key management personnel',L5:'L5 Corporate structure',L7:'L7 Foreign debt',L8:'L8 Foreign revenue share',L9:'L9 Contracts and agreements',OTHER:'Other factors'};
 /* Blank inputs that leave an item undetermined (DESIGN.md 3.2). */
 function blankCauses(r,key){
@@ -617,6 +731,14 @@ function blankCauses(r,key){
   if(key==='1'){
     foreignOwners(r).forEach(function(o){ if(!ownerFigures(o).length) out.push({kind:'blank',msg:'Owner '+rowLabel(o,'name')+' has no percentage entered.',go:'l-'+o.id+'-pctEquity'}); });
     rows(r,'baseline.parents').forEach(function(p){ if(!txt(p.country)||isNaN(num(p.pctOfEntity))) out.push({kind:'blank',msg:'Parent '+rowLabel(p,'name')+' has no country or no percentage of the vote entered.',go:'l-'+p.id+'-name'}); });
+  }
+  if(key==='3'||key==='8') rows(r,'baseline.people').forEach(function(p){ if(noRole(p)) out.push({kind:'blank',msg:'Person '+rowLabel(p,'name')+' has no role chosen.',go:'l-'+p.id+'-roles-director'}); });
+  if(key==='3') rows(r,'baseline.people').forEach(function(p){ if(!txt(p.citizenship)) out.push({kind:'blank',msg:'Person '+rowLabel(p,'name')+' has no citizenship entered.',go:'l-'+p.id+'-citizenship'}); });
+  if(key==='4'){
+    foreignOwners(r).forEach(function(o){ if(isNaN(num(o.pctVoting))) out.push({kind:'blank',msg:'Owner '+rowLabel(o,'name')+' has no percentage of the vote entered.',go:'l-'+o.id+'-pctVoting'}); });
+    rows(r,'baseline.parents').forEach(function(p){ if(!txt(p.country)) out.push({kind:'blank',msg:'Parent '+rowLabel(p,'name')+' has no country entered.',go:'l-'+p.id+'-country'}); });
+    /* A right with no kind cannot be read as a power (a choice where the design is silent: never No on an unreadable row). */
+    rows(r,'baseline.rights').forEach(function(x){ if(!txt(x.kind)) out.push({kind:'blank',msg:'Right holder '+rowLabel(x,'holder')+' has no kind of right chosen.',go:'l-'+x.id+'-kind'}); });
   }
   if(key==='2') rows(r,'baseline.affiliates').forEach(function(a){ if(!txt(a.country)||isNaN(num(a.pctOwned))) out.push({kind:'blank',msg:'Affiliate '+rowLabel(a,'name')+' has no country or no percentage owned entered.',go:'l-'+a.id+'-name'}); });
   return out;
@@ -752,8 +874,8 @@ function fieldHtml(f){
   else ctl='<input type="'+(f.type==='date'?'date':'text')+'" id="'+id+'" data-path="'+esc(f.path)+'" value="'+esc(v)+'">';
   return '<div class="field" id="w-'+id+'">'+lab+(f.hint?'<div class="hint">'+esc(f.hint)+'</div>':'')+ctl+'</div>';
 }
-/* Steps of the baseline screen. L2, L3, L4 and L6 to L9 arrive in later slices. */
-const STEPS=[['profile','Entity profile'],['L1','L1 Foreign ownership'],['L5','L5 Corporate structure'],['eval','Baseline evaluation']];
+/* Steps of the baseline screen. L6 to L9 and Other factors arrive in later slices. */
+const STEPS=[['profile','Entity profile'],['L1','L1 Foreign ownership'],['L2','L2 Board seats and rights'],['L3','L3 Key management personnel'],['L4','L4 Senior management official'],['L5','L5 Corporate structure'],['eval','Baseline evaluation']];
 let STEP='profile';
 const STEP_HINT='The nine levers are this project\'s own grouping of the places foreign influence can sit, not a source\'s.';
 function setStep(id){
@@ -772,6 +894,8 @@ function renderSteps(){
 }
 function rowFieldHtml(list,row,f){
   const id='l-'+row.id+'-'+f.k, v=row[f.k], data=' data-list="'+esc(list)+'" data-row="'+esc(row.id)+'" data-field="'+esc(f.k)+'"';
+  if(f.t==='roles') return '<div class="field"><span class="flabel">'+esc(f.l)+'</span>'+ROLE_KEYS.map(function(x){ const rid='l-'+row.id+'-roles-'+x[0];
+    return '<label class="cbf"><input type="checkbox" id="'+esc(rid)+'" data-list="'+esc(list)+'" data-row="'+esc(row.id)+'" data-field="roles" data-role="'+esc(x[0])+'"'+(hasRole(row,x[0])?' checked':'')+'> '+esc(x[1])+'</label>'; }).join('')+'</div>';
   if(f.t==='cb') return '<label class="cbf"><input type="checkbox" id="'+esc(id)+'"'+data+(v===true?' checked':'')+'> '+esc(f.l)+'</label>';
   let ctl;
   if(f.t==='select') ctl='<select id="'+esc(id)+'"'+data+'>'+f.o.map(function(op){ return '<option value="'+esc(op)+'"'+(String(v||'')===op?' selected':'')+'>'+esc(op||'Not set')+'</option>'; }).join('')+'</select>';
@@ -791,10 +915,22 @@ function renderLevers(){
   if(!CUR) return;
   Object.keys(LEVERS).forEach(function(l){
     const lv=LEVERS[l];
-    document.getElementById('lever'+l).innerHTML='<h2>'+esc(lv.title)+'</h2>'+lv.lists.map(listHtml).join('')
+    document.getElementById('lever'+l).innerHTML='<h2>'+esc(lv.title)+'</h2>'+(lv.fields||[]).map(function(p){ return fieldHtml(LEVER_FIELDS.find(function(x){ return x.path===p; })); }).join('')+lv.lists.map(listHtml).join('')
       +'<div class="field check"><input type="checkbox" id="complete-'+esc(l)+'" data-complete="'+esc(l)+'"'+(isComplete(CUR.baseline.complete,l)?' checked':'')+'><label for="complete-'+esc(l)+'">'+esc(lv.confirm)+'</label></div>'
       +'<div class="hint">An empty table cannot show that nothing exists: until this is confirmed, an answer this area decides that would otherwise be No is Undetermined.</div>';
   });
+  renderL4();
+}
+/* L4: the senior management official is the person in the L3 table with the SMO role. This step shows who that is
+   and adds the person; it holds no table of its own, so no row has two sets of inputs. */
+function renderL4(){
+  const el=document.getElementById('leverL4'); if(!el||!CUR) return;
+  const smo=rows(CUR,'baseline.people').filter(function(p){ return hasRole(p,'smo'); });
+  el.innerHTML='<h2>L4 Senior management official</h2><div class="hint">The senior management official (SMO) is recorded in the L3 table with the SMO role. The entity has exactly one.</div>'
+    +'<table class="sum" id="smoTable"><thead><tr><th>Name</th><th>Title</th><th>Citizenship</th><th>Resides in the U.S.</th></tr></thead><tbody>'
+    +(smo.length?smo.map(function(p){ return '<tr data-smo="'+esc(p.id)+'"><td>'+esc(txt(p.name)||'(unnamed row)')+'</td><td>'+esc(p.title)+'</td><td>'+esc(p.citizenship)+'</td><td>'+esc(p.residesUS)+'</td></tr>'; }).join('')
+      :'<tr><td colspan="4" class="muted">No person is recorded with the SMO role.</td></tr>')+'</tbody></table>'
+    +'<p><button class="btn small" type="button" data-act="addsmo">+ Add the senior management official</button></p>';
 }
 /* Baseline evaluation page (DESIGN.md section 12, item 3). */
 const ANSWER_LABEL={yes:['Yes','warn'],no:['No','ok'],undetermined:['Undetermined','warn'],notEvaluated:['Not yet evaluated','na']};
@@ -806,12 +942,12 @@ function renderEval(){
     const o=ev.items[it.key], lab=ANSWER_LABEL[o.answer];
     const detail=o.reasons.map(function(x){ return '<div class="small"><b>'+esc(x.rule)+'</b> '+esc(x.msg)+'</div>'; }).join('')
       +o.causes.map(function(x){ return '<div class="small muted">'+esc(x.msg)+'</div>'; }).join('')
-      +(o.answer==='notEvaluated'?'<div class="small muted">'+(it.key==='4'?'Only the voting-majority, foreign-parent and board-seat part of this item is evaluated so far; it is not Yes on that part.':'This item is not evaluated yet. This is not an answer of No.')+'</div>':'');
+      +(o.answer==='notEvaluated'?'<div class="small muted">This item is not evaluated yet. This is not an answer of No.</div>':'');
     return '<tr data-item="'+esc(it.key)+'"><td>'+esc(it.label)+'</td><td>'+esc(it.wording)+'</td><td class="ans" data-answer="'+esc(o.answer)+'"><span class="chip '+lab[1]+'">'+esc(lab[0])+'</span></td><td>'+detail+'</td></tr>';
   }).join('');
   const fnd=ev.findings.filter(function(f){ return !f.reviewed; });
   box.innerHTML='<h2>Baseline evaluation</h2>'
-    +'<p class="small">Form edition: <b id="evalEdition">'+esc(FORM_EDITION)+'</b>. This page shows the ten Yes/No items of the form for the baseline recorded so far. Questions 1 and 2, and the voting-majority, foreign-parent and board-seat part of Question 4, are evaluated; the other items are shown as not yet evaluated, which is not an answer of No. There is no outcome class until a scenario exists.</p>'
+    +'<p class="small">Form edition: <b id="evalEdition">'+esc(FORM_EDITION)+'</b>. This page shows the ten Yes/No items of the form for the baseline recorded so far. Questions 1, 2, 3, 4 and 8 are evaluated; the other items are shown as not yet evaluated, which is not an answer of No. There is no outcome class until a scenario exists.</p>'
     +'<div id="evalStatements"></div>'
     +'<table class="eval" id="evalTable"><thead><tr><th>Item</th><th>Form wording</th><th>Answer</th><th>Reasons</th></tr></thead><tbody>'+body+'</tbody></table>'
     +(fnd.length?'<h3 style="margin-top:12px">Findings</h3>'+fnd.map(function(f){ return '<div class="find '+esc(f.sev)+'" data-rule="'+esc(f.rule)+'"><div class="fh">'+esc(f.title)+'</div><div>'+esc(f.msg)+'</div><div class="fr">'+esc(f.rule)+' \u00b7 '+esc(f.ref)+'</div></div>'; }).join(''):'');
@@ -830,21 +966,26 @@ function onRowInput(e){
   const el=e.target, d=el&&el.dataset; if(!d||!CUR) return;
   if(d.complete){ if(setComplete(CUR,d.complete,el.checked)){ touch(); refreshFindings(); } return; }
   if(!d.list||!d.row||!d.field) return;
-  const o={}; o[d.field]=el.type==='checkbox'?el.checked:el.value;
-  if(updateLeverRow(CUR,d.list,d.row,o)){ touch(); refreshFindings(); }
+  const o={};
+  if(d.field==='roles'){ if(!d.role) return; const ro={}; ro[d.role]=el.checked; o.roles=ro; }
+  else o[d.field]=el.type==='checkbox'?el.checked:el.value;
+  if(updateLeverRow(CUR,d.list,d.row,o)){ touch(); refreshFindings(); if(d.field==='roles') renderL4(); else if(d.list==='people') renderL4(); }
 }
 function onEntityClick(e){
   const b=e.target.closest('button'); if(!b||!CUR) return;
   if(b.dataset.step){ setStep(b.dataset.step); return; }
   if(b.dataset.act==='addrow'&&LISTS[b.dataset.list]){
     const row=addLeverRow(CUR,b.dataset.list); touch(); renderLevers(); refreshFindings();
+    const n=document.getElementById('l-'+row.id+'-'+LISTS[b.dataset.list].fields[0].k); if(n) n.focus(); return; }
+  if(b.dataset.act==='addsmo'){
+    const row=addLeverRow(CUR,'people',{roles:{smo:true}}); touch(); renderLevers(); refreshFindings(); setStep('L3');
     const n=document.getElementById('l-'+row.id+'-name'); if(n) n.focus(); return; }
   if(b.dataset.act==='rmrow'&&LISTS[b.dataset.list]){
     if(removeLeverRow(CUR,b.dataset.list,b.dataset.row)){ touch(); renderLevers(); refreshFindings(); } }
 }
 function onFieldInput(e){
   const el=e.target; const p=el&&el.dataset&&el.dataset.path; if(!p||!CUR) return;
-  const f=ENTITY_FIELDS.find(function(x){ return x.path===p; }); if(!f) return;
+  const f=ENTITY_FIELDS.concat(LEVER_FIELDS).find(function(x){ return x.path===p; }); if(!f) return;
   setPath(CUR,p,f.type==='check'?el.checked:el.value); touch();
   if(p==='entity.legalName') document.getElementById('entTitle').textContent=txt(CUR.entity.legalName)||'(unnamed entity)';
   if(p==='entity.clearance') ENTITY_FIELDS.forEach(function(g){ if(g.only){ const w=document.getElementById('w-'+fid(g.path)); if(w) w.classList.toggle('hidden',CUR.entity.clearance!==g.only); } });

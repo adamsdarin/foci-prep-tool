@@ -142,11 +142,11 @@ P1.close();
 /* ═══════════════ T2. Rule table ═══════════════ */
 /* Two lists to extend per slice. COMPLETE_FAMILIES: families fully built, so every
    rules.md row of the family must be in the build. EXPECTED_EXTRA: individual IDs
-   built from a family that is still partial (Q4: only Q4-D4 until S4). Every built
+   built from a family that is still partial (none at the moment; keep the mechanism). Every built
    rule must be in rules.md with the same severity and must be accounted for by one
    of the two lists, so an unlisted rule appearing in the build fails. */
-const COMPLETE_FAMILIES=['ENT','DATA','Q1','Q2','STR'];
-const EXPECTED_EXTRA=['Q4-D4'];
+const COMPLETE_FAMILIES=['ENT','DATA','Q1','Q2','STR','Q3','Q4','Q8','KMP'];
+const EXPECTED_EXTRA=[];
 const SEV_MAP={Error:'error',Warning:'warn',Note:'info'};
 function parseRulesMd(){
   const md=fs.readFileSync(path.join(HERE,'..','docs','design','rules.md'),'utf8'); const rows=[];
@@ -183,8 +183,8 @@ t('the generated rule catalog matches the build (make_rule_catalog.py --check ex
 
 /* ═══════════════ T3. Every rule: one firing case and one clean case ═══════════════ */
 /* Fictitious entity. The clean fixture passes every Error rule (DESIGN.md section 14) and
-   is a valid structure: the parent holds more than 50% of the vote. Notes (Q1-D1, Q1-D3,
-   Q4-D4) may appear on it. Each positive case below changes one thing from it; a rule
+   is a valid structure: the parent holds more than 50% of the vote, exactly one U.S. SMO, a U.S. FSO and ITPSO,
+   and L1, L2, L3 and L5 are confirmed. Notes (Q1-D1, Q1-D3, Q4-D4) may appear on it, no warning does. Each positive case below changes one thing from it; a rule
    that the fixture already fires is exercised through bare(), which empties the owner,
    parent and affiliate lists first. A negative case asserts only that its own rule does not fire. */
 const CLEAN={id:'fixture-clean',
@@ -193,14 +193,16 @@ const CLEAN={id:'fixture-clean',
     owners:[{id:'o1',name:'Alpine Fictional Holdings',country:'Ruritania',pctEquity:'40',pctVoting:'20%',pctOnExercise:'0'},
             {id:'o2',name:'Birch Sample Fund',country:'Freedonia',pctEquity:'30',pctVoting:'10'}],
     rights:[{id:'rt1',holder:'Alpine Fictional Holdings',country:'Ruritania'}],
-    people:[{id:'p1',name:'Pat Example',citizenship:'US'}],
+    people:[{id:'p1',name:'Pat Example',citizenship:'US',residesUS:'Yes',roles:{officer:true,smo:true}},
+            {id:'p2',name:'Quinn Sample',citizenship:'US',residesUS:'Yes',roles:{fso:true,itpso:true}}],
     parents:[{id:'pa1',name:'Northwind Fictional Parent',country:'Ruritania',pctOfEntity:'60'}],
     affiliates:[{id:'af1',name:'Cedar Test Ltd',country:'Freedonia',pctOwned:'8',relation:'Subsidiary',cleared:false}],
     segments:[{id:'sg1',name:'Test Division',cleared:false}],
     debts:[{id:'d1',creditor:'Delta Sample Bank',country:'Freedonia',conversionPct:'0'}],
     revenue:{fiscalYear:'2025',totalForeignPct:'8',sources:[{id:'rs1',name:'Eastern Sample Buyer',country:'Ruritania',pct:'3'}]},
     arrangements:[{id:'ar1',party:'Echo Fictional Partners',country:'Freedonia',pctIncome:'2'}],
-    otherFactors:[{id:'of1',party:'Foxtrot Sample Co',country:'Ruritania'}]},
+    otherFactors:[{id:'of1',party:'Foxtrot Sample Co',country:'Ruritania'}],
+    complete:{L1:true,L2:true,L3:true,L5:true}},
   scenarios:[{id:'sc1',name:'Earlier change',adoption:{date:'2020-01-01'}}]};
 const fx=m=>{ const c=JSON.parse(JSON.stringify(CLEAN)); if(m) m(c); return c; };
 const findings=rec=>PR.J('validate(normalizeRecord('+JSON.stringify(rec)+'))');
@@ -462,13 +464,181 @@ t('Q4-D4 is a note that sets item 4', ()=>{ const o=PR.J('RULES.find(function(r)
 t('Q1-D1, Q1-D2, Q1-D3 set item 1 and Q2-D1 sets item 2; the other S3 rules set no item', ()=>{
   const m=PR.J('RULES.filter(function(r){return /^(Q1|Q2|STR)-/.test(r.id);}).map(function(r){return [r.id,r.item];})'); const want={'Q1-D1':'1','Q1-D2':'1','Q1-D3':'1','Q2-D1':'2'};
   const bad=m.filter(x=>(want[x[0]]||'')!==x[1]); return !bad.length||bad; });
-t('every built rule (all families so far) has at least one positive and one negative case', ()=>{
-  const missing=RT.filter(r=>!(POS.has(r.id)&&NEG.has(r.id))).map(r=>r.id); return !missing.length||missing; });
+/* ═══════════════ T3 (S4). Q3, Q4 (rest), Q8 and KMP rules ═══════════════ */
+H('T3. Q3, Q4, Q8 and KMP rules');
+/* addPer(c,o): add a person; roles is an object of booleans and is empty unless given (no role ticked).
+   bp(m): empty the people list first. bmp(m): empty owners, parents, affiliates, rights and people, then apply m. */
+const addPer=(c,o)=>{ ROWN++; const p=Object.assign({id:'pe'+ROWN,name:'Fictional Person '+ROWN,citizenship:'US'},o); p.roles=Object.assign({},o&&o.roles); c.baseline.people.push(p); };
+const bp=m=>c=>{ c.baseline.people=[]; if(m) m(c); };
+const bmp=m=>bm(bp(m));
+const R=(...k)=>Object.fromEntries(k.map(x=>[x,true]));    // R('director') -> {director:true}
+const FR='Ruritania';
+/* Cases that cannot run in this build because the context they need arrives in a later slice. The coverage check
+   below accepts them and fails if an ID listed here is not a real rule, has no slice, or has both cases after all. */
+const DEFERRED_COVERAGE={'Q4-02':'S6 (needs a scenario in the validate context; fires on a scenario op that sets waived)','KMP-04':'S8 (needs ctx.tier, the instrument tier indication)'};
+
+/* Q3-D1 */
+[['director','a director'],['committee','a committee member'],['officer','an officer'],['manager','a manager'],['smo','an SMO'],['fso','an FSO'],['itpso','an ITPSO'],['otherKmp','other key management personnel']].forEach(([k,lab])=>{
+  pos('Q3-D1',lab+' who is a foreign national',bp(c=>{ addPer(c,{citizenship:FR,roles:R(k)}); })); });
+pos('Q3-D1','a foreign person with an observer role and a director role (observer is not the only role)',bp(c=>{ addPer(c,{citizenship:FR,roles:R('observer','director')}); }));
+pos('Q3-D1','a foreign person with two management roles reports once',bp(c=>{ addPer(c,{citizenship:FR,roles:R('director','officer')}); }),1);
+neg('Q3-D1','a foreign person whose only role is observer (OD-4)',bp(c=>{ addPer(c,{citizenship:FR,roles:R('observer')}); }));
+neg('Q3-D1','a foreign person with no role ticked is not in a management position',bp(c=>{ addPer(c,{citizenship:FR}); }));
+neg('Q3-D1','a U.S. citizen director',bp(c=>{ addPer(c,{citizenship:'US',roles:R('director')}); }));
+neg('Q3-D1','a dual national "US/Ruritania" director holds U.S. citizenship',bp(c=>{ addPer(c,{citizenship:'US/Ruritania',roles:R('director')}); }));
+neg('Q3-D1','a director with a blank citizenship (unknown, not foreign)',bp(c=>{ addPer(c,{citizenship:'',roles:R('director')}); }));
+neg('Q3-D1','the clean fixture (U.S. SMO, FSO, ITPSO)');
+t('Q3-D1 reports one finding per qualifying person, keyed by the row id, with the citizenship and the role in the message', ()=>{
+  const f=findings(fx(bp(c=>{ addPer(c,{name:'Ada Sample',citizenship:FR,roles:R('director')}); addPer(c,{citizenship:'Freedonia',roles:R('officer')}); addPer(c,{citizenship:FR,roles:R('observer')}); }))).filter(x=>x.rule==='Q3-D1');
+  return (f.length===2&&f.every(x=>/^Q3-D1\|pe/.test(x.key))&&/Ada Sample/.test(f[0].msg)&&/Ruritania/.test(f[0].msg)&&/director/.test(f[0].msg))||f; });
+
+/* Q3-01 */
+pos('Q3-01','a dual national "US/Ruritania"',bp(c=>{ addPer(c,{citizenship:'US/Ruritania',roles:R('director')}); }));
+pos('Q3-01','a dual national written "United States, Freedonia" with no role',bp(c=>{ addPer(c,{citizenship:'United States, Freedonia'}); }));
+pos('Q3-01','a dual national written "US and Ruritania"',bp(c=>{ addPer(c,{citizenship:'US and Ruritania',roles:R('manager')}); }));
+neg('Q3-01','U.S. citizenship only',bp(c=>{ addPer(c,{citizenship:'US',roles:R('director')}); }));
+neg('Q3-01','a foreign citizenship only',bp(c=>{ addPer(c,{citizenship:FR,roles:R('director')}); }));
+neg('Q3-01','two foreign citizenships "Ruritania/Freedonia"',bp(c=>{ addPer(c,{citizenship:'Ruritania/Freedonia',roles:R('director')}); }));
+neg('Q3-01','a blank citizenship',bp(c=>{ addPer(c,{citizenship:'',roles:R('director')}); }));
+
+/* Q3-02 */
+pos('Q3-02','a foreign person whose only role is observer',bp(c=>{ addPer(c,{citizenship:FR,roles:R('observer')}); }));
+neg('Q3-02','a foreign observer who is also a director',bp(c=>{ addPer(c,{citizenship:FR,roles:R('observer','director')}); }));
+neg('Q3-02','a U.S. citizen observer',bp(c=>{ addPer(c,{citizenship:'US',roles:R('observer')}); }));
+neg('Q3-02','a dual national observer "US/Ruritania"',bp(c=>{ addPer(c,{citizenship:'US/Ruritania',roles:R('observer')}); }));
+neg('Q3-02','a foreign person with no role ticked',bp(c=>{ addPer(c,{citizenship:FR}); }));
+neg('Q3-02','an observer with a blank citizenship',bp(c=>{ addPer(c,{citizenship:'',roles:R('observer')}); }));
+
+/* Q4-D1: foreign rights to elect, appoint or remove */
+['Elect or appoint directors','Remove directors','Appoint or remove officers or managers'].forEach(k=>{
+  pos('Q4-D1','a foreign right of kind "'+k+'"',bm(c=>{ addR(c,{kind:k}); })); });
+pos('Q4-D1','a right held by a foreign-controlled U.S. entity',bm(c=>{ addR(c,Object.assign({kind:'Remove directors'},US_FC)); }));
+pos('Q4-D1','a right with a blank holder country (unknown is not U.S.)',bm(c=>{ addR(c,{kind:'Elect or appoint directors',country:''}); }));
+pos('Q4-D1','a waived right still counts',bm(c=>{ addR(c,{kind:'Elect or appoint directors',waived:true}); }));
+neg('Q4-D1','a right of another kind (veto)',bm(c=>{ addR(c,{kind:'Veto or consent over decisions'}); }));
+neg('Q4-D1','an observer or attendance right',bm(c=>{ addR(c,{kind:'Observer or attendance right'}); }));
+neg('Q4-D1','an information right',bm(c=>{ addR(c,{kind:'Information right'}); }));
+neg('Q4-D1','a right with no kind chosen',bm(c=>{ addR(c,{kind:''}); }));
+neg('Q4-D1','a U.S. holder of an elect right (not a foreign person)',bm(c=>{ addR(c,{kind:'Elect or appoint directors',country:'United States'}); }));
+neg('Q4-D1','a dual-national holder "US/Ruritania" of an elect right',bm(c=>{ addR(c,{kind:'Elect or appoint directors',country:'US/Ruritania'}); }));
+neg('Q4-D1','no rights at all',bm());
+
+/* Q4-D2: veto, consent, other power (OD-5) */
+['Veto or consent over decisions','Other power over decisions or activities'].forEach(k=>{
+  pos('Q4-D2','a foreign right of kind "'+k+'"',bm(c=>{ addR(c,{kind:k}); })); });
+pos('Q4-D2','a waived veto still counts (OD-5, T5)',bm(c=>{ addR(c,{kind:'Veto or consent over decisions',waived:true}); }));
+pos('Q4-D2','a veto that acts only with the consent of others still counts',bm(c=>{ addR(c,{kind:'Veto or consent over decisions',acts:'Only with consent of others',consentForeign:false}); }));
+pos('Q4-D2','a veto written into a side letter',bm(c=>{ addR(c,{kind:'Veto or consent over decisions',basis:'Contract, side letter or investor rights'}); }));
+pos('Q4-D2','a veto held by a foreign-controlled U.S. entity',bm(c=>{ addR(c,Object.assign({kind:'Veto or consent over decisions'},US_FC)); }));
+neg('Q4-D2','a right to elect directors (Q4-D1, not a veto)',bm(c=>{ addR(c,{kind:'Elect or appoint directors'}); }));
+neg('Q4-D2','a U.S. holder of a veto',bm(c=>{ addR(c,{kind:'Veto or consent over decisions',country:'United States'}); }));
+neg('Q4-D2','an observer right',bm(c=>{ addR(c,{kind:'Observer or attendance right'}); }));
+neg('Q4-D2','a right with no kind chosen',bm(c=>{ addR(c,{kind:''}); }));
+t('Q4-D2 says a waived right is recorded as waived in its reason', ()=>{ const f=findings(fx(bm(c=>{ addR(c,{kind:'Veto or consent over decisions',waived:true,holder:'Holder One'}); }))).filter(x=>x.rule==='Q4-D2'); return (f.length===1&&/waived/.test(f[0].msg)&&/Holder One/.test(f[0].msg))||f; });
+
+/* Q4-D3: binding authority */
+pos('Q4-D3','a foreign right of binding authority to act for the entity',bm(c=>{ addR(c,{kind:'Binding authority to act for the entity'}); }));
+pos('Q4-D3','a waived binding-authority right still counts',bm(c=>{ addR(c,{kind:'Binding authority to act for the entity',waived:true}); }));
+neg('Q4-D3','a veto (Q4-D2)',bm(c=>{ addR(c,{kind:'Veto or consent over decisions'}); }));
+neg('Q4-D3','a U.S. holder of binding authority',bm(c=>{ addR(c,{kind:'Binding authority to act for the entity',country:'United States'}); }));
+neg('Q4-D3','no rights',bm());
+
+/* Q4-D5: control covenant */
+pos('Q4-D5','a foreign lender with a covenant to assume operational control',bm(c=>{ c.baseline.debts[0].controlCovenant=true; }));
+t('Q4-D5 fires: a U.S. lender owned or controlled by a foreign person with the covenant (DATA-04 also flags the U.S. country)', ()=>fired(fx(bm(c=>{ Object.assign(c.baseline.debts[0],{country:'United States',lenderForeignControlledUS:true,controlCovenant:true}); }))).includes('Q4-D5')||'did not fire');
+neg('Q4-D5','a foreign lender with no covenant (clean fixture)',bm());
+neg('Q4-D5','a foreign lender whose covenant box is not ticked',bm(c=>{ c.baseline.debts[0].controlCovenant=false; }));
+neg('Q4-D5','a U.S. lender with the covenant and no foreign control',bm(c=>{ Object.assign(c.baseline.debts[0],{country:'United States',controlCovenant:true}); }));
+
+/* Q4-D6: reports to a foreign person */
+pos('Q4-D6','a manager who takes direction from a foreign person',bp(c=>{ addPer(c,{roles:R('manager'),reportsToForeign:true,reportsToParty:'Alpine Fictional Holdings'}); }));
+pos('Q4-D6','the flag counts whatever the person\'s citizenship (a U.S. citizen reporting to a foreign person)',bp(c=>{ addPer(c,{citizenship:'US',roles:R('officer'),reportsToForeign:true}); }));
+neg('Q4-D6','a person who does not report to a foreign person',bp(c=>{ addPer(c,{roles:R('manager'),reportsToForeign:false,reportsToParty:'Alpine Fictional Holdings'}); }));
+neg('Q4-D6','the clean fixture');
+
+/* Q4-01 */
+pos('Q4-01','a director appointed by a foreign person and no foreign elect right recorded',bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings'}); }));
+pos('Q4-01','only a veto right is recorded, which is not an appointment right',bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true}); addR(c,{kind:'Veto or consent over decisions'}); }));
+neg('Q4-01','the matching right to elect or appoint directors is recorded',bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true}); addR(c,{kind:'Elect or appoint directors'}); }));
+neg('Q4-01','a right to appoint or remove officers or managers is recorded',bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true}); addR(c,{kind:'Appoint or remove officers or managers'}); }));
+neg('Q4-01','the person is not marked as appointed by a foreign person',bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:false}); }));
+t('Q4-01 is a warning, so it adds no Error finding', ()=>errsOf(fx(bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true}); }))).length===0||'error raised');
+
+/* Q4-02 and KMP-04 need a later context: documented as deferred, and shown to stay silent without it. */
+t('Q4-02 stays silent without a scenario in the context (no scenario: baseline)', ()=>!fired(fx(bm(c=>{ addR(c,{kind:'Veto or consent over decisions',waived:true}); }))).includes('Q4-02')||'fired');
+t('KMP-04 stays silent without a tier in the context', ()=>!fired(fx(bp(c=>{ addPer(c,{citizenship:FR,roles:R('smo'),requiresPCL:true,residesUS:'No'}); }))).includes('KMP-04')||'fired');
+
+/* Q8-D1 */
+pos('Q8-D1','an officer who is a consultant to a foreign person',bp(c=>{ addPer(c,{roles:R('officer'),foreignRole:'Consultant',foreignRoleParty:'Gamma Fictional Holdings'}); }));
+['director','committee','manager','smo','fso','itpso','otherKmp'].forEach(k=>{ pos('Q8-D1','a '+k+' who holds a position with a foreign person',bp(c=>{ addPer(c,{roles:R(k),foreignRole:'Board member of a foreign company'}); })); });
+pos('Q8-D1','the foreign role is what counts, not citizenship (a U.S. citizen)',bp(c=>{ addPer(c,{citizenship:'US',roles:R('manager'),foreignRole:'Representative'}); }));
+neg('Q8-D1','a manager with a blank foreign role',bp(c=>{ addPer(c,{roles:R('manager'),foreignRole:''}); }));
+neg('Q8-D1','a manager whose foreign role is only spaces',bp(c=>{ addPer(c,{roles:R('manager'),foreignRole:'   '}); }));
+neg('Q8-D1','an observer-only person with a foreign role (not a management position)',bp(c=>{ addPer(c,{roles:R('observer'),foreignRole:'Consultant'}); }));
+neg('Q8-D1','a person with no role ticked and a foreign role',bp(c=>{ addPer(c,{foreignRole:'Consultant'}); }));
+neg('Q8-D1','the clean fixture');
+t('Q8-D1 message carries the capacity and the foreign person', ()=>{ const f=findings(fx(bp(c=>{ addPer(c,{name:'Bo Sample',roles:R('officer'),foreignRole:'Consultant',foreignRoleParty:'Gamma Fictional Holdings'}); }))).filter(x=>x.rule==='Q8-D1'); return (f.length===1&&/Bo Sample/.test(f[0].msg)&&/Consultant/.test(f[0].msg)&&/Gamma Fictional Holdings/.test(f[0].msg))||f; });
+
+/* KMP-01 */
+pos('KMP-01','no person has the SMO role',bp(c=>{ addPer(c,{roles:R('director')}); }));
+pos('KMP-01','no people recorded at all',bp());
+pos('KMP-01','two people have the SMO role',bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{roles:R('smo','fso')}); }));
+neg('KMP-01','exactly one SMO (clean fixture)');
+neg('KMP-01','exactly one SMO among several people',bp(c=>{ addPer(c,{roles:R('director')}); addPer(c,{roles:R('smo')}); addPer(c,{roles:R('officer')}); }));
+neg('KMP-01','one SMO who is also FSO and ITPSO',bp(c=>{ addPer(c,{roles:R('smo','fso','itpso')}); }));
+t('KMP-01 is a warning and says how many SMOs are recorded', ()=>{
+  const none=findings(fx(bp())).filter(x=>x.rule==='KMP-01'), two=findings(fx(bp(c=>{ addPer(c,{name:'Cy Sample',roles:R('smo')}); addPer(c,{name:'Di Sample',roles:R('smo')}); }))).filter(x=>x.rule==='KMP-01');
+  return (none.length===1&&none[0].sev==='warn'&&/No person/.test(none[0].msg)&&two.length===1&&/2 persons/.test(two[0].msg)&&/Cy Sample/.test(two[0].msg)&&/Di Sample/.test(two[0].msg))||{none,two}; });
+
+/* KMP-02 */
+['smo','fso','itpso'].forEach(k=>{ pos('KMP-02','a foreign '+k.toUpperCase(),bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:FR,roles:R(k==='smo'?'fso':k)}); })); });
+pos('KMP-02','a foreign SMO (replacing the clean SMO)',bp(c=>{ addPer(c,{citizenship:FR,roles:R('smo')}); }));
+neg('KMP-02','U.S. citizens in all three roles (clean fixture)');
+neg('KMP-02','a dual national "US/Ruritania" SMO',bp(c=>{ addPer(c,{citizenship:'US/Ruritania',roles:R('smo')}); }));
+neg('KMP-02','an SMO with a blank citizenship (left to DATA-05 and the evaluation)',bp(c=>{ addPer(c,{citizenship:'',roles:R('smo')}); }));
+neg('KMP-02','a foreign director who is not SMO, FSO or ITPSO',bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:FR,roles:R('director','officer','manager','committee','otherKmp')}); }));
+neg('KMP-02','a foreign person with no role ticked',bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:FR}); }));
+
+/* KMP-03 */
+pos('KMP-03','a foreign director',bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:FR,roles:R('director')}); }));
+pos('KMP-03','a foreign officer',bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:FR,roles:R('officer')}); }));
+neg('KMP-03','a U.S. officer and director (clean fixture)');
+neg('KMP-03','a dual national "US/Ruritania" director',bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:'US/Ruritania',roles:R('director')}); }));
+neg('KMP-03','a foreign manager (not a director or officer)',bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:FR,roles:R('manager')}); }));
+neg('KMP-03','a foreign committee member',bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:FR,roles:R('committee')}); }));
+neg('KMP-03','a foreign observer',bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:FR,roles:R('observer')}); }));
+neg('KMP-03','a foreign person with no role ticked',bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:FR}); }));
+neg('KMP-03','a director with a blank citizenship',bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:'',roles:R('director')}); }));
+t('Q3-D1, KMP-03 together: a foreign officer fires both, the second only as a note', ()=>{ const f=findings(fx(bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:FR,roles:R('officer')}); }))); const k=f.find(x=>x.rule==='KMP-03'); return (f.some(x=>x.rule==='Q3-D1')&&k&&k.sev==='info'&&/Q3-D1/.test(k.msg))||f.map(x=>x.rule); });
+
+t('severities and item mapping: Q3-D1 sets item 3; Q4-D1, D2, D3, D4, D5, D6 set item 4; Q8-D1 sets item 8; the rest set none', ()=>{
+  const m=PR.J('RULES.filter(function(r){return /^(Q3|Q4|Q8|KMP)-/.test(r.id);}).map(function(r){return [r.id,r.item||"",r.sev];})');
+  const item={'Q3-D1':'3','Q4-D1':'4','Q4-D2':'4','Q4-D3':'4','Q4-D4':'4','Q4-D5':'4','Q4-D6':'4','Q8-D1':'8'};
+  const sev={'Q3-01':'info','Q3-02':'info','Q3-D1':'info','Q4-01':'warn','Q4-02':'warn','KMP-01':'warn','KMP-02':'warn','KMP-03':'info','KMP-04':'warn','Q8-D1':'info'};
+  const bad=m.filter(x=>(item[x[0]]||'')!==x[1]||(/-D\d$/.test(x[0])?'info':sev[x[0]])!==x[2]); return (m.length===16&&!bad.length)||{n:m.length,bad}; });
+t('S4 rule messages state facts and do not tell the user what to change', ()=>{
+  const recs=[fx(bmp(c=>{ addPer(c,{citizenship:FR,roles:R('director','smo'),foreignRole:'Consultant',reportsToForeign:true,appointedByForeign:true}); addPer(c,{citizenship:'US/Ruritania',roles:R('smo')}); addPer(c,{citizenship:FR,roles:R('observer')});
+    addR(c,{kind:'Veto or consent over decisions',waived:true}); addR(c,{kind:'Elect or appoint directors'}); addR(c,{kind:'Binding authority to act for the entity'}); c.baseline.debts[0].controlCovenant=true; }))];
+  const msgs=[]; recs.forEach(r=>findings(r).filter(x=>/^(Q3|Q4|Q8|KMP)-/.test(x.rule)).forEach(x=>msgs.push(x.rule+': '+x.msg)));
+  const bad=msgs.filter(m=>/\b(you should|you must|please|change the|should be changed|reduce|increase|set it to|enter a|remove the|untick)\b/i.test(m)); return (msgs.length>=10&&!bad.length)||{n:msgs.length,bad}; });
+t('no S4 rule throws on hostile or missing role data (roles absent, a string, an array, null)', ()=>{
+  const f=findings(fx(bp(c=>{ c.baseline.people.push({id:'h1',name:'A',citizenship:FR}); c.baseline.people.push({id:'h2',name:'B',citizenship:FR,roles:'director'}); c.baseline.people.push({id:'h3',name:'C',citizenship:FR,roles:['director']}); c.baseline.people.push({id:'h4',name:'D',citizenship:FR,roles:null}); c.baseline.people.push({id:'h5',name:'E',citizenship:FR,roles:{director:'true'}}); })));
+  const ex=f.filter(x=>/exception$/.test(x.key)); return (!ex.length&&!f.some(x=>x.rule==='Q3-D1'))||{ex,q3:f.filter(x=>x.rule==='Q3-D1')}; });
+
+/* Deferred coverage (explicit, named, checked) */
+t('DEFERRED_COVERAGE lists only real rules, each with a slice, and none that already has both cases', ()=>{
+  const ids=Object.keys(DEFERRED_COVERAGE); const unreal=ids.filter(i=>!RT.some(r=>r.id===i)); const noSlice=ids.filter(i=>!/^S\d+\b/.test(DEFERRED_COVERAGE[i]));
+  const both=ids.filter(i=>POS.has(i)&&NEG.has(i)); return (ids.length>0&&!unreal.length&&!noSlice.length&&!both.length)||{unreal,noSlice,both}; });
+
+t('every built rule (all families) has at least one positive and one negative case, or is on the named deferred list', ()=>{
+  const missing=RT.filter(r=>!(POS.has(r.id)&&NEG.has(r.id))&&!Object.prototype.hasOwnProperty.call(DEFERRED_COVERAGE,r.id)).map(r=>r.id); return !missing.length||missing; });
 t('no S3 rule throws on unreadable numbers (no exception findings)', ()=>{ const f=findings(fx(bm(c=>{ addO(c,{pctEquity:'x'}); addP(c,{pctOfEntity:'y'}); addA(c,{pctOwned:'z'}); }))).filter(x=>/exception$/.test(x.key)); return !f.length||f; });
 
 /* ═══════════════ T4 (S3). Boundaries: Q1, Q2, Q4-D4 through the evaluation ═══════════════ */
 H('T4. Boundaries and the item answers for Q1, Q2 and Q4-D4');
 const CONF={L1:true,L5:true};
+/* Every area Q4 depends on. L7 has no screen until S5, so it is confirmed through setComplete (the API) or the record. */
+const ALLC={L1:true,L2:true,L3:true,L5:true,L7:true};
 /* An evaluation of a bare record with the given confirmations, returning each item's answer. */
 const evRec=(mut,cmp)=>fx(bm(c=>{ c.baseline.complete=Object.assign({},cmp||CONF); if(mut) mut(c); }));
 const evalOf=rec=>PR.J('(function(){ const e=evaluateBaseline(normalizeRecord('+JSON.stringify(rec)+')); const a={}; ITEM_KEYS.forEach(function(k){a[k]=e.items[k].answer;}); return {a:a,items:e.items}; })()');
@@ -494,17 +664,18 @@ t('Q2 boundary: 10.01 is Yes and 0 is No', ()=>{ const a=ans(c=>{ addA(c,{pctOwn
 t('Q2 a U.S.-organized affiliate, even foreign-controlled and wholly owned, is not a foreign interest: Q2 is No', ()=>{
   const a=ans(c=>{ addA(c,Object.assign({pctOwned:'100'},US_FC)); })['2'], b=ans(c=>{ addA(c,{country:'United States',pctOwned:'100'}); })['2']; return (a==='no'&&b==='no')||{a,b}; });
 t('Q2 a foreign-organized affiliate at 100 is Yes', ()=>ans(c=>{ addA(c,{pctOwned:'100'}); })['2']==='yes'||'not Yes');
-t('Q4-D4 boundary: exactly 50 of the vote does not make Q4 Yes (Q4 stays not evaluated); 50.01 does', ()=>{
-  const a=ans(c=>{ addO(c,{pctVoting:'50'}); })['4'], b=ans(c=>{ addO(c,{pctVoting:'50.01'}); })['4']; return (a==='notEvaluated'&&b==='yes')||{a,b}; });
+t('Q4-D4 boundary: exactly 50 of the vote does not make Q4 Yes (all five areas confirmed: No); 50.01 does', ()=>{
+  const a=ans(c=>{ addO(c,{pctVoting:'50'}); },ALLC)['4'], b=ans(c=>{ addO(c,{pctVoting:'50.01'}); },ALLC)['4']; return (a==='no'&&b==='yes')||{a,b}; });
 t('Q4-D4 a foreign-controlled U.S. entity at 50.01 makes Q4 Yes; at 50 it does not', ()=>{
-  const f=p=>ans(c=>{ addO(c,Object.assign({pctVoting:p},US_FC)); })['4']; const a=f('50.01'), b=f('50'); return (a==='yes'&&b==='notEvaluated')||{a,b}; });
+  const f=p=>ans(c=>{ addO(c,Object.assign({pctVoting:p},US_FC)); },ALLC)['4']; const a=f('50.01'), b=f('50'); return (a==='yes'&&b==='no')||{a,b}; });
 t('Q4-D4 an affiliated group at 50.01 makes Q4 Yes; same country alone does not aggregate the vote', ()=>{
-  const a=ans(c=>{ addO(c,{country:'Ruritania',pctVoting:'30',affiliateGroup:'G2'}); addO(c,{country:'Freedonia',pctVoting:'20.01',affiliateGroup:'G2'}); })['4'];
-  const b=ans(c=>{ addO(c,{pctVoting:'30'}); addO(c,{pctVoting:'30'}); })['4']; return (a==='yes'&&b==='notEvaluated')||{a,b}; });
+  const a=ans(c=>{ addO(c,{country:'Ruritania',pctVoting:'30',affiliateGroup:'G2'}); addO(c,{country:'Freedonia',pctVoting:'20.01',affiliateGroup:'G2'}); },ALLC)['4'];
+  const b=ans(c=>{ addO(c,{pctVoting:'30'}); addO(c,{pctVoting:'30'}); },ALLC)['4']; return (a==='yes'&&b==='no')||{a,b}; });
 t('Q4-D4 a foreign parent makes Q4 Yes; a U.S. parent does not', ()=>{
-  const a=ans(c=>{ addP(c,{pctOfEntity:'60'}); })['4'], b=ans(c=>{ addP(c,{country:'United States',pctOfEntity:'60'}); })['4']; return (a==='yes'&&b==='notEvaluated')||{a,b}; });
-t('Q4-D4 board seats: 3 of 5 foreign appointments is Yes; exactly half is not', ()=>{
-  const f=n=>ans(c=>{ c.baseline.board={votingSeats:'5'}; addR(c,{kind:'Elect or appoint directors',seats:n}); })['4']; const a=f('3'), b=f('2.5'); return (a==='yes'&&b==='notEvaluated')||{a,b}; });
+  const a=ans(c=>{ addP(c,{pctOfEntity:'60'}); },ALLC)['4'], b=ans(c=>{ addP(c,{country:'United States',pctOfEntity:'60'}); },ALLC)['4']; return (a==='yes'&&b==='no')||{a,b}; });
+t('Q4-D4 board seats: 3 of 5 foreign appointments adds the Q4-D4 reason; exactly half does not (Q4 is Yes either way, through Q4-D1)', ()=>{
+  const f=n=>{ const e=evalOf(evRec(c=>{ c.baseline.board={votingSeats:'5'}; addR(c,{kind:'Elect or appoint directors',seats:n}); },ALLC)).items['4']; return {ans:e.answer,rules:e.reasons.map(x=>x.rule)}; };
+  const a=f('3'), b=f('2.5'); return (a.ans==='yes'&&b.ans==='yes'&&a.rules.includes('Q4-D4')&&!b.rules.includes('Q4-D4')&&a.rules.includes('Q4-D1')&&b.rules.includes('Q4-D1'))||{a,b}; });
 t('Q4 Yes reasons name Q4-D4; Q1 and Q2 reasons name their derivation rules', ()=>{
   const e=evalOf(evRec(c=>{ addO(c,{pctEquity:'6',pctVoting:'55'}); addA(c,{pctOwned:'12'}); })).items;
   const ids=k=>e[k].reasons.map(x=>x.rule); return (JSON.stringify(ids('1'))==='["Q1-D1"]'&&JSON.stringify(ids('2'))==='["Q2-D1"]'&&JSON.stringify(ids('4'))==='["Q4-D4"]'&&e['1'].reasons[0].msg.length>10)||{q1:ids('1'),q2:ids('2'),q4:ids('4')}; });
@@ -530,13 +701,14 @@ t('Yes wins over Undetermined: an unconfirmed area plus an owner at 6 is Yes', (
 t('Yes wins over Undetermined: a Yes owner plus a blank owner is Yes', ()=>ans(c=>{ addO(c,{pctEquity:'6'}); addO(c,{}); })['1']==='yes'||'not Yes');
 t('Yes wins over Undetermined: a 10% affiliate plus a blank affiliate, areas unconfirmed, is Yes', ()=>ans(c=>{ addA(c,{pctOwned:'10'}); addA(c,{pctOwned:''}); },{})['2']==='yes'||'not Yes');
 t('a Yes item carries its reasons and no causes', ()=>{ const e=evalOf(evRec(c=>{ addO(c,{pctEquity:'6'}); addO(c,{}); },{})).items['1']; return (e.answer==='yes'&&e.reasons.length===1&&e.causes.length===0)||e; });
-t('items not yet built (3, 5, 6, 7a, 7b, 8, 9) are notEvaluated and never No, with every area confirmed', ()=>{
-  const all={L1:true,L2:true,L3:true,L5:true,L7:true,L8:true,L9:true,OTHER:true}; const a=Z(all); const bad=['3','5','6','7a','7b','8','9'].filter(k=>a[k]!=='notEvaluated'); return !bad.length||a; });
-t('items not yet built are notEvaluated with nothing confirmed, too', ()=>{ const a=Z({}); const bad=['3','5','6','7a','7b','8','9'].filter(k=>a[k]!=='notEvaluated'); return !bad.length||a; });
-t('item 4 with no Q4-D4 fact is notEvaluated, not No', ()=>Z({L1:true,L2:true,L3:true,L5:true,L7:true})['4']==='notEvaluated'||'not notEvaluated');
+t('items not yet built (5, 6, 7a, 7b, 9) are notEvaluated and never No, with every area confirmed', ()=>{
+  const all={L1:true,L2:true,L3:true,L5:true,L7:true,L8:true,L9:true,OTHER:true}; const a=Z(all); const bad=['5','6','7a','7b','9'].filter(k=>a[k]!=='notEvaluated'); return !bad.length||a; });
+t('items not yet built are notEvaluated with nothing confirmed, too', ()=>{ const a=Z({}); const bad=['5','6','7a','7b','9'].filter(k=>a[k]!=='notEvaluated'); return !bad.length||a; });
+t('item 4 with no Q4 fact is No when L1, L2, L3, L5 and L7 are all confirmed', ()=>Z(ALLC)['4']==='no'||Z(ALLC)['4']);
+t('item 4 with no Q4 fact is Undetermined (never No) while L7 is unconfirmed, and says which area', ()=>{ const e=evalOf(evRec(null,{L1:true,L2:true,L3:true,L5:true})).items['4']; return (e.answer==='undetermined'&&e.causes.some(x=>x.kind==='unconfirmed'&&x.lever==='L7'))||e; });
 t('the ten items are present in order and every answer is one of the four values', ()=>{ const e=evalOf(evRec()); const keys=PR.J('ITEM_KEYS'); const ok=JSON.stringify(keys)==='["1","2","3","4","5","6","7a","7b","8","9"]'&&Object.values(e.a).every(v=>['yes','no','undetermined','notEvaluated'].includes(v)); return ok||{keys,a:e.a}; });
-t('notEvaluated items are marked not live and carry no cause', ()=>{ const e=evalOf(evRec()).items; return (e['1'].live===true&&e['2'].live===true&&['3','5','9'].every(k=>e[k].live===false&&e[k].causes.length===0))||'live flags wrong'; });
-t('ITEM_DEPS lists the areas each item depends on (Q1: L1, L5; Q2: L5)', ()=>{ const d=PR.J('ITEM_DEPS'); return (JSON.stringify(d['1'])==='["L1","L5"]'&&JSON.stringify(d['2'])==='["L5"]')||d; });
+t('notEvaluated items are marked not live and carry no cause; items 1, 2, 3, 4 and 8 are live', ()=>{ const e=evalOf(evRec()).items; return (['1','2','3','4','8'].every(k=>e[k].live===true)&&['5','6','7a','7b','9'].every(k=>e[k].live===false&&e[k].causes.length===0&&e[k].answer==='notEvaluated'))||'live flags wrong'; });
+t('ITEM_DEPS lists the areas each item depends on (Q1: L1, L5; Q2: L5; Q3: L2, L3; Q4: L1, L2, L3, L5, L7; Q8: L3)', ()=>{ const d=PR.J('ITEM_DEPS'); return (JSON.stringify(d['1'])==='["L1","L5"]'&&JSON.stringify(d['2'])==='["L5"]'&&JSON.stringify(d['3'])==='["L2","L3"]'&&JSON.stringify(d['4'])==='["L1","L2","L3","L5","L7"]'&&JSON.stringify(d['8'])==='["L3"]')||d; });
 t('evaluate(state, complete) agrees with evaluateBaseline(record) and baselineState drops the confirmations', ()=>{
   const rec=evRec(c=>{ addO(c,{pctEquity:'6'}); },{L1:true});
   const o=PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(rec)+'); const s=baselineState(r); const a=evaluate(s,r.baseline.complete), b=evaluateBaseline(r); const x={},y={}; ITEM_KEYS.forEach(function(k){x[k]=a.items[k].answer;y[k]=b.items[k].answer;}); return {x:x,y:y,hasComplete:("complete" in s),hasEntity:("entity" in s)}; })()');
@@ -547,7 +719,91 @@ t('setComplete: true confirms and audits; the same value again adds no audit ent
   const o=PR.J('(function(){ const r=blankRecord(); const n0=r.audit.length; const a=setComplete(r,"L1",true); const n1=r.audit.length; const b=setComplete(r,"L1",true); const n2=r.audit.length; const c=setComplete(r,"L1",false); const d=setComplete(r,"L99",true); return {a:a,b:b,c:c,d:d,add:n1-n0,again:n2-n1,now:r.baseline.complete.L1,act:r.audit[r.audit.length-1].action,keys:Object.keys(r.baseline.complete).length}; })()');
   return (o.a===true&&o.b===true&&o.c===true&&o.d===false&&o.add===1&&o.again===0&&o.now===false&&o.act==='Area confirmation withdrawn'&&o.keys===8)||o; });
 t('setComplete only accepts a boolean true as on', ()=>{ const v=PR.J('(function(){ const r=blankRecord(); setComplete(r,"L5","true"); return r.baseline.complete.L5; })()'); return v===false||v; });
-t('LEVERS names L1 (owners) and L5 (parents, affiliates) with a confirmation sentence', ()=>{ const l=PR.J('LEVERS'); return (JSON.stringify(l.L1.lists)==='["owners"]'&&JSON.stringify(l.L5.lists)==='["parents","affiliates"]'&&l.L1.confirm.length>10&&l.L5.confirm.length>10)||l; });
+t('LEVERS names L1 (owners), L2 (rights), L3 (people) and L5 (parents, affiliates), each with a confirmation sentence', ()=>{ const l=PR.J('LEVERS'); return (JSON.stringify(l.L1.lists)==='["owners"]'&&JSON.stringify(l.L2.lists)==='["rights"]'&&JSON.stringify(l.L3.lists)==='["people"]'&&JSON.stringify(l.L5.lists)==='["parents","affiliates"]'&&['L1','L2','L3','L5'].every(k=>l[k].confirm.length>10))||l; });
+
+/* ═══════════════ Q3, Q4 and Q8 through the evaluation (S4): owner decisions, no-role semantics, Undetermined ═══════════════ */
+H('Q3, Q4 and Q8: owner decisions, no-role semantics and Undetermined');
+const ev4=(mut,cmp)=>evalOf(evRec(mut,cmp||ALLC));
+const a4=(mut,cmp)=>ev4(mut,cmp).a;
+const causeKinds=(e,k)=>e.items[k].causes.map(x=>x.kind+(x.lever?':'+x.lever:''));
+t('a clean record with every area confirmed: Q3, Q4 and Q8 are No (L7 confirmed through the record)', ()=>{ const a=a4(null); return (a['3']==='no'&&a['4']==='no'&&a['8']==='no')||a; });
+t('setComplete accepts L7 (no screen until S5) and writes an audit entry; Q4 is then determined', ()=>{
+  const o=PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(evRec(null,{L1:true,L2:true,L3:true,L5:true}))+'); const n0=r.audit.length; const before=evaluateBaseline(r).items["4"].answer; const ok=setComplete(r,"L7",true); const after=evaluateBaseline(r).items["4"].answer; return {before:before,ok:ok,after:after,audit:r.audit.length-n0,detail:r.audit[r.audit.length-1].detail}; })()');
+  return (o.before==='undetermined'&&o.ok===true&&o.after==='no'&&o.audit===1&&o.detail==='L7')||o; });
+/* Q3 */
+t('Q3: a foreign director is Yes with the Q3-D1 reason; a U.S. director is No', ()=>{
+  const e=ev4(c=>{ addPer(c,{name:'Ev Foreign',citizenship:FR,roles:R('director')}); }); const b=a4(c=>{ addPer(c,{citizenship:'US',roles:R('director')}); });
+  return (e.a['3']==='yes'&&JSON.stringify(e.items['3'].reasons.map(x=>x.rule))==='["Q3-D1"]'&&/Ev Foreign/.test(e.items['3'].reasons[0].msg)&&b['3']==='no')||{e,b}; });
+t('Q3 every management role makes a foreign person Yes (director, committee, officer, manager, SMO, FSO, ITPSO, other KMP)', ()=>{
+  const bad=['director','committee','officer','manager','smo','fso','itpso','otherKmp'].filter(k=>a4(c=>{ addPer(c,{citizenship:FR,roles:R(k)}); })['3']!=='yes'); return !bad.length||bad; });
+t('Q3 boundary: a dual national "US/Ruritania" director is No; "Ruritania/Freedonia" is Yes', ()=>{
+  const a=a4(c=>{ addPer(c,{citizenship:'US/Ruritania',roles:R('director')}); })['3'], b=a4(c=>{ addPer(c,{citizenship:'Ruritania/Freedonia',roles:R('director')}); })['3']; return (a==='no'&&b==='yes')||{a,b}; });
+/* OD-4 */
+t('OD-4: a foreign observer-only person does not make Q3 Yes (Q3 is No)', ()=>{ const e=ev4(c=>{ addPer(c,{citizenship:FR,roles:R('observer')}); }); return (e.a['3']==='no'&&e.items['3'].reasons.length===0)||e.items['3']; });
+t('OD-4: a foreign observer-only person does not by itself make Q4 Yes (Q4 is No)', ()=>{ const a=a4(c=>{ addPer(c,{citizenship:FR,roles:R('observer')}); }); return a['4']==='no'||a; });
+t('OD-4: a foreign observer person plus an observer or attendance right (L2) still leaves Q3 and Q4 No', ()=>{
+  const a=a4(c=>{ addPer(c,{citizenship:FR,roles:R('observer')}); addR(c,{kind:'Observer or attendance right'}); }); return (a['3']==='no'&&a['4']==='no')||a; });
+t('OD-4: the Q3-02 note is recorded for the observer but sets no item', ()=>{
+  const f=findings(fx(bm(c=>{ addPer(c,{citizenship:FR,roles:R('observer')}); }))); const e=ev4(c=>{ addPer(c,{citizenship:FR,roles:R('observer')}); });
+  return (f.some(x=>x.rule==='Q3-02')&&!e.items['3'].reasons.some(x=>x.rule==='Q3-02')&&!e.items['4'].reasons.length)||e.items; });
+t('OD-4: an observer who also holds a management role is a member: Q3 Yes', ()=>a4(c=>{ addPer(c,{citizenship:FR,roles:R('observer','officer')}); })['3']==='yes'||'not Yes');
+/* OD-5 */
+t('OD-5: any foreign veto or consent right makes Q4 Yes, with the Q4-D2 reason', ()=>{ const e=ev4(c=>{ addR(c,{kind:'Veto or consent over decisions'}); }); return (e.a['4']==='yes'&&JSON.stringify(e.items['4'].reasons.map(x=>x.rule))==='["Q4-D2"]')||e.items['4']; });
+t('OD-5 / T5: a waived veto still makes Q4 Yes, and the reason says it is recorded as waived', ()=>{ const e=ev4(c=>{ addR(c,{kind:'Veto or consent over decisions',waived:true}); }); return (e.a['4']==='yes'&&/waived/.test(e.items['4'].reasons[0].msg))||e.items['4']; });
+t('OD-5 / T5: a waived right of every counting kind still makes Q4 Yes', ()=>{
+  const bad=['Elect or appoint directors','Remove directors','Appoint or remove officers or managers','Veto or consent over decisions','Binding authority to act for the entity','Other power over decisions or activities'].filter(k=>a4(c=>{ addR(c,{kind:k,waived:true}); })['4']!=='yes'); return !bad.length||bad; });
+t('OD-5: the same veto un-waived and waived give the same answer (Yes, Yes)', ()=>{ const f=w=>a4(c=>{ addR(c,{kind:'Veto or consent over decisions',waived:w}); })['4']; return (f(false)==='yes'&&f(true)==='yes')||[f(false),f(true)]; });
+t('OD-5: a veto that works only together with others, or whose consenting persons are not foreign, is still Yes', ()=>a4(c=>{ addR(c,{kind:'Veto or consent over decisions',acts:'Only with consent of others',consentForeign:false}); })['4']==='yes'||'not Yes');
+t('OD-5: other power over decisions and binding authority make Q4 Yes', ()=>{ const a=a4(c=>{ addR(c,{kind:'Other power over decisions or activities'}); })['4'], b=a4(c=>{ addR(c,{kind:'Binding authority to act for the entity'}); })['4']; return (a==='yes'&&b==='yes')||{a,b}; });
+t('a right that is only information or attendance does not make Q4 Yes', ()=>{ const a=a4(c=>{ addR(c,{kind:'Information right'}); })['4'], b=a4(c=>{ addR(c,{kind:'Observer or attendance right'}); })['4']; return (a==='no'&&b==='no')||{a,b}; });
+t('T4: a U.S. holder of a veto is not a foreign person: Q4 No; a foreign-controlled U.S. entity holding it: Yes; a dual national holder "US/Ruritania": No; a blank country: Yes', ()=>{
+  const v=o=>a4(c=>{ addR(c,Object.assign({kind:'Veto or consent over decisions'},o)); })['4'];
+  const r={us:v({country:'United States'}),fc:v(US_FC),dual:v({country:'US/Ruritania'}),blank:v({country:''})}; return (r.us==='no'&&r.fc==='yes'&&r.dual==='no'&&r.blank==='yes')||r; });
+t('T4: a foreign-controlled U.S. entity holding an elect right makes Q4 Yes; foreign-controlled but with no controller country still counts as foreign', ()=>{
+  const a=a4(c=>{ addR(c,Object.assign({kind:'Elect or appoint directors'},US_FC)); })['4'], b=a4(c=>{ addR(c,{kind:'Elect or appoint directors',country:'United States',foreignControlled:true,controllerCountry:''}); })['4']; return (a==='yes'&&b==='yes')||{a,b}; });
+t('Q4: a lender covenant (Q4-D5) and a reporting line to a foreign person (Q4-D6) each make Q4 Yes', ()=>{
+  const a=a4(c=>{ c.baseline.debts=[{id:'dq',creditor:'Delta Sample Bank',country:'Freedonia',controlCovenant:true}]; })['4'];
+  const e=ev4(c=>{ addPer(c,{roles:R('manager'),reportsToForeign:true,reportsToParty:'Alpine Fictional Holdings'}); }); return (a==='yes'&&e.a['4']==='yes'&&e.items['4'].reasons[0].rule==='Q4-D6')||{a,e:e.items['4']}; });
+t('Q4-01 is a warning: a person appointed by a foreign person with no right recorded does not make Q4 Yes by itself', ()=>{ const a=a4(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true}); }); return a['4']==='no'||a; });
+t('Q4 reasons from several rules are all listed (veto, binding authority, covenant)', ()=>{ const e=ev4(c=>{ addR(c,{kind:'Veto or consent over decisions'}); addR(c,{kind:'Binding authority to act for the entity'}); }); return JSON.stringify(e.items['4'].reasons.map(x=>x.rule))==='["Q4-D2","Q4-D3"]'||e.items['4'].reasons; });
+/* Q8 */
+t('Q8: a manager with a position with a foreign person is Yes (Q8-D1 reason); an observer-only person with one is No', ()=>{
+  const e=ev4(c=>{ addPer(c,{roles:R('manager'),foreignRole:'Consultant',foreignRoleParty:'Gamma Fictional Holdings'}); }); const b=a4(c=>{ addPer(c,{roles:R('observer'),foreignRole:'Consultant'}); });
+  return (e.a['8']==='yes'&&e.items['8'].reasons[0].rule==='Q8-D1'&&b['8']==='no')||{e:e.items['8'],b}; });
+/* No-role semantics */
+t('no role: a person with no role ticked is not management: Q3-D1, Q8-D1 and KMP-03 skip them', ()=>{
+  const f=fired(fx(bmp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:FR,foreignRole:'Consultant'}); }))); const bad=['Q3-D1','Q8-D1','KMP-03','KMP-02'].filter(x=>f.includes(x)); return !bad.length||bad; });
+t('no role: a person with no role ticked makes Q3 and Q8 Undetermined (never No), with a cause that names the person', ()=>{
+  const e=ev4(c=>{ addPer(c,{name:'No Role Person',citizenship:FR}); }); const c3=e.items['3'].causes, c8=e.items['8'].causes;
+  return (e.a['3']==='undetermined'&&e.a['8']==='undetermined'&&c3.some(x=>x.kind==='blank'&&/No Role Person/.test(x.msg)&&/no role/i.test(x.msg))&&c8.some(x=>x.kind==='blank'&&/No Role Person/.test(x.msg)))||e.items; });
+t('no role: a U.S. citizen with no role ticked also leaves Q3 and Q8 Undetermined (the roles are unknown)', ()=>{ const a=a4(c=>{ addPer(c,{citizenship:'US'}); }); return (a['3']==='undetermined'&&a['8']==='undetermined')||a; });
+t('no role: a Yes from elsewhere wins: no-role person plus a foreign director gives Q3 Yes; plus an officer with a foreign role gives Q8 Yes', ()=>{
+  const a=a4(c=>{ addPer(c,{citizenship:FR}); addPer(c,{citizenship:FR,roles:R('director')}); }), b=a4(c=>{ addPer(c,{citizenship:FR}); addPer(c,{roles:R('officer'),foreignRole:'Consultant'}); }); return (a['3']==='yes'&&b['8']==='yes'&&b['3']==='undetermined')||{a,b}; });
+t('no role: ticking a role resolves it (the same person as a U.S. manager makes Q3 and Q8 No)', ()=>{ const a=a4(c=>{ addPer(c,{citizenship:'US',roles:R('manager')}); }); return (a['3']==='no'&&a['8']==='no')||a; });
+t('no role: a person with no role does not affect Q4 and is not a foreign member for Q3-D1 even with foreign citizenship (Q4 stays No)', ()=>{ const a=a4(c=>{ addPer(c,{citizenship:FR}); }); return a['4']==='no'||a; });
+t('no role: a person whose roles object is missing, a string, an array or null counts as no role', ()=>{
+  const o=PR.J('["x",["director"],null,undefined,{director:"true"}].map(function(v){ const p={roles:v}; return [hasRole(p,"director"),inMgmt(p),observerOnly(p)]; }).concat([[hasRole(null,"director"),inMgmt(null),observerOnly(null)]])');
+  return o.every(x=>x[0]===false&&x[1]===false&&x[2]===false)||o; });
+t('role helpers: inMgmt is true for any non-observer role and false for observer only; observerOnly needs the observer role and no other', ()=>{
+  const o=PR.J('[inMgmt({roles:{director:true}}),inMgmt({roles:{observer:true}}),inMgmt({roles:{observer:true,manager:true}}),observerOnly({roles:{observer:true}}),observerOnly({roles:{observer:true,manager:true}}),observerOnly({roles:{}}),ROLE_KEYS.map(function(x){return x[0];})]');
+  return (JSON.stringify(o.slice(0,6))==='[true,false,true,true,false,false]'&&JSON.stringify(o[6])==='["director","committee","officer","manager","smo","fso","itpso","otherKmp","observer"]')||o; });
+/* Undetermined */
+t('Q3 Undetermined: L2 unconfirmed (all others confirmed) gives Undetermined with the lever named', ()=>{ const e=ev4(null,{L1:true,L2:false,L3:true,L5:true,L7:true}); return (e.a['3']==='undetermined'&&JSON.stringify(causeKinds(e,'3'))==='["unconfirmed:L2"]')||e.items['3']; });
+t('Q3 Undetermined: L3 unconfirmed gives Undetermined with the lever named', ()=>{ const e=ev4(null,{L1:true,L2:true,L3:false,L5:true,L7:true}); return (e.a['3']==='undetermined'&&JSON.stringify(causeKinds(e,'3'))==='["unconfirmed:L3"]')||e.items['3']; });
+t('Q3 depends on L2 and L3 only: L1, L5 or L7 unconfirmed leaves Q3 No', ()=>{ const a=a4(null,{L2:true,L3:true}); return a['3']==='no'||a; });
+t('Q8 depends on L3 only: L3 unconfirmed is Undetermined; L2 unconfirmed leaves Q8 No', ()=>{ const a=a4(null,{L1:true,L2:true,L3:false,L5:true,L7:true}), b=a4(null,{L3:true}); return (a['8']==='undetermined'&&b['8']==='no')||{a,b}; });
+t('Q4 Undetermined: each of L1, L2, L3, L5, L7 unconfirmed alone gives Undetermined with that lever named', ()=>{
+  const bad=['L1','L2','L3','L5','L7'].filter(l=>{ const e=ev4(null,Object.assign({},ALLC,{[l]:false})); return e.a['4']!=='undetermined'||JSON.stringify(causeKinds(e,'4'))!==JSON.stringify(['unconfirmed:'+l]); }); return !bad.length||bad; });
+t('Yes wins: a foreign director gives Q3 Yes even with L2 and L3 unconfirmed; a veto gives Q4 Yes with every area unconfirmed', ()=>{
+  const a=a4(c=>{ addPer(c,{citizenship:FR,roles:R('director')}); },{L1:true,L5:true}), b=a4(c=>{ addR(c,{kind:'Veto or consent over decisions'}); },{}); return (a['3']==='yes'&&b['4']==='yes')||{a,b}; });
+t('Q3 blank citizenship: a director with no citizenship entered is Undetermined with a blank cause (never No)', ()=>{ const e=ev4(c=>{ addPer(c,{name:'Blank Cit',citizenship:'',roles:R('director')}); }); return (e.a['3']==='undetermined'&&e.items['3'].causes.some(x=>x.kind==='blank'&&/Blank Cit/.test(x.msg)&&/citizenship/.test(x.msg)))||e.items['3']; });
+t('Q3 blank citizenship: a Yes from another person wins over it', ()=>a4(c=>{ addPer(c,{citizenship:'',roles:R('director')}); addPer(c,{citizenship:FR,roles:R('officer')}); })['3']==='yes'||'not Yes');
+t('Q3 blank citizenship: affects Q3 only, not Q8 (a blank citizenship leaves Q8 No)', ()=>{ const a=a4(c=>{ addPer(c,{citizenship:'',roles:R('manager')}); }); return (a['3']==='undetermined'&&a['8']==='no')||a; });
+t('Q4 Undetermined: an owner with no voting figure, a right with no kind, a parent with no country; a Yes wins over each', ()=>{
+  const o=a4(c=>{ addO(c,{pctEquity:'6'}); })['4'], r=a4(c=>{ addR(c,{kind:''}); })['4'], p=a4(c=>{ addP(c,{country:'',pctOfEntity:'60'}); })['4'];
+  const y=a4(c=>{ addR(c,{kind:''}); addR(c,{kind:'Veto or consent over decisions'}); })['4']; return (o==='undetermined'&&r==='undetermined'&&p==='undetermined'&&y==='yes')||{o,r,p,y}; });
+t('the facts that decide Q3, Q4 and Q8 are not read from the confirmations: unconfirmed areas never change a Yes reason or its text', ()=>{
+  const x=ev4(c=>{ addR(c,{kind:'Veto or consent over decisions',holder:'Hh'}); },ALLC).items['4'].reasons, y=ev4(c=>{ addR(c,{kind:'Veto or consent over decisions',holder:'Hh'}); },{}).items['4'].reasons; return JSON.stringify(x.map(z=>z.msg))===JSON.stringify(y.map(z=>z.msg))||{x,y}; });
 
 /* ═══════════════ Lever row functions ═══════════════ */
 H('Lever table functions');
@@ -559,7 +815,20 @@ t('updateLeverRow: a checkbox takes only boolean true; text is stored as a strin
   const o=PR.J('(function(){ const r=blankRecord(); const row=addLeverRow(r,"owners"); updateLeverRow(r,"owners",row.id,{govt:"true",name:7}); const a=[row.govt,row.name]; const ok=updateLeverRow(r,"owners",row.id,{govt:true}); const no=updateLeverRow(r,"owners","nope",{name:"x"}); return {a:a,g:row.govt,ok:ok,no:no}; })()'); return (JSON.stringify(o.a)==='[false,"7"]'&&o.g===true&&o.ok===true&&o.no===false)||o; });
 t('removeLeverRow removes by id; an unknown id or list returns false and removes nothing', ()=>{
   const o=PR.J('(function(){ const r=blankRecord(); const a=addLeverRow(r,"parents"), b=addLeverRow(r,"parents"); const x=removeLeverRow(r,"parents","nope"), y=removeLeverRow(r,"nolist",a.id), z=removeLeverRow(r,"parents",a.id); return {x:x,y:y,z:z,left:leverRows(r,"parents").map(function(q){return q.id===b.id;})}; })()'); return (o.x===false&&o.y===false&&o.z===true&&JSON.stringify(o.left)==='[true]')||o; });
-t('an unknown list name is refused by add and leverRows returns an empty list', ()=>{ const o=PR.J('(function(){ const r=blankRecord(); return [addLeverRow(r,"people"),leverRows(r,"people").length]; })()'); return JSON.stringify(o)==='[null,0]'||o; });
+t('an unknown list name is refused by add and leverRows returns an empty list', ()=>{ const o=PR.J('(function(){ const r=blankRecord(); return [addLeverRow(r,"noSuchList"),leverRows(r,"noSuchList").length,updateLeverRow(r,"noSuchList","x",{name:"y"}),removeLeverRow(r,"noSuchList","x")]; })()'); return JSON.stringify(o)==='[null,0,false,false]'||o; });
+t('people and rights are real lists: add returns a row with every spec field and leverRows lists it', ()=>{ const o=PR.J('(function(){ const r=blankRecord(); const p=addLeverRow(r,"people"), g=addLeverRow(r,"rights"); return {p:LISTS.people.fields.every(function(f){return f.k in p;}),g:LISTS.rights.fields.every(function(f){return f.k in g;}),n:[leverRows(r,"people").length,leverRows(r,"rights").length],roles:Object.keys(p.roles),allFalse:Object.keys(p.roles).every(function(k){return p.roles[k]===false;}),waived:g.waived}; })()');
+  return (o.p&&o.g&&JSON.stringify(o.n)==='[1,1]'&&o.roles.length===9&&o.allFalse&&o.waived===false)||o; });
+
+t('updateLeverRow roles: only a boolean true sets a role; unknown names, prototype keys and non-object values are dropped; other roles are untouched', ()=>{
+  const o=PR.J('(function(){ const r=blankRecord(); const p=addLeverRow(r,"people"); updateLeverRow(r,"people",p.id,{roles:{director:true,smo:"true",bogus:true,constructor:true}}); const a=JSON.stringify(p.roles); updateLeverRow(r,"people",p.id,{roles:{observer:true}}); const b=p.roles.director&&p.roles.observer; updateLeverRow(r,"people",p.id,{roles:"x"}); updateLeverRow(r,"people",p.id,{roles:["manager"]}); updateLeverRow(r,"people",p.id,{roles:null}); const c=p.roles.manager; updateLeverRow(r,"people",p.id,{roles:{director:false}}); return {a:a,b:b,c:c,d:p.roles.director,keys:Object.keys(p.roles).length,bogus:("bogus" in p.roles)}; })()');
+  return (JSON.parse(o.a).director===true&&JSON.parse(o.a).smo===false&&o.b===true&&o.c===false&&o.d===false&&o.keys===9&&o.bogus===false)||o; });
+t('addLeverRow on people with roles fills them; a row restored without roles gets a full set when a role is written', ()=>{
+  const o=PR.J('(function(){ const r=blankRecord(); const p=addLeverRow(r,"people",{name:"A",roles:{smo:true,fso:true}}); const q=addLeverRow(r,"people"); delete q.roles; updateLeverRow(r,"people",q.id,{roles:{manager:true}}); return {p:roleNames(p),q:roleNames(q),n:Object.keys(q.roles).length}; })()');
+  return (JSON.stringify(o.p)==='["smo","fso"]'&&JSON.stringify(o.q)==='["manager"]'&&o.n===9)||o; });
+t('rights and people text and checkbox fields follow the same rules as the other lists (checkbox only true; strings stored as strings)', ()=>{
+  const o=PR.J('(function(){ const r=blankRecord(); const g=addLeverRow(r,"rights"); updateLeverRow(r,"rights",g.id,{waived:"true",seats:3,holder:"H"}); const a=[g.waived,g.seats,g.holder]; updateLeverRow(r,"rights",g.id,{waived:true}); const p=addLeverRow(r,"people",{foreignAddress:"1 Sample Road",reportsToForeign:1}); return {a:a,w:g.waived,addr:p.foreignAddress,rtf:p.reportsToForeign}; })()');
+  return (JSON.stringify(o.a)==='[false,"3","H"]'&&o.w===true&&o.addr==='1 Sample Road'&&o.rtf===false)||o; });
+t('people rows have the SF 328 tool Q8 field names: foreignRole, foreignRoleParty, foreignAddress, foreignRoleCountry', ()=>{ const f=PR.J('LISTS.people.fields.map(function(x){return x.k;})'); const miss=['foreignRole','foreignRoleParty','foreignAddress','foreignRoleCountry','roles','citizenship'].filter(k=>!f.includes(k)); return !miss.length||miss; });
 
 /* A finding in the build never tells the user what to change (DESIGN.md section 1). */
 t('S3 rule messages state facts and do not tell the user what to change', ()=>{
@@ -669,13 +938,15 @@ await ta('after reload the profile fields hold what was typed', async()=>{
   return JSON.stringify(got)===JSON.stringify(want)||got; });
 await ta('the reloaded record validates with no Error finding', async()=>{ const f=E2.J('validate(CUR)').filter(x=>x.sev==='error'); return !f.length||f.map(x=>x.rule); });
 await ta('Mark reviewed through the findings panel stores the note and survives reload', async()=>{
-  E2.typeIn('f-entity-orgType',''); await waitFor(()=>E2.D.querySelector('#findPanel [data-act="review"]'),'a Mark reviewed button');
-  E2.E('window.uiPrompt=async function(){return "Fictional review note.";}'); E2.D.querySelector('#findPanel [data-act="review"]').click();
-  await waitFor(()=>E2.D.querySelector('#findPanel [data-act="unreview"]'),'the warning to show as reviewed'); await E2.E('flushSave()');
+  /* A new entity has no SMO, so KMP-01 is also an open warning: the button for ENT-03 is picked by its key. */
+  E2.typeIn('f-entity-orgType',''); await waitFor(()=>E2.D.querySelector('#findPanel [data-act="review"][data-key="ENT-03|"]'),'a Mark reviewed button for ENT-03');
+  E2.E('window.uiPrompt=async function(){return "Fictional review note.";}'); E2.D.querySelector('#findPanel [data-act="review"][data-key="ENT-03|"]').click();
+  await waitFor(()=>E2.D.querySelector('#findPanel [data-act="unreview"][data-key="ENT-03|"]'),'the warning to show as reviewed'); await E2.E('flushSave()');
   const n=E2.J('CUR.dismissed["ENT-03|"].note'); E2.close();
   const E3=await openPage(IDE); E3.cards().find(c=>c.dataset.id===idEnt).querySelector('[data-act="open"]').click(); await waitFor(()=>E3.E('CUR')&&E3.E('CUR.id')===idEnt,'reopen');
-  const kept=E3.J('CUR.dismissed["ENT-03|"]&&CUR.dismissed["ENT-03|"].note'); const rev=E3.J('tally(validate(CUR))'); E3.close();
-  return (n==='Fictional review note.'&&kept===n&&rev.reviewed===1&&rev.warnings===0)||{n,kept,rev}; });
+  const kept=E3.J('CUR.dismissed["ENT-03|"]&&CUR.dismissed["ENT-03|"].note'); const rev=E3.J('tally(validate(CUR))');
+  const open=E3.J('validate(CUR).filter(function(f){return f.sev==="warn"&&!f.reviewed;}).map(function(f){return f.rule;})'); E3.close();
+  return (n==='Fictional review note.'&&kept===n&&rev.reviewed===1&&JSON.stringify(open)==='["KMP-01"]'&&rev.warnings===1)||{n,kept,rev,open}; });
 
 /* ═══════════════ Lever tables and the baseline evaluation through the UI (S3) ═══════════════ */
 H('Lever tables (L1, L5) and the evaluation view through the UI');
@@ -683,15 +954,20 @@ const IDL=newIdb();
 const L1w=await openPage(IDL); let idLev;
 const clickAdd=(S,lever,list)=>S.D.querySelector('#lever'+lever+' [data-act="addrow"][data-list="'+list+'"]').click();
 const hiddenCard=(S,id)=>S.byId(id).classList.contains('hidden');
-await ta('the step bar offers profile, L1, L5 and the evaluation; each step shows only its own card', async()=>{
+await ta('the step bar offers profile, L1 to L5 (L4 is the SMO step) and the evaluation; each step shows only its own card', async()=>{
   idLev=await createEntityViaUi(L1w,'Lever Test Corp');
   const ids=[...L1w.D.querySelectorAll('#stepBar [data-step]')].map(b=>b.dataset.step);
-  const profileOnly=!hiddenCard(L1w,'entForm')&&hiddenCard(L1w,'leverL1')&&hiddenCard(L1w,'leverL5')&&hiddenCard(L1w,'evalView');
-  L1w.byId('step-L1').click(); const l1=hiddenCard(L1w,'entForm')&&!hiddenCard(L1w,'leverL1')&&hiddenCard(L1w,'leverL5')&&hiddenCard(L1w,'evalView');
-  L1w.byId('step-L5').click(); const l5=!hiddenCard(L1w,'leverL5')&&hiddenCard(L1w,'leverL1');
-  L1w.byId('step-eval').click(); const ev=!hiddenCard(L1w,'evalView')&&hiddenCard(L1w,'leverL5');
+  const cards=['entForm','leverL1','leverL2','leverL3','leverL4','leverL5','evalView'];
+  const only=(id)=>cards.every(c=>hiddenCard(L1w,c)===(c!==id));
+  const profileOnly=only('entForm');
+  L1w.byId('step-L1').click(); const l1=only('leverL1');
+  L1w.byId('step-L2').click(); const l2=only('leverL2');
+  L1w.byId('step-L3').click(); const l3=only('leverL3');
+  L1w.byId('step-L4').click(); const l4=only('leverL4');
+  L1w.byId('step-L5').click(); const l5=only('leverL5');
+  L1w.byId('step-eval').click(); const ev=only('evalView');
   L1w.byId('step-L1').click();
-  return (JSON.stringify(ids)==='["profile","L1","L5","eval"]'&&profileOnly&&l1&&l5&&ev)||{ids,profileOnly,l1,l5,ev}; });
+  return (JSON.stringify(ids)==='["profile","L1","L2","L3","L4","L5","eval"]'&&profileOnly&&l1&&l2&&l3&&l4&&l5&&ev)||{ids,profileOnly,l1,l2,l3,l4,l5,ev}; });
 await ta('Add foreign owner: a real click adds a row to the record and a row of controls with the documented ids', async()=>{
   clickAdd(L1w,'L1','owners'); const id=L1w.E('CUR.baseline.owners[0].id'); const fields=L1w.J('LISTS.owners.fields.map(function(f){return f.k;})');
   const missing=fields.filter(k=>!L1w.D.getElementById('l-'+id+'-'+k)); return (L1w.E('CUR.baseline.owners.length')===1&&!missing.length&&fields.length>=15)||{n:L1w.E('CUR.baseline.owners.length'),missing}; });
@@ -738,9 +1014,9 @@ await ta('T8: the evaluation view shows the three statements and the disclaimer 
   const want=Object.entries(Object.assign({},STATEMENT_TEXT,{disclaimer:DISCLAIMER_TEXT})); return JSON.stringify(got)===JSON.stringify(want)||got; });
 await ta('T8: the evaluation view shows the form edition (REV. 7/2026)', async()=>{
   const ed=L1w.byId('evalEdition').textContent; return (/rev\.\s*7\/2026/i.test(ed)&&ed===L1w.E('FORM_EDITION'))||ed; });
-await ta('the evaluation view shows each answer from the record: Q1 Yes (5), Q2 Yes (10), Q4 Yes (51 of the vote), the rest not evaluated', async()=>{
+await ta('the evaluation view shows each answer from the record: Q1 Yes (5), Q2 Yes (10), Q3 and Q8 Undetermined (L2, L3 unconfirmed), Q4 Yes (51 of the vote), Q5 to Q7b and Q9 not evaluated', async()=>{
   const g=k=>L1w.D.querySelector('#evalTable tr[data-item="'+k+'"] .ans').dataset.answer; const a=['1','2','3','4','5','6','7a','7b','8','9'].map(g);
-  return (JSON.stringify(a)==='["yes","yes","notEvaluated","yes","notEvaluated","notEvaluated","notEvaluated","notEvaluated","notEvaluated","notEvaluated"]')||a; });
+  return (JSON.stringify(a)==='["yes","yes","undetermined","yes","notEvaluated","notEvaluated","notEvaluated","notEvaluated","undetermined","notEvaluated"]')||a; });
 await ta('a not-yet-evaluated item reads "Not yet evaluated", says it is not an answer of No, and never shows the word No as its answer', async()=>{
   const row=L1w.D.querySelector('#evalTable tr[data-item="5"]'); const chip=row.querySelector('.ans .chip').textContent;
   return (chip==='Not yet evaluated'&&/not an answer of No/i.test(row.textContent))||chip; });
@@ -787,6 +1063,107 @@ await ta('a prototype-polluting key cannot be written through a row control', as
   const el2=S.byId('l-'+o+'-name'); el2.dataset.field='bogusField'; el2.value='y'; S.fire(el2,'input'); el2.dataset.field='name';
   const r=S.J('{pol:({}).polluted,bogus:("bogusField" in CUR.baseline.owners[0]),proto:Object.keys(CUR.baseline.owners[0]).indexOf("__proto__")}'); S.close(); return (r.pol===undefined&&r.bogus===false&&r.proto===-1)||r; });
 L1w.close();
+
+/* ═══════════════ L2, L3 and L4 through the UI (S4) ═══════════════ */
+H('Lever tables (L2, L3, L4) through the UI');
+const IDP=newIdb();
+const U1=await openPage(IDP); let idPeople;
+const rulesInPanel=S=>[...S.D.querySelectorAll('#findPanel .find')].map(e=>e.dataset.rule);
+const roleCount=p=>Object.values(p.roles).filter(v=>v===true).length;
+const ansOnPage=(S,k)=>S.D.querySelector('#evalTable tr[data-item="'+k+'"] .ans').dataset.answer;
+await ta('L2: Add foreign right adds a row with every documented control id; the controls edit the record', async()=>{
+  idPeople=await createEntityViaUi(U1,'People Test Corp'); U1.byId('step-L2').click(); clickAdd(U1,'L2','rights');
+  const id=U1.E('CUR.baseline.rights[0].id'); const fields=U1.J('LISTS.rights.fields.map(function(f){return f.k;})'); const miss=fields.filter(k=>!U1.D.getElementById('l-'+id+'-'+k));
+  U1.typeIn('l-'+id+'-holder','Alpine Fictional Holdings'); U1.typeIn('l-'+id+'-country','Ruritania'); U1.typeIn('l-'+id+'-kind','Veto or consent over decisions'); U1.typeIn('l-'+id+'-basis','Contract, side letter or investor rights'); U1.typeIn('l-'+id+'-decisions','Annual budget');
+  setCheck(U1,'l-'+id+'-waived',true); const g=U1.J('CUR.baseline.rights[0]');
+  return (!miss.length&&fields.length>=10&&g.holder==='Alpine Fictional Holdings'&&g.kind==='Veto or consent over decisions'&&g.basis==='Contract, side letter or investor rights'&&g.decisions==='Annual budget'&&g.waived===true)||{miss,g}; });
+await ta('a waived veto in the table drives Q4-D2 in the findings panel, with the reason showing it is waived (OD-5)', async()=>{
+  const r=rulesInPanel(U1); const txt1=U1.D.querySelector('#findPanel .find[data-rule="Q4-D2"]'); return (r.includes('Q4-D2')&&txt1&&/waived/.test(txt1.textContent))||r; });
+await ta('the voting-seats field is on the L2 step, stores text, and Q4-D4 follows the seats the elect rights cover (3 of 5 fires, 2.5 does not)', async()=>{
+  U1.typeIn('f-baseline-board-votingSeats','5'); clickAdd(U1,'L2','rights'); const id=U1.E('CUR.baseline.rights[1].id');
+  U1.typeIn('l-'+id+'-holder','Birch Sample Fund'); U1.typeIn('l-'+id+'-country','Freedonia'); U1.typeIn('l-'+id+'-kind','Elect or appoint directors'); U1.typeIn('l-'+id+'-seats','3');
+  const on=rulesInPanel(U1).includes('Q4-D4'); U1.typeIn('l-'+id+'-seats','2.5'); const off=!rulesInPanel(U1).includes('Q4-D4'); const inL2=!!U1.D.querySelector('#leverL2 #f-baseline-board-votingSeats');
+  return (U1.E('CUR.baseline.board.votingSeats')==='5'&&on&&off&&inL2&&rulesInPanel(U1).includes('Q4-D1'))||{on,off,inL2}; });
+await ta('remove deletes exactly that right from the record and the page', async()=>{
+  const [a,b]=U1.J('CUR.baseline.rights.map(function(x){return x.id;})'); U1.D.querySelector('#row-'+b+' [data-act="rmrow"]').click();
+  return (JSON.stringify(U1.J('CUR.baseline.rights.map(function(x){return x.id;})'))===JSON.stringify([a])&&!U1.D.getElementById('row-'+b)&&!!U1.D.getElementById('row-'+a))||'wrong rows'; });
+await ta('L3: Add person adds a row with every control, including the nine role check boxes and the new foreign-person fields', async()=>{
+  U1.byId('step-L3').click(); clickAdd(U1,'L3','people'); const id=U1.E('CUR.baseline.people[0].id'); const fields=U1.J('LISTS.people.fields.filter(function(f){return f.t!=="roles";}).map(function(f){return f.k;})');
+  const miss=fields.filter(k=>!U1.D.getElementById('l-'+id+'-'+k)); const roles=U1.J('ROLE_KEYS.map(function(x){return x[0];})'); const missR=roles.filter(k=>!U1.D.getElementById('l-'+id+'-roles-'+k));
+  return (!miss.length&&!missR.length&&roles.length===9&&fields.includes('foreignAddress')&&fields.includes('foreignRoleParty')&&U1.D.querySelectorAll('#row-'+id+' input[data-field="roles"]:checked').length===0)||{miss,missR}; });
+await ta('typing a foreign person with no role ticked: no Q3-D1, no Q8-D1, no KMP-03; the person is blank input for Q3 and Q8', async()=>{
+  const id=U1.E('CUR.baseline.people[0].id'); U1.typeIn('l-'+id+'-name','Ada Fictional'); U1.typeIn('l-'+id+'-title','Chair'); U1.typeIn('l-'+id+'-citizenship','Ruritania'); U1.typeIn('l-'+id+'-foreignRole','Consultant');
+  const r=rulesInPanel(U1); const bad=['Q3-D1','Q8-D1','KMP-03'].filter(x=>r.includes(x)); return !bad.length||bad; });
+await ta('ticking Director through the role check box sets roles.director and fires Q3-D1, KMP-03 and Q8-D1; unticking clears them', async()=>{
+  const id=U1.E('CUR.baseline.people[0].id'); setCheck(U1,'l-'+id+'-roles-director',true); const on=rulesInPanel(U1), rec=U1.J('CUR.baseline.people[0].roles');
+  setCheck(U1,'l-'+id+'-roles-director',false); const off=rulesInPanel(U1); const okOn=['Q3-D1','KMP-03','Q8-D1'].every(x=>on.includes(x)); const okOff=['Q3-D1','KMP-03','Q8-D1'].every(x=>!off.includes(x));
+  return (okOn&&okOff&&rec.director===true&&U1.E('CUR.baseline.people[0].roles.director')===false)||{on,off,rec}; });
+await ta('Observer only: Q3-02 fires and Q3-D1 does not; adding Officer makes Q3-D1 fire and Q3-02 stop', async()=>{
+  const id=U1.E('CUR.baseline.people[0].id'); setCheck(U1,'l-'+id+'-roles-observer',true); const a=rulesInPanel(U1);
+  setCheck(U1,'l-'+id+'-roles-officer',true); const b=rulesInPanel(U1); setCheck(U1,'l-'+id+'-roles-officer',false);
+  return (a.includes('Q3-02')&&!a.includes('Q3-D1')&&b.includes('Q3-D1')&&!b.includes('Q3-02'))||{a,b}; });
+await ta('a role check box with an unknown or prototype role name writes nothing', async()=>{
+  const id=U1.E('CUR.baseline.people[0].id'); const el=U1.byId('l-'+id+'-roles-director'); ['bogusRole','constructor','__proto__'].forEach(n=>{ el.dataset.role=n; el.checked=true; U1.fire(el,'change'); }); el.dataset.role='director'; el.checked=false; U1.fire(el,'change');
+  const r=U1.J('{keys:Object.keys(CUR.baseline.people[0].roles),pol:({}).polluted,ctor:Object.prototype.hasOwnProperty.call(CUR.baseline.people[0].roles,"constructor"),dir:CUR.baseline.people[0].roles.director}'); return (r.keys.length===9&&r.pol===undefined&&r.ctor===false&&r.dir===false)||r; });
+await ta('foreignRole, foreignRoleParty and foreignAddress are stored on the person', async()=>{
+  const id=U1.E('CUR.baseline.people[0].id'); U1.typeIn('l-'+id+'-foreignRoleParty','Gamma Fictional Holdings'); U1.typeIn('l-'+id+'-foreignAddress','9 Sample Quay, Testport'); U1.typeIn('l-'+id+'-foreignRoleCountry','Freedonia');
+  const p=U1.J('CUR.baseline.people[0]'); return (p.foreignRole==='Consultant'&&p.foreignRoleParty==='Gamma Fictional Holdings'&&p.foreignAddress==='9 Sample Quay, Testport'&&p.foreignRoleCountry==='Freedonia')||p; });
+await ta('L4: with no SMO the table says so and KMP-01 shows; Add the senior management official adds a person with the SMO role and opens the L3 step', async()=>{
+  U1.byId('step-L4').click(); const empty=/No person is recorded with the SMO role/.test(U1.byId('smoTable').textContent)&&!U1.D.querySelector('#smoTable [data-smo]'); const k1=rulesInPanel(U1).includes('KMP-01');
+  U1.D.querySelector('#leverL4 [data-act="addsmo"]').click(); const p=U1.J('CUR.baseline.people[CUR.baseline.people.length-1]'); const l3=!hiddenCard(U1,'leverL3')&&hiddenCard(U1,'leverL4');
+  return (empty&&k1&&p.roles.smo===true&&roleCount(p)===1&&U1.J('CUR.baseline.people.length')===2&&l3&&!rulesInPanel(U1).includes('KMP-01'))||{empty,k1,p,l3}; });
+await ta('the SMO table follows the L3 row: its name and citizenship appear after typing; a U.S. SMO raises no KMP-02, a foreign one does', async()=>{
+  const id=U1.E('CUR.baseline.people[1].id'); U1.typeIn('l-'+id+'-name','Sam Fictional'); U1.typeIn('l-'+id+'-citizenship','US'); U1.typeIn('l-'+id+'-residesUS','Yes'); U1.byId('step-L4').click();
+  const row=U1.D.querySelector('#smoTable [data-smo="'+id+'"]'); const shown=row&&/Sam Fictional/.test(row.textContent)&&/US/.test(row.textContent); const a=!rulesInPanel(U1).includes('KMP-02');
+  U1.typeIn('l-'+id+'-citizenship','Ruritania'); const b=rulesInPanel(U1).includes('KMP-02'); const row2=U1.D.querySelector('#smoTable [data-smo="'+id+'"]'); const shown2=/Ruritania/.test(row2.textContent); U1.typeIn('l-'+id+'-citizenship','US');
+  return (shown&&a&&b&&shown2)||{shown,a,b,shown2}; });
+await ta('a second SMO makes KMP-01 fire (two persons); unticking SMO on it removes it from the SMO table and clears KMP-01', async()=>{
+  U1.byId('step-L4').click(); U1.D.querySelector('#leverL4 [data-act="addsmo"]').click(); const two=rulesInPanel(U1).includes('KMP-01')&&U1.D.querySelectorAll('#smoTable [data-smo]').length===2;
+  const id=U1.E('CUR.baseline.people[2].id'); setCheck(U1,'l-'+id+'-roles-smo',false); U1.byId('step-L4').click(); const one=U1.D.querySelectorAll('#smoTable [data-smo]').length===1&&!rulesInPanel(U1).includes('KMP-01');
+  U1.D.querySelector('#row-'+id+' [data-act="rmrow"]').click(); return (two&&one&&U1.J('CUR.baseline.people.length')===2&&!U1.D.getElementById('row-'+id))||{two,one}; });
+await ta('the completeness check boxes for L2 and L3 set baseline.complete, write audit entries and are unchecked by default', async()=>{
+  U1.byId('step-L2').click(); const before=!U1.byId('complete-L2').checked&&!U1.byId('complete-L3').checked; setCheck(U1,'complete-L2',true); U1.byId('step-L3').click(); setCheck(U1,'complete-L3',true);
+  const c=U1.J('CUR.baseline.complete'); const audit=U1.J('CUR.audit.filter(function(a){return a.action==="Area confirmed complete";}).map(function(a){return a.detail;})');
+  return (before&&c.L2===true&&c.L3===true&&c.L1===false&&JSON.stringify(audit)==='["L2","L3"]')||{before,c,audit}; });
+await ta('evaluation on the page: Ada is a foreign observer only, so Q3 and Q8 are No (OD-4) and the waived veto keeps Q4 Yes while L1, L5 and L7 are unconfirmed', async()=>{
+  U1.byId('step-eval').click(); const a=['3','4','8'].map(k=>ansOnPage(U1,k)); return JSON.stringify(a)==='["no","yes","no"]'||a; });
+await ta('with Ada (no role) ticked as a director on the page, the evaluation shows Q3 Yes and Q8 Yes with their reasons', async()=>{
+  const id=U1.E('CUR.baseline.people[0].id'); setCheck(U1,'l-'+id+'-roles-director',true); U1.byId('step-eval').click();
+  const r3=U1.D.querySelector('#evalTable tr[data-item="3"]').textContent, r8=U1.D.querySelector('#evalTable tr[data-item="8"]').textContent, r4=U1.D.querySelector('#evalTable tr[data-item="4"]').textContent;
+  return (ansOnPage(U1,'3')==='yes'&&ansOnPage(U1,'8')==='yes'&&/Q3-D1/.test(r3)&&/Ada Fictional/.test(r3)&&/Q8-D1/.test(r8)&&/Gamma Fictional Holdings/.test(r8)&&/Q4-D2/.test(r4))||{r3,r8}; });
+await ta('flushSave, reload: rights, people, roles, SMO, voting seats, foreign-person fields and confirmations persist, and the controls show them', async()=>{
+  await U1.E('flushSave()'); U1.close();
+  const R=await openPage(IDP); R.cards().find(c=>c.dataset.id===idPeople).querySelector('[data-act="open"]').click(); await waitFor(()=>R.E('CUR')&&R.E('CUR.id')===idPeople&&R.D.getElementById('leverL3'),'the record to open');
+  const g=R.J('CUR.baseline.rights'), ps=R.J('CUR.baseline.people'), cm=R.J('CUR.baseline.complete'); const a=ps[0], s=ps[1];
+  const ctl=R.byId('l-'+g[0].id+'-waived').checked&&R.byId('l-'+g[0].id+'-kind').value==='Veto or consent over decisions'&&R.byId('l-'+a.id+'-foreignAddress').value==='9 Sample Quay, Testport'&&R.byId('l-'+a.id+'-foreignRoleParty').value==='Gamma Fictional Holdings'
+    &&R.byId('l-'+a.id+'-roles-director').checked&&R.byId('l-'+a.id+'-roles-observer').checked&&!R.byId('l-'+a.id+'-roles-smo').checked&&R.byId('l-'+s.id+'-roles-smo').checked&&R.byId('complete-L2').checked&&R.byId('complete-L3').checked&&!R.byId('complete-L1').checked
+    &&R.byId('f-baseline-board-votingSeats').value==='5';
+  R.byId('step-L4').click(); const smo=R.D.querySelectorAll('#smoTable [data-smo]').length===1&&/Sam Fictional/.test(R.byId('smoTable').textContent);
+  const keep=a.foreignAddress==='9 Sample Quay, Testport'&&a.roles.director===true&&a.roles.observer===true&&s.roles.smo===true&&g.length===1&&g[0].waived===true&&cm.L2===true&&cm.L3===true;
+  R.byId('step-eval').click(); const q3=ansOnPage(R,'3'); R.close(); return (ctl&&smo&&keep&&q3==='yes')||{ctl,smo,keep,q3}; });
+
+H('L2, L3 and L4: hostile text renders as text');
+await ta('markup typed into people, rights, SMO and foreign-person fields becomes text in the tables, the SMO table, the findings panel and the evaluation', async()=>{
+  const S=await openPage(newIdb()); await createEntityViaUi(S,'Hostile People Corp');
+  S.byId('step-L2').click(); clickAdd(S,'L2','rights'); const g=S.E('CUR.baseline.rights[0].id'); S.typeIn('l-'+g+'-holder',HOSTILE); S.typeIn('l-'+g+'-country','Ruritania'); S.typeIn('l-'+g+'-kind','Veto or consent over decisions'); S.typeIn('l-'+g+'-decisions',HOSTILE);
+  S.byId('step-L3').click(); clickAdd(S,'L3','people'); const p=S.E('CUR.baseline.people[0].id');
+  S.typeIn('l-'+p+'-name',HOSTILE); S.typeIn('l-'+p+'-title',HOSTILE); S.typeIn('l-'+p+'-citizenship','Ruritania'); S.typeIn('l-'+p+'-foreignRole',HOSTILE); S.typeIn('l-'+p+'-foreignRoleParty',HOSTILE); S.typeIn('l-'+p+'-foreignAddress',HOSTILE); S.typeIn('l-'+p+'-appointedBy',HOSTILE); S.typeIn('l-'+p+'-reportsToParty',HOSTILE);
+  setCheck(S,'l-'+p+'-roles-smo',true); setCheck(S,'l-'+p+'-roles-officer',true); setCheck(S,'l-'+p+'-reportsToForeign',true);
+  S.byId('step-L4').click(); clickAdd(S,'L3','people'); /* a re-render writes the tables again from the record */ 
+  S.byId('step-L4').click(); S.byId('step-eval').click();
+  const scope=['leverL2','leverL3','leverL4','findPanel','evalView'].map(id=>S.byId(id)); const els=scope.reduce((n,e)=>n+e.querySelectorAll('img,script,svg,iframe').length,0);
+  const inputOk=S.byId('l-'+p+'-name').value===HOSTILE&&S.byId('l-'+p+'-foreignAddress').value===HOSTILE&&S.byId('l-'+g+'-holder').value===HOSTILE;
+  S.byId('step-L4').click(); const smoTxt=S.byId('smoTable').textContent.includes('<img src=x'); const panelTxt=S.byId('findPanel').textContent.includes('<img src=x'); S.byId('step-eval').click(); const evTxt=S.byId('evalView').textContent.includes('<img src=x');
+  const pwn=S.w.__pwn; const stored=S.E('CUR.baseline.people[0].foreignAddress')===HOSTILE; S.close();
+  return (els===0&&inputOk&&smoTxt&&panelTxt&&evTxt&&pwn===undefined&&stored)||{els,inputOk,smoTxt,panelTxt,evTxt,pwn,stored}; });
+await ta('hostile foreignAddress and title survive a save and reload as the same characters, and the reloaded page has no injected element', async()=>{
+  const I=newIdb(); const S=await openPage(I); const id=await createEntityViaUi(S,'Hostile Reload People'); S.byId('step-L3').click(); clickAdd(S,'L3','people'); const p=S.E('CUR.baseline.people[0].id'); S.typeIn('l-'+p+'-foreignAddress',HOSTILE); S.typeIn('l-'+p+'-title',HOSTILE); setCheck(S,'l-'+p+'-roles-smo',true); await S.E('flushSave()'); S.close();
+  const R=await openPage(I); R.cards().find(c=>c.dataset.id===id).querySelector('[data-act="open"]').click(); await waitFor(()=>R.E('CUR')&&R.E('CUR.id')===id,'reopen'); R.byId('step-L4').click();
+  const v=R.byId('l-'+p+'-foreignAddress').value, v2=R.byId('l-'+p+'-title').value; const n=R.D.querySelectorAll('#leverL3 img,#leverL4 img,#leverL3 script,#leverL4 script').length; R.close(); return (v===HOSTILE&&v2===HOSTILE&&n===0)||{v,v2,n}; });
+await ta('a role or lever row control cannot write a prototype key on a right or a person', async()=>{
+  const S=await openPage(newIdb()); await createEntityViaUi(S,'Proto People Corp'); S.byId('step-L2').click(); clickAdd(S,'L2','rights'); const g=S.E('CUR.baseline.rights[0].id');
+  const el=S.byId('l-'+g+'-holder'); el.dataset.field='__proto__'; el.value='x'; S.fire(el,'input'); el.dataset.field='constructor'; S.fire(el,'input'); el.dataset.field='holder';
+  const r=S.J('{pol:({}).polluted,keys:Object.keys(CUR.baseline.rights[0]).filter(function(k){return k==="__proto__"||k==="constructor";})}'); S.close(); return (r.pol===undefined&&!r.keys.length)||r; });
 
 /* ═══════════════ T12. Storage round trip (backup and restore: see TODO) ═══════════════ */
 H('T12. Storage: IndexedDB round trip and reload');

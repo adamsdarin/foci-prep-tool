@@ -2,7 +2,7 @@
 
 Generated from `FOCI_Prep_Tool_v0.1.0.HTM` by `01_TOOL/make_rule_catalog.py`. Do not edit by hand; the check fails if this file and the build disagree.
 
-Form: SF 328 (Rev. 7/2026). 24 rules: 7 errors, 9 warnings, 8 notes.
+Form: SF 328 (Rev. 7/2026). 39 rules: 7 errors, 14 warnings, 18 notes.
 
 - **Error**: blocks adoption (and so export); the result is shown as provisional.
 - **Warning**: needs a human decision; can be marked reviewed with a note kept on the record.
@@ -50,11 +50,26 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 | Q2-01 | Warning | A 10% foreign interest is within Question 5's coverage | The Q5 coverage list includes subsidiaries and interests in which the organization owns 10% or more. | S01 Instructions Q5 [sf328.md §4] |
 | Q2-D1 | Note | Owning 10% or more of a foreign interest makes Question 2 Yes | Q2 asks whether the organization, directly or through subsidiaries or affiliates, owns 10% or more of any foreign interest. "Foreign interest" is the 117.3(b) term (an entity organized under foreign law), so a U.S.-organized affiliate does not count here even if foreign-controlled. | S01 Q2; S01 Definitions (Foreign Interest, per 117.3(b)); S03 §117.3(b) [sf328.md §3, §5; reg_117_foci.md §9] |
 
+### Question 3: foreign persons in governance or management
+
+| ID | Severity | Rule | Why | Reference |
+|---|---|---|---|---|
+| Q3-01 | Note | A dual national who holds U.S. citizenship is not a foreign national | "Foreign national" means a person who is not a citizen or national of the United States (I-8). | S03 §117.3(b) "Foreign national" [reg_117_foci.md §9] |
+| Q3-02 | Note | A foreign observer is not counted as a governing-body member | The form, Part 117 and DoDM V2 do not mention observers; the definition of management positions does not list them. Answer SC-3. Depends on OD-4. | S01 Definitions "Management Positions"; lever_map.md §3 (searched, none); foci_sources.md G11, OQ-6 |
+| Q3-D1 | Note | A foreign person on the governing body or in a management position makes Question 3 Yes | Management positions include directors, officers, executive personnel, partners, regents, trustees, SMOs, managers, governing board and committee members, the FSO and the ITPSO. | S01 Q3; S01 Instructions Q3 NOTE; S01 Definitions "Management Positions" [sf328.md §3, §4, §5] |
+
 ### Question 4: power to control
 
 | ID | Severity | Rule | Why | Reference |
 |---|---|---|---|---|
+| Q4-01 | Warning | A director appointed by a foreign person has a matching right recorded | Q4 asks about power over appointment and tenure, whether or not exercised; an appointment made by a foreign person indicates the power may exist. | S01 Q4; S01 Instructions Q4 NOTE [sf328.md §3, §4] |
+| Q4-02 | Warning | A waived or unused right still counts | Power counts whether or not exercised; only a right that has ended takes it out of Question 4 (I-7). | S01 Q4; S05 Encl. 3 para 3.a [sf328.md §3; reg_117_foci.md §1] |
+| Q4-D1 | Note | A foreign right to elect, appoint or remove a director or a manager makes Question 4 Yes | Q4 covers power, direct or indirect, whether or not exercised, over the election, appointment or tenure of governing-body members or management positions. | S01 Q4; S03 §117.11(a)(1)(ii)(B) (see OQ-4) [sf328.md §3; reg_117_foci.md §1] |
+| Q4-D2 | Note | A foreign veto or consent right, or other power over decisions, makes Question 4 Yes | Q4 covers the power to control or direct any decisions; the instructions ask which decisions a person may make unilaterally or with consent, and count power invoked by contract or other means. Depends on OD-5. | S01 Q4; S01 Instructions Q4 and NOTE; foci_sources.md OQ-6 [sf328.md §3, §4] |
+| Q4-D3 | Note | Foreign binding authority makes Question 4 Yes | Q4 was updated to include binding authority as a means of foreign control. | S01 Q4; S07 SF 328 UPDATES b [sf328.md §3] |
 | Q4-D4 | Note | A foreign voting majority, a foreign parent, or foreign rights to appoint a board majority make Question 4 Yes | A holder of a majority of voting securities is a parent and can control the election of the governing body (I-2). | S01 Q4; S03 §117.3(b) "Parent"; S05 Encl. 3 para 3.a [reg_117_foci.md §1, §6] |
+| Q4-D5 | Note | A foreign lender's covenant to assume operational control makes Question 4 Yes | Power that may be invoked by contractual arrangement counts; the Q6 instructions ask for covenants allowing external parties to assume operational control. | S01 Instructions Q4 NOTE; S01 Instructions Q6 [sf328.md §4] |
+| Q4-D6 | Note | A manager who takes direction from, or needs approval of, a foreign person makes Question 4 Yes | That foreign person has the power to control or direct decisions or activities (I-4). | S01 Q4; lever_map.md §2 "Reporting lines and dual roles" |
 
 ### Organization and structure
 
@@ -65,3 +80,18 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 | STR-03 | Warning | A parent that controls or manages the entity may have to be processed rather than excluded | If the parent controls or manages the facility so that an exclusion resolution cannot be accepted, the parent must be processed for an FCL. | S09 p. 36 [reg_117_foci.md §6] |
 | STR-05 | Warning | A new parent: excluded-parent SF 328 and exclusion resolutions | A change of ownership creating a new excluded parent requires that parent's SF 328; exclusion resolutions are needed when ownership or KMP changes create new excluded parents or KMP. | S07 Implementation Guidance c; S09b page:21 [reg_117_foci.md §6] |
 | STR-04 | Note | A foreign ultimate parent does not provide the ultimate excluded parent package | The Handbook asks it only of the ultimate U.S. parent ("NOT required for Ultimate Parents who are foreign"). | S09 p. 37; foci_sources.md OQ-16 [reg_117_foci.md §6] |
+
+### Questions 6 to 9
+
+| ID | Severity | Rule | Why | Reference |
+|---|---|---|---|---|
+| Q8-D1 | Note | A manager who holds a position with, consults for or represents a foreign person makes Question 8 Yes | The question's own wording. | S01 Q8 [sf328.md §3] |
+
+### Key management personnel and SMO
+
+| ID | Severity | Rule | Why | Reference |
+|---|---|---|---|---|
+| KMP-01 | Warning | The entity has and identifies exactly one SMO | Entity eligibility requires the entity to have and identify the SMO, who holds ultimate authority over the facility's operations. | S03 §117.9(d)(1)(ii); S03 §117.3(b) "SMO" [reg_117_foci.md §5] |
+| KMP-02 | Warning | SMO, FSO and ITPSO are U.S. citizens | Security officials are U.S. citizens except in exceptional circumstances; FSO and ITPSO are U.S. citizen employees. | S03 §117.7(b); S03 §117.9(d)(1)(iii)-(iv) [reg_117_foci.md §5] |
+| KMP-04 | Warning | Under a FOCI action plan, positions requiring PCLs are held by eligible U.S. citizens residing in the U.S. | DoDM V2 states this for any FOCI action plan. | S05 Encl. 3 para 3.d(1) [reg_117_foci.md §5] |
+| KMP-03 | Note | A foreign officer, partner or director needs an exclusion action | DoDM V1: such a company may get an FCL if otherwise eligible and not under FOCI, with an exclusion action; the SMO will be a U.S. citizen. Exclusion language is prescribed in 117.7(c)(2) Table 1. | S15 para 4.9; S03 §117.7(c)(2) (cited instead of the defective cross-reference, OQ-5) [reg_117_foci.md §5] |

@@ -23,3 +23,7 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-12 | S3 lever tables L1 and L5, completeness confirmations, Q1, Q2, Q4-D4 derivations, Undetermined logic, baseline evaluation page, Q1/Q2/STR rules | implementer | sonnet | done, about 155k tokens | none |
 | 2026-12-12 | S3 tests: T3 and T4 for Q1/Q2/STR/Q4-D4, Undetermined logic, lever UI, T8 evaluation view; S2 clean-fixture assertion corrected to the design's "no Error findings" (354 pass) | test-writer | sonnet | done | none |
 | 2026-12-12 | S3 verify and commit | mechanic | haiku | done | none |
+| 2026-12-12 | S4 lever tables L2, L3, L4; Q3, Q4, Q8 derivations; KMP rules | implementer | sonnet | done, about 154k tokens | none |
+| 2026-12-12 | S4 fix: person with no role is a blank input (Q3/Q8 Undetermined); Q8 foreignAddress field added per SF 328 Q8 instructions and OD-6 | implementer | sonnet | done (same agent, resumed) | none |
+| 2026-12-12 | S4 tests: T3 for Q3/Q4/Q8/KMP, OD-4 and OD-5 cases, no-role semantics, people and rights UI; stale S3 tests updated (543 pass). Found: addLeverRow throws on prototype keys (fix scheduled in S5) | test-writer | sonnet | done | none |
+| 2026-12-12 | S4 verify and commit | mechanic | haiku | done | none |
