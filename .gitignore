@@ -1,0 +1,32 @@
+# Test harness and test output
+node_modules/
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+.test_out/
+*.log
+
+# Exported and generated files (drafts, PDFs, JSON exports from local runs)
+*.pdf
+export/
+exports/
+dist/
+build/
+
+# Python
+__pycache__/
+*.pyc
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# OS
+Thumbs.db
+.DS_Store
+desktop.ini
