@@ -1,0 +1,18 @@
+# Text with LF endings, on every platform.
+*.md text eol=lf
+*.py text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.txt text eol=lf
+*.html text eol=lf
+LICENSE text eol=lf
+
+# Files whose bytes are hashed or compared must survive checkout untouched:
+# a CRLF conversion on Windows would change the build's hash and fail the
+# reproducibility check. These come LAST because a later matching line
+# overrides an earlier one.
+*.HTM -text
+01_TOOL/src/foci_app.html -text
+*.pdf binary
+*.png binary

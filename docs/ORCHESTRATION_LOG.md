@@ -13,3 +13,6 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-12 | Commit research and design on design/gate-1; update log and handoff | mechanic | haiku | Done: one local commit on design/gate-1; nothing pushed | none |
 | 2026-12-12 | Gate 1: owner approved DESIGN.md with all twelve recommendations | orchestrator | opus | approved | none |
 | 2026-12-12 | Record Gate 1 approval, open branch build/v1 | mechanic | haiku | done | none |
+| 2026-12-12 | S1 skeleton: app, CSP, disclaimer, dashboard, storage, build_release.py | implementer | sonnet | done, about 103k tokens | none |
+| 2026-12-12 | S1 tests: harness, T1, T12 round trip (35 pass) | test-writer | sonnet | done | none |
+| 2026-12-12 | S1 verify and commit | mechanic | haiku | done | none |

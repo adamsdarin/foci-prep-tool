@@ -1,0 +1,16 @@
+{
+  "name": "foci-prep-verification",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Development-only verification dependencies. The shipped HTML has no runtime dependencies.",
+  "scripts": {
+    "test": "node 01_TOOL/foci_regression.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "6.2.5",
+    "jsdom": "29.1.1"
+  }
+}

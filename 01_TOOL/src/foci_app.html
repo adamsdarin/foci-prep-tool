@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- Content security policy. The source of truth for this string is
+     PINNED_CSP in build_release.py; the build refuses any other value.
+     connect-src 'none' makes the browser itself block every network
+     request; form-action, object-src, frame-src, worker-src and base-uri
+     are 'none' too. script-src and style-src allow 'unsafe-inline' because
+     the whole application is inline in this one file. Dynamic code is not
+     allowed and the tool has none. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FOCI Prep Tool v0.1.0</title>
+<style>
+:root{--navy:#2b3440;--navy2:#3a4552;--steel:#4a5866;--accent:#5a6b7c;--line:#d5dbe1;--bg:#f3f5f7;--card:#fff;--ink:#1d232a;--muted:#5d6a77;
+  --err:#b03a2e;--err-bg:#fdf0ef;--warn:#99600a;--warn-bg:#fef6e7;--ok:#1e7d47;--ok-bg:#eaf7ef;--info:#2d5f8b;--info-bg:#edf3f9;--blue:#2f5d8a;--focus:#2f6fb0}
+[data-theme=dark]{--navy:#0f151b;--navy2:#26313c;--steel:#8fa1b3;--accent:#9fb0c2;--line:#34414d;--bg:#141a20;--card:#1c242d;--ink:#e3e8ed;--muted:#9aa7b4;
+  --err:#f08a7e;--err-bg:#3a2321;--warn:#f0b35a;--warn-bg:#382c1b;--ok:#73d39d;--ok-bg:#1b3226;--info:#8cc0ef;--info-bg:#1b2938;--blue:#4b82b8;--focus:#8cc0ef}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font:14px/1.45 "Segoe UI",system-ui,-apple-system,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+h1,h2,h3{margin:0 0 8px;line-height:1.25}
+h2{font-size:17px} h3{font-size:15px}
+a{color:var(--blue)}
+.topbar{background:var(--navy);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:9px 18px;position:sticky;top:0;z-index:30}
+.brand{font-weight:700;font-size:16px;letter-spacing:.2px}
+.brand small{font-weight:400;opacity:.78;margin-left:8px;font-size:12px}
+.sp{flex:1}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer;text-decoration:none}
+.btn:hover{border-color:var(--accent)}
+.btn:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+.btn.danger{color:var(--err)}
+.btn.small{padding:3px 8px;font-size:12px}
+.btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.35)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.notice{background:var(--info-bg);border-bottom:1px solid var(--line);padding:6px 18px;font-size:12px}
+main{padding:16px 18px 48px;max-width:1520px;margin:0 auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:12px}
+.muted{color:var(--muted)} .small{font-size:12px}
+.hint{font-size:12px;color:var(--muted);margin:-1px 0 3px}
+.req{color:var(--err)}
+.chip{display:inline-block;border-radius:10px;padding:1px 8px;font-size:11.5px;font-weight:600;border:1px solid var(--line);background:var(--bg);white-space:nowrap}
+.chip.err{color:var(--err);background:var(--err-bg);border-color:transparent}
+.chip.warn{color:var(--warn);background:var(--warn-bg);border-color:transparent}
+.chip.ok{color:var(--ok);background:var(--ok-bg);border-color:transparent}
+.chip.info{color:var(--info);background:var(--info-bg);border-color:transparent}
+.hidden{display:none !important}
+/* dashboard */
+.dashbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.dashbar input[type=search]{max-width:320px}
+#dashCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}
+.dcard{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:6px}
+.dcard h3{font-size:15px;margin:0}
+.dcard .meta{display:flex;flex-wrap:wrap;gap:6px;font-size:12px;color:var(--muted);align-items:center}
+.dcard .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.empty{padding:28px;text-align:center;color:var(--muted)}
+.field{display:flex;flex-direction:column;gap:3px;margin-bottom:10px}
+.field>label,.flabel{font-size:12px;font-weight:600;color:var(--muted)}
+input[type=text],input[type=date],input[type=search],select,textarea{font:inherit;font-size:13.5px;padding:6px 8px;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--ink);width:100%}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:0 14px}
+table.sum{border-collapse:collapse;width:100%;font-size:13px}
+table.sum th,table.sum td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
+/* entity */
+.entbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}
+.entbar h1{font-size:18px;margin:0 6px 0 0}
+/* modal + toast */
+.modal-back{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:100}
+.modal{background:var(--card);color:var(--ink);border-radius:8px;max-width:580px;width:calc(100% - 32px);padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.modal-body{white-space:pre-wrap;margin-bottom:12px}
+.modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--navy);color:#fff;padding:8px 16px;border-radius:6px;font-size:13px;z-index:120;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:1}
+.demo-banner{background:#7a3e00;color:#fff;text-align:center;font-weight:700;padding:4px;font-size:12.5px}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">FOCI Prep Tool <small id="relLabel">v0.1.0</small></div>
+  <div class="small" style="opacity:.8">Foreign ownership, control or influence: scenario preparation</div>
+  <div class="sp"></div>
+  <button class="btn ghost" id="navDash" type="button">Dashboard</button>
+  <button class="btn ghost" id="navSettings" type="button">Settings</button>
+</header>
+<div class="notice" id="disclaimer"></div>
+<main>
+  <section id="dashView">
+    <div class="dashbar">
+      <button class="btn primary" type="button" id="btnNew">+ New entity</button>
+      <input type="search" id="dashSearch" placeholder="Search name or CAGE" aria-label="Search entities">
+    </div>
+    <div id="dashCards"></div>
+  </section>
+
+  <section id="entityView" class="hidden">
+    <div class="entbar">
+      <h1 id="entTitle">Entity</h1>
+      <div class="sp"></div>
+      <button class="btn" type="button" id="btnEntBack">Back to dashboard</button>
+    </div>
+    <div class="card" id="entForm"></div>
+  </section>
+
+  <section id="settingsView" class="hidden"></section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+'use strict';
+/* ============================================================
+   FOCI Prep Tool: application (slice S1, skeleton)
+   Helpers, record shape, storage, dialogs, settings and the
+   dashboard are adapted from the SF 328 tool (sf328-ref v1.0.0,
+   019e17d, MIT, same author). Comments say why, not what.
+   ============================================================ */
+const RELEASE_VERSION='0.1.0';
+const PRODUCT='FOCI Prep Tool';
+const FORM_EDITION='SF 328 (Rev. 7/2026)';
+const SCHEMA_VERSION=1;
+const DB_NAME='foci_prep_tool', DB_STORE='records', LS_RECORDS='foci_prep_records_fallback', LS_SETTINGS='foci_prep_settings';
+/* Text that must appear verbatim (DESIGN.md section 9). Set with textContent. */
+const DISCLAIMER='Drafting aid only. Not affiliated with, endorsed by or approved by DCSA or any U.S. Government agency. The SF 328, its instructions and 32 CFR Part 117 control. Not legal advice. Everything stays in this browser on this computer; nothing is sent anywhere. Not accredited for classified processing: do not enter classified information.';
+
+/* ── small helpers (unchanged from the SF 328 tool) ──────────── */
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+function txt(s){return String(s==null?'':s).trim();}
+function num(s){ const t=txt(s).replace(/[,%$\s]/g,'').replace(/^usd/i,''); if(t==='') return NaN; const n=Number(t); return isFinite(n)?n:NaN; }
+function filled(v){ return typeof v==='boolean'?v:txt(v)!==''; }
+function pad(n){return (n<10?'0':'')+n;}
+function uid(p){return (p||'r')+Date.now().toString(36)+Math.random().toString(36).slice(2,8);}
+function nowIso(){return new Date().toISOString();}
+function todayIso(){const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());}
+function validIso(s){ if(!/^\d{4}-\d{2}-\d{2}$/.test(String(s||''))) return false; const d=new Date(s+'T00:00:00Z'); return !isNaN(d.getTime())&&d.toISOString().slice(0,10)===s; }
+function normName(s){ return txt(s).toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(); }
+function normCountry(s){ return txt(s).toLowerCase().replace(/[^a-z0-9]+/g,''); }
+function clone(o){ return JSON.parse(JSON.stringify(o)); }
+/* A dual national who holds U.S. citizenship is a U.S. person, so any U.S.
+   token in a citizenship like "US/UK" counts as U.S. A blank is unknown and
+   is never treated as U.S. Copied unchanged so both tools classify alike. */
+const US_TOKENS=['us','usa','unitedstates','unitedstatesofamerica','american','uscitizen','unitedstatescitizen','usperson'];
+function isUS(c){ const s=txt(c); if(!s) return false; return s.split(/[\/,;&+]|\band\b/i).some(function(p){ return US_TOKENS.indexOf(p.toLowerCase().replace(/[^a-z]/g,''))>=0; }); }
+function plural(n,w){ return n+' '+w+(n===1?'':'s'); }
+function getPath(o,p){ return p.split('.').reduce(function(a,k){return a==null?undefined:a[k];},o); }
+function setPath(o,p,v){ const ks=p.split('.'); let a=o; for(let i=0;i<ks.length-1;i++){ if(a[ks[i]]==null||typeof a[ks[i]]!=='object') a[ks[i]]={}; a=a[ks[i]]; } a[ks[ks.length-1]]=v; }
+
+/* ── record shape (DESIGN.md 2.1, 2.2) ───────────────────────── */
+const ORG_TYPES=['','Corporation','Limited liability company','Partnership','Sole proprietorship','Academic institution','Other'];
+const CLEARANCE_STATUS=[['','Not set'],['uncleared','Uncleared (including in the facility clearance process)'],['cleared','Cleared']];
+/* List collections in the record, by path. Each row carries an id. */
+const LIST_PATHS=['baseline.owners','baseline.rights','baseline.people','baseline.parents','baseline.affiliates','baseline.segments','baseline.debts','baseline.arrangements','baseline.otherFactors'];
+function blankRecord(){
+  const t=nowIso();
+  return {id:uid('foci'),schema:SCHEMA_VERSION,created:t,updated:t,parentId:'',
+    entity:{legalName:'',operatingName:'',address:'',cage:'',natureOfBusiness:'',fyEnd:'',orgType:'',publiclyTraded:'',
+      clearance:'',inProcess:false,highestCleared:false,isSubcontractor:false,existingMitigation:'',proscribedAccess:false,lastSf328Date:''},
+    baseline:{asOf:'',complete:{L1:false,L2:false,L3:false,L5:false,L7:false,L8:false,L9:false,OTHER:false},
+      owners:[],board:{votingSeats:''},rights:[],people:[],parents:[],affiliates:[],segments:[],debts:[],
+      revenue:{fiscalYear:'',totalForeignPct:'',sources:[]},arrangements:[],otherFactors:[]},
+    scenarios:[],dismissed:{},audit:[{ts:t,action:'Created',detail:''}]};
+}
+/* Stored and imported records are merged onto a blank one so a record
+   written by an earlier version gains any field added since. Keys that
+   could reach an object's prototype are refused outright: the input may
+   be a backup file from anywhere. */
+const BAD_KEYS={'__proto__':1,'constructor':1,'prototype':1};
+function deepMerge(base,over){
+  if(Array.isArray(base)) return Array.isArray(over)?over:base;
+  if(base&&typeof base==='object'){
+    const o={};
+    Object.keys(base).forEach(function(k){ o[k]=(over&&typeof over==='object'&&Object.prototype.hasOwnProperty.call(over,k))?deepMerge(base[k],over[k]):base[k]; });
+    if(over&&typeof over==='object'&&!Array.isArray(over)) Object.keys(over).forEach(function(k){ if(!BAD_KEYS[k]&&!(k in o)) o[k]=over[k]; });
+    return o;
+  }
+  if(over===undefined) return base;
+  if(typeof base==='boolean') return over===true;
+  if(typeof base==='string') return over==null?'':String(over);
+  return over;
+}
+function stripBad(v){
+  if(Array.isArray(v)) return v.map(stripBad);
+  if(v&&typeof v==='object'){ const o={}; Object.keys(v).forEach(function(k){ if(!BAD_KEYS[k]) o[k]=stripBad(v[k]); }); return o; }
+  return v;
+}
+function normalizeRecord(r){
+  const b=blankRecord();
+  const out=deepMerge(b,stripBad(r||{}));
+  if(!txt(out.id)) out.id=b.id;
+  LIST_PATHS.concat(['baseline.revenue.sources']).forEach(function(p){
+    let v=getPath(out,p);
+    if(!Array.isArray(v)){ v=[]; setPath(out,p,v); }
+    for(let i=0;i<v.length;i++){ v[i]=(v[i]&&typeof v[i]==='object')?v[i]:{}; if(!txt(v[i].id)) v[i].id=uid('row'); }
+  });
+  if(!Array.isArray(out.scenarios)) out.scenarios=[];
+  out.scenarios=out.scenarios.filter(function(s){ return s&&typeof s==='object'; });
+  ['dismissed'].forEach(function(k){ if(!out[k]||typeof out[k]!=='object'||Array.isArray(out[k])) out[k]={}; });
+  out.audit=Array.isArray(out.audit)?out.audit.filter(function(a){return a&&typeof a==='object';}):[];
+  return out;
+}
+
+/* ── storage: IndexedDB in this browser, nothing else ───────────── */
+const DB={db:null,ready:null,ls:false};
+function dbOpen(){
+  if(DB.ready) return DB.ready;
+  DB.ready=new Promise(function(res){
+    try{
+      if(typeof indexedDB==='undefined'){ DB.ls=true; return res(); }
+      const rq=indexedDB.open(DB_NAME,1);
+      rq.onupgradeneeded=function(){ rq.result.createObjectStore(DB_STORE,{keyPath:'id'}); };
+      rq.onsuccess=function(){ DB.db=rq.result; res(); };
+      rq.onerror=function(){ DB.ls=true; res(); };
+    }catch(e){ DB.ls=true; res(); }
+  });
+  return DB.ready;
+}
+function lsRead(){ try{ const o=JSON.parse(localStorage.getItem(LS_RECORDS)||'{}'); return (o&&typeof o==='object')?o:{}; }catch(e){ return {}; } }
+function idbReq(mode,fn){
+  return new Promise(function(res,rej){
+    const tx=DB.db.transaction(DB_STORE,mode); const st=tx.objectStore(DB_STORE); let out;
+    const rq=fn(st); if(rq) rq.onsuccess=function(){ out=rq.result; };
+    tx.oncomplete=function(){ res(out); }; tx.onerror=function(){ rej(tx.error); }; tx.onabort=function(){ rej(tx.error||new Error('transaction aborted')); };
+  });
+}
+async function storeAll(){ await dbOpen(); if(DB.ls){ const o=lsRead(); return Object.keys(o).map(function(k){return normalizeRecord(o[k]);}); }
+  const a=await idbReq('readonly',function(st){return st.getAll();}); return (a||[]).map(normalizeRecord); }
+async function storeGet(id){ await dbOpen(); if(DB.ls){ const o=lsRead(); return o[id]?normalizeRecord(o[id]):null; }
+  const r=await idbReq('readonly',function(st){return st.get(id);}); return r?normalizeRecord(r):null; }
+async function storePut(r){ await dbOpen(); const c=clone(r); if(DB.ls){ const o=lsRead(); o[c.id]=c; localStorage.setItem(LS_RECORDS,JSON.stringify(o)); return; }
+  await idbReq('readwrite',function(st){return st.put(c);}); }
+async function storeDel(id){ await dbOpen(); if(DB.ls){ const o=lsRead(); delete o[id]; localStorage.setItem(LS_RECORDS,JSON.stringify(o)); return; }
+  await idbReq('readwrite',function(st){return st.delete(id);}); }
+
+let CUR=null, SAVE_T=null, SAVE_P=Promise.resolve();
+function touch(){ if(!CUR) return; CUR.updated=nowIso(); if(SAVE_T) clearTimeout(SAVE_T); SAVE_T=setTimeout(function(){ SAVE_T=null; saveNow(); },350); }
+function saveNow(){ if(!CUR) return SAVE_P; const snap=clone(CUR); SAVE_P=SAVE_P.then(function(){ return storePut(snap); }).catch(function(e){ toast('Could not save: '+e.message); }); return SAVE_P; }
+async function flushSave(){ if(SAVE_T){ clearTimeout(SAVE_T); SAVE_T=null; await saveNow(); } else await SAVE_P; }
+function addAudit(r,action,detail){ r.audit.push({ts:nowIso(),action:action,detail:detail||''}); r.updated=nowIso(); }
+
+/* ── settings ────────────────────────────────────────────────── */
+function settingsGet(){ try{ const s=JSON.parse(localStorage.getItem(LS_SETTINGS)||'{}'); return {theme:s.theme==='dark'?'dark':'light'}; }catch(e){ return {theme:'light'}; } }
+function settingsSet(k,v){ const s=settingsGet(); s[k]=v; try{ localStorage.setItem(LS_SETTINGS,JSON.stringify(s)); }catch(e){} applySettings(); }
+function applySettings(){ const s=settingsGet(); document.documentElement.setAttribute('data-theme',s.theme); }
+
+/* ── dialogs ─────────────────────────────────────────────────────
+   Native confirm() cannot be styled, blocks the page, and cannot
+   offer named buttons. These return promises and are replaceable
+   by the test harness. Message text is set with textContent, so a
+   name typed into the page can never become markup here. */
+function modal(build){
+  return new Promise(function(res){
+    const back=document.createElement('div'); back.className='modal-back';
+    const box=document.createElement('div'); box.className='modal'; box.setAttribute('role','dialog'); box.setAttribute('aria-modal','true');
+    back.appendChild(box); document.body.appendChild(back);
+    function done(v){ back.remove(); document.removeEventListener('keydown',onKey,true); res(v); }
+    function onKey(e){ if(e.key==='Escape'){ e.preventDefault(); done(null); } }
+    document.addEventListener('keydown',onKey,true);
+    build(box,done);
+  });
+}
+window.uiConfirm=function(message,o){ o=o||{};
+  return modal(function(box,done){
+    const b=document.createElement('div'); b.className='modal-body'; b.textContent=message; box.appendChild(b);
+    const acts=document.createElement('div'); acts.className='modal-actions';
+    const c=document.createElement('button'); c.className='btn'; c.type='button'; c.textContent=o.cancel||'Cancel'; c.onclick=function(){done(false);};
+    const k=document.createElement('button'); k.className='btn primary'; k.type='button'; k.textContent=o.ok||'OK'; k.onclick=function(){done(true);};
+    acts.appendChild(c); acts.appendChild(k); box.appendChild(acts); k.focus();
+  }).then(function(v){ return v===true; }); };
+window.uiPrompt=function(message,o){ o=o||{};
+  return modal(function(box,done){
+    const b=document.createElement('div'); b.className='modal-body'; b.textContent=message; box.appendChild(b);
+    let input;
+    if(o.choices){ input=document.createElement('select'); o.choices.forEach(function(c){ const op=document.createElement('option'); op.value=c[0]; op.textContent=c[1]; input.appendChild(op); }); }
+    else { input=document.createElement(o.multiline?'textarea':'input'); if(!o.multiline) input.type=o.type||'text'; }
+    if(o.value!=null) input.value=o.value; box.appendChild(input);
+    const acts=document.createElement('div'); acts.className='modal-actions';
+    const c=document.createElement('button'); c.className='btn'; c.type='button'; c.textContent=o.cancel||'Cancel'; c.onclick=function(){done(null);};
+    const k=document.createElement('button'); k.className='btn primary'; k.type='button'; k.textContent=o.ok||'OK';
+    k.onclick=function(){ if(o.required&&!txt(input.value)){ input.focus(); return; } done(input.value); };
+    acts.appendChild(c); acts.appendChild(k); box.appendChild(acts); input.focus();
+  }); };
+let TOAST_T=null;
+function toast(m){ const t=document.getElementById('toast'); if(!t) return; t.textContent=m; t.classList.add('show'); if(TOAST_T) clearTimeout(TOAST_T); TOAST_T=setTimeout(function(){t.classList.remove('show');},2600); }
+
+/* ── views ───────────────────────────────────────────────────── */
+function showView(id){ ['dashView','entityView','settingsView'].forEach(function(v){ document.getElementById(v).classList.toggle('hidden',v!==id); }); if(window.scrollTo) try{ window.scrollTo(0,0); }catch(e){} }
+async function showDashboard(){ await flushSave(); CUR=null; showView('dashView'); await renderDashboard(); }
+
+function clearanceLabel(v){ const f=CLEARANCE_STATUS.find(function(x){return x[0]===v;}); return f&&v?(v==='cleared'?'Cleared':'Uncleared'):'Clearance not set'; }
+function adoptedCount(r){ return r.scenarios.filter(function(s){ return s.status==='adopted'; }).length; }
+async function renderDashboard(){
+  const all=await storeAll();
+  all.sort(function(a,b){ return String(b.updated).localeCompare(String(a.updated)); });
+  const q=normName(document.getElementById('dashSearch').value);
+  const box=document.getElementById('dashCards');
+  const rows=all.filter(function(r){ if(!q) return true; return normName([r.entity.legalName,r.entity.cage].join(' ')).indexOf(q)>=0; });
+  if(!all.length){ box.innerHTML='<div class="card empty">No entities yet. Start one with <b>+ New entity</b>.<br><span class="small">Records are stored only in this browser.</span></div>'; return; }
+  if(!rows.length){ box.innerHTML='<div class="card empty">Nothing matches that search.</div>'; return; }
+  box.innerHTML=rows.map(function(r){
+    return '<div class="dcard" data-id="'+esc(r.id)+'">'
+      +'<h3>'+esc(txt(r.entity.legalName)||'(unnamed entity)')+'</h3>'
+      +'<div class="meta"><span class="chip">'+esc(clearanceLabel(r.entity.clearance))+'</span>'+(txt(r.entity.cage)?'<span>CAGE '+esc(txt(r.entity.cage).toUpperCase())+'</span>':'')+'</div>'
+      +'<div class="meta"><span>'+esc(plural(r.scenarios.length,'scenario'))+'</span><span>'+esc(adoptedCount(r)+' adopted')+'</span></div>'
+      +'<div class="meta">Updated '+esc(String(r.updated).slice(0,10))+'</div>'
+      +'<div class="acts"><button class="btn primary small" type="button" data-act="open">Open</button>'
+      +'<button class="btn small danger" type="button" data-act="del">Delete</button></div></div>';
+  }).join('');
+}
+async function newRecord(){ const r=blankRecord(); await storePut(r); await openRecord(r.id); return r.id; }
+async function openRecord(id){
+  await flushSave();
+  const r=await storeGet(id); if(!r){ toast('That record no longer exists.'); return null; }
+  CUR=r; showView('entityView'); renderEntity(); return r;
+}
+async function deleteRecord(id){
+  const r=await storeGet(id); if(!r) return false;
+  const ok=await window.uiConfirm('Delete “'+(txt(r.entity.legalName)||'unnamed entity')+'”?\n\nIt is removed from this browser and cannot be recovered unless you have a backup.',{ok:'Delete',cancel:'Keep it'});
+  if(!ok) return false;
+  if(CUR&&CUR.id===id) CUR=null;
+  await storeDel(id); await renderDashboard(); toast('Deleted.'); return true;
+}
+
+/* ── entity view (S1: the profile fields needed to name and list an entity) ── */
+const ENTITY_FIELDS=[
+  {path:'entity.legalName',label:'Legal name',type:'text'},
+  {path:'entity.operatingName',label:'Operating name',type:'text'},
+  {path:'entity.cage',label:'CAGE code',type:'text'},
+  {path:'entity.clearance',label:'Clearance status',type:'select'}
+];
+function fid(path){ return 'f-'+path.replace(/\./g,'-'); }
+function renderEntity(){
+  if(!CUR) return;
+  document.getElementById('entTitle').textContent=txt(CUR.entity.legalName)||'(unnamed entity)';
+  document.getElementById('entForm').innerHTML='<h2>Entity profile</h2><div class="grid2">'+ENTITY_FIELDS.map(function(f){
+    const v=getPath(CUR,f.path);
+    let ctl;
+    if(f.type==='select') ctl='<select id="'+fid(f.path)+'" data-path="'+esc(f.path)+'">'+CLEARANCE_STATUS.map(function(o){ return '<option value="'+esc(o[0])+'"'+(o[0]===v?' selected':'')+'>'+esc(o[1])+'</option>'; }).join('')+'</select>';
+    else ctl='<input type="text" id="'+fid(f.path)+'" data-path="'+esc(f.path)+'" value="'+esc(v)+'">';
+    return '<div class="field"><label for="'+fid(f.path)+'">'+esc(f.label)+'</label>'+ctl+'</div>';
+  }).join('')+'</div>';
+}
+function onFieldInput(e){
+  const el=e.target; const p=el&&el.dataset&&el.dataset.path; if(!p||!CUR) return;
+  if(!ENTITY_FIELDS.some(function(f){ return f.path===p; })) return;
+  setPath(CUR,p,el.value); touch();
+  if(p==='entity.legalName') document.getElementById('entTitle').textContent=txt(CUR.entity.legalName)||'(unnamed entity)';
+}
+
+/* ── settings view ───────────────────────────────────────────── */
+async function showSettings(){
+  await flushSave(); CUR=null; showView('settingsView');
+  const s=settingsGet();
+  const el=document.getElementById('settingsView');
+  el.innerHTML='<div class="card"><h2>Settings</h2>'
+    +'<p class="flabel">Theme</p><div class="dashbar"><button class="btn'+(s.theme==='light'?' primary':'')+'" type="button" data-set="theme:light">Light</button><button class="btn'+(s.theme==='dark'?' primary':'')+'" type="button" data-set="theme:dark">Dark</button></div>'
+    +'<button class="btn" type="button" id="setBack">Back to dashboard</button></div>'
+    +'<div class="card"><h2>About this build</h2><table class="sum"><tr><td>Release</td><td>'+esc(PRODUCT)+' v'+esc(RELEASE_VERSION)+'</td></tr><tr><td>Form edition</td><td>'+esc(FORM_EDITION)+'</td></tr>'
+    +'<tr><td>Storage</td><td>'+(DB.ls?'localStorage (IndexedDB unavailable)':'IndexedDB, this browser only')+'</td></tr></table></div>';
+}
+
+/* ── wiring ──────────────────────────────────────────────────── */
+function bindGlobal(){
+  document.getElementById('relLabel').textContent='v'+RELEASE_VERSION;
+  document.getElementById('disclaimer').textContent=DISCLAIMER;
+  document.getElementById('navDash').onclick=showDashboard;
+  document.getElementById('navSettings').onclick=showSettings;
+  document.getElementById('btnEntBack').onclick=showDashboard;
+  document.getElementById('btnNew').onclick=newRecord;
+  document.getElementById('dashSearch').oninput=renderDashboard;
+  document.getElementById('dashCards').addEventListener('click',async function(e){
+    const b=e.target.closest('[data-act]'); const card=e.target.closest('.dcard'); if(!b||!card) return; const id=card.dataset.id;
+    if(b.dataset.act==='open') await openRecord(id); else if(b.dataset.act==='del') await deleteRecord(id);
+  });
+  const ev=document.getElementById('entityView');
+  ev.addEventListener('input',onFieldInput);
+  ev.addEventListener('change',onFieldInput);
+  document.getElementById('settingsView').addEventListener('click',function(e){ const b=e.target.closest('[data-set]'); if(b){ const p=b.dataset.set.split(':'); settingsSet(p[0],p[1]); showSettings(); return; } if(e.target.id==='setBack') showDashboard(); });
+  document.addEventListener('visibilitychange',function(){ if(document.visibilityState==='hidden') flushSave(); });
+  window.addEventListener('beforeunload',function(){ if(SAVE_T){ clearTimeout(SAVE_T); SAVE_T=null; saveNow(); } });
+}
+window.FOCI_READY=(async function(){
+  applySettings(); bindGlobal(); await dbOpen(); await renderDashboard(); return true;
+})();
+</script>
+</body>
+</html>
