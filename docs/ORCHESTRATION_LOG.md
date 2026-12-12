@@ -11,3 +11,5 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-12 | Build docs/research/foci_sources.md | regulatory-researcher | sonnet | Done: 4 files (foci_sources.md, sf328.md, reg_117_foci.md, lever_map.md), 17 open questions; dcsa.mil returned 403; no citable cost figures; ~283k tokens | none |
 | 2026-12-12 | Write docs/DESIGN.md and docs/design/rules.md | architect | opus | Done: 98 rules (24 errors, 25 warnings, 49 notes), 12 owner decisions OD-1 to OD-12; ~292k tokens | none |
 | 2026-12-12 | Commit research and design on design/gate-1; update log and handoff | mechanic | haiku | Done: one local commit on design/gate-1; nothing pushed | none |
+| 2026-12-12 | Gate 1: owner approved DESIGN.md with all twelve recommendations | orchestrator | opus | approved | none |
+| 2026-12-12 | Record Gate 1 approval, open branch build/v1 | mechanic | haiku | done | none |
