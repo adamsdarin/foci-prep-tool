@@ -27,3 +27,7 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-12 | S4 fix: person with no role is a blank input (Q3/Q8 Undetermined); Q8 foreignAddress field added per SF 328 Q8 instructions and OD-6 | implementer | sonnet | done (same agent, resumed) | none |
 | 2026-12-12 | S4 tests: T3 for Q3/Q4/Q8/KMP, OD-4 and OD-5 cases, no-role semantics, people and rights UI; stale S3 tests updated (543 pass). Found: addLeverRow throws on prototype keys (fix scheduled in S5) | test-writer | sonnet | done | none |
 | 2026-12-12 | S4 verify and commit | mechanic | haiku | done | none |
+| 2026-12-12 | S5 lever tables L6-L9 and Other factors; Q5, Q6, Q7, Q9 derivations; ORG rules; LEV rules (added to this slice: unassigned in DESIGN.md 15); own-property guard on prototype keys | implementer | sonnet | done, about 182k tokens | none |
+| 2026-12-12 | S5 fix: Q7-02 narrowed to its rules.md trigger; missing basis and same-year conflicting actuals make Q7 Undetermined; lenderForeignControlledUS counts as foreign-controlled | implementer | sonnet | done (same agent, resumed) | none |
+| 2026-12-12 | S5 tests: T3 for Q5/Q6/Q7/Q9/ORG/LEV, Q7 boundaries, interpretations, prototype keys, L6-L9 UI; complete clean fixture (755 pass). Found: setComplete throws without an audit array (fix in S6) | test-writer | sonnet | done | none |
+| 2026-12-12 | S5 verify and commit | mechanic | haiku | done | none |

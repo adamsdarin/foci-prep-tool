@@ -2,7 +2,7 @@
 
 Generated from `FOCI_Prep_Tool_v0.1.0.HTM` by `01_TOOL/make_rule_catalog.py`. Do not edit by hand; the check fails if this file and the build disagree.
 
-Form: SF 328 (Rev. 7/2026). 39 rules: 7 errors, 14 warnings, 18 notes.
+Form: SF 328 (Rev. 7/2026). 57 rules: 11 errors, 17 warnings, 29 notes.
 
 - **Error**: blocks adoption (and so export); the result is shown as provisional.
 - **Warning**: needs a human decision; can be marked reviewed with a note kept on the record.
@@ -30,6 +30,8 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 | DATA-03 | Error | Foreign equity and foreign voting totals are 100% or less | A total over 100% means a figure was mistyped or counted twice. | Tool data check |
 | DATA-04 | Error | Rows in foreign-only tables are foreign persons, and a foreign-controlled row names its controller's country | These tables list foreign persons; the engine does not count a U.S. person. An entity controlled by a foreign person is itself a foreign person; its controller's country is the effective country used for aggregation and the export (DESIGN.md 2.4). | S12 §800.224(a)-(b); S01 Definitions "Foreign Person"; S03 §117.3(b) [reg_117_foci.md §9] |
 | DATA-05 | Error | Citizenship or country recorded where an answer depends on it | People, parents and affiliates are mixed lists; a blank leaves Question 2, 3 or 4 undetermined. | S01 Instructions Q3; S01 Q2 [sf328.md §3, §4] |
+| LEV-01 | Error | Each area that decides an answer is confirmed complete | An empty table cannot show that nothing exists. Until the area is confirmed, an answer it decides that would otherwise be No is Undetermined. Omission and partial answers are within the penalty notice. | S01 PENALTY NOTICE; S01 Provisions 8 [sf328.md §2, §8] |
+| LEV-02 | Error | Every SF 328 item is determined | The form requires Yes or No for each question; failure to answer all questions may be a basis for denial or revocation. | S01 Provisions 8; S01 PENALTY NOTICE [sf328.md §2, §8] |
 
 ### Question 1: foreign ownership
 
@@ -75,17 +77,28 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 
 | ID | Severity | Rule | Why | Reference |
 |---|---|---|---|---|
+| ORG-01 | Warning | Moving a foreign item within the organization does not change the SF 328 | "Organization" means a business entity and its parents, subsidiaries, branch offices and divisions; an item moved among them stays in the answer (I-6). | S01 Definitions "Organization" [sf328.md §5] |
+| ORG-03 | Warning | Shared facilities or networks with a foreign parent or affiliate | A U.S. entity generally cannot be collocated with the foreign parent or affiliate; an electronic communications plan addresses network separation. | S03 §117.11(h)(2), (h)(4) [reg_117_foci.md §4] |
 | STR-01 | Warning | A parent holds a majority of the voting securities | 117.3(b) defines a parent that way; a minority holder belongs under owners. | S03 §117.3(b) "Parent" [reg_117_foci.md §6] |
 | STR-02 | Warning | An uncleared parent of a cleared entity: exclusion or processing | DoDM V1 has parents that do not need an FCL formally excluded by board action and completing an SF 328; DCSA decides whether the parent can be excluded or must be processed. | S15 para 4.10.b; S09 pp. 36-37 [reg_117_foci.md §6] |
 | STR-03 | Warning | A parent that controls or manages the entity may have to be processed rather than excluded | If the parent controls or manages the facility so that an exclusion resolution cannot be accepted, the parent must be processed for an FCL. | S09 p. 36 [reg_117_foci.md §6] |
 | STR-05 | Warning | A new parent: excluded-parent SF 328 and exclusion resolutions | A change of ownership creating a new excluded parent requires that parent's SF 328; exclusion resolutions are needed when ownership or KMP changes create new excluded parents or KMP. | S07 Implementation Guidance c; S09b page:21 [reg_117_foci.md §6] |
+| ORG-02 | Note | Separating the classified component is one listed measure; no source says it replaces an ownership instrument | 117.11(d)(1)(vii) lists physical or organizational separation among non-ownership measures. | S03 §117.11(d)(1)(vii); S05 Encl. 3 para 3.d(2); foci_sources.md OQ-14 [reg_117_foci.md §3] |
 | STR-04 | Note | A foreign ultimate parent does not provide the ultimate excluded parent package | The Handbook asks it only of the ultimate U.S. parent ("NOT required for Ultimate Parents who are foreign"). | S09 p. 37; foci_sources.md OQ-16 [reg_117_foci.md §6] |
 
 ### Questions 6 to 9
 
 | ID | Severity | Rule | Why | Reference |
 |---|---|---|---|---|
+| Q7-01 | Error | Overall foreign share for the last fiscal year entered (0 if none) | The Q7 instructions ask for the overall percentage whatever the answer. | S01 Instructions Q7 [sf328.md §4] |
+| Q7-03 | Error | The overall share is not smaller than the listed sources | A total smaller than its parts is a data error. | Tool data check |
+| Q7-02 | Warning | Projected revenue does not change Question 7 | Q7 asks about the last fiscal year. Projected figures are shown but Q7 uses actual figures for the last completed fiscal year (I-5). | S01 Q7 [sf328.md §3] |
+| Q6-D1 | Note | Any indebtedness, liability or obligation to a foreign person makes Question 6 Yes | As borrower, surety, guarantor or other. | S01 Q6 [sf328.md §3] |
+| Q6-D2 | Note | Debt to a U.S. lender owned or controlled by a foreign person counts | The Q6 NOTE requires Yes in that case. | S01 Instructions Q6 NOTE [sf328.md §4] |
+| Q7-D1 | Note | A single foreign source at 5% or more makes 7a Yes | Last fiscal year; total revenue, net income, tuition, gifts or endowments. | S01 Q7a [sf328.md §3] |
+| Q7-D2 | Note | Foreign sources at 15% or more in aggregate make 7b Yes | The aggregate threshold is 15% (lowered from 30%). | S01 Q7b; S07 SF 328 UPDATES b [sf328.md §3] |
 | Q8-D1 | Note | A manager who holds a position with, consults for or represents a foreign person makes Question 8 Yes | The question's own wording. | S01 Q8 [sf328.md §3] |
+| Q9-D1 | Note | A recorded other factor makes Question 9 Yes | Q9 covers information not given elsewhere indicating a foreign person could control or influence operations or management; 117.11(b)(8) is the matching factor. | S01 Q9; S03 §117.11(b)(8) [sf328.md §3; reg_117_foci.md §2] |
 
 ### Key management personnel and SMO
 
@@ -95,3 +108,13 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 | KMP-02 | Warning | SMO, FSO and ITPSO are U.S. citizens | Security officials are U.S. citizens except in exceptional circumstances; FSO and ITPSO are U.S. citizen employees. | S03 §117.7(b); S03 §117.9(d)(1)(iii)-(iv) [reg_117_foci.md §5] |
 | KMP-04 | Warning | Under a FOCI action plan, positions requiring PCLs are held by eligible U.S. citizens residing in the U.S. | DoDM V2 states this for any FOCI action plan. | S05 Encl. 3 para 3.d(1) [reg_117_foci.md §5] |
 | KMP-03 | Note | A foreign officer, partner or director needs an exclusion action | DoDM V1: such a company may get an FCL if otherwise eligible and not under FOCI, with an exclusion action; the SMO will be a U.S. citizen. Exclusion language is prescribed in 117.7(c)(2) Table 1. | S15 para 4.9; S03 §117.7(c)(2) (cited instead of the defective cross-reference, OQ-5) [reg_117_foci.md §5] |
+
+### Question 5: contracts and arrangements
+
+| ID | Severity | Rule | Why | Reference |
+|---|---|---|---|---|
+| Q5-D1 | Note | Any contract, agreement, understanding, grant, side letter or arrangement with a foreign person makes Question 5 Yes | The question names all of these; understandings and arrangements may be oral, express or implied. | S01 Q5; S01 Definitions "Agreement", "Arrangement", "Understanding" [sf328.md §3, §5] |
+| Q5-D2 | Note | A foreign right held by contract, side letter, investor agreement, covenant or informal understanding makes Question 5 Yes | The right rests on an agreement or understanding with a foreign person. | S01 Q5; S01 Definitions [sf328.md §3, §5] |
+| Q5-D3 | Note | Foreign debt makes Question 5 Yes | Q5 coverage names financial institutions; a loan or guarantee is an agreement with the creditor (I-3). | S01 Q5; S01 Instructions Q5 [sf328.md §4] |
+| Q5-D4 | Note | A foreign revenue source makes Question 5 Yes | Revenue from a foreign person arises under a contract, agreement or arrangement; Q5 coverage names resellers, suppliers and service providers (I-3). | S01 Q5; S01 Instructions Q5 [sf328.md §4] |
+| Q5-D5 | Note | Technology or IP sharing with a foreign joint-venture partner makes Question 5 Yes | The Q2 NOTE says such an agreement, formalized or not, requires an affirmative Q5. | S01 Instructions Q2 NOTE [sf328.md §4] |

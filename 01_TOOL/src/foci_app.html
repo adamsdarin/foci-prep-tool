@@ -131,6 +131,11 @@ table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text
     <div class="card hidden" id="leverL3" data-stepcard="L3"></div>
     <div class="card hidden" id="leverL4" data-stepcard="L4"></div>
     <div class="card hidden" id="leverL5" data-stepcard="L5"></div>
+    <div class="card hidden" id="leverL6" data-stepcard="L6"></div>
+    <div class="card hidden" id="leverL7" data-stepcard="L7"></div>
+    <div class="card hidden" id="leverL8" data-stepcard="L8"></div>
+    <div class="card hidden" id="leverL9" data-stepcard="L9"></div>
+    <div class="card hidden" id="leverOTHER" data-stepcard="OTHER"></div>
     <div class="card hidden" id="evalView" data-stepcard="eval"></div>
     <div class="card" id="findPanel"></div>
   </section>
@@ -174,8 +179,10 @@ function clone(o){ return JSON.parse(JSON.stringify(o)); }
 const US_TOKENS=['us','usa','unitedstates','unitedstatesofamerica','american','uscitizen','unitedstatescitizen','usperson'];
 function isUS(c){ const s=txt(c); if(!s) return false; return s.split(/[\/,;&+]|\band\b/i).some(function(p){ return US_TOKENS.indexOf(p.toLowerCase().replace(/[^a-z]/g,''))>=0; }); }
 function plural(n,w){ return n+' '+w+(n===1?'':'s'); }
-function getPath(o,p){ return p.split('.').reduce(function(a,k){return a==null?undefined:a[k];},o); }
-function setPath(o,p,v){ const ks=p.split('.'); let a=o; for(let i=0;i<ks.length-1;i++){ if(a[ks[i]]==null||typeof a[ks[i]]!=='object') a[ks[i]]={}; a=a[ks[i]]; } a[ks[ks.length-1]]=v; }
+/* Own-property lookups only: a key that comes from the page or from a file must never reach an object's prototype (DESIGN.md T5). */
+function hasOwn(o,k){ return o!=null&&typeof k==='string'&&Object.prototype.hasOwnProperty.call(o,k); }
+function getPath(o,p){ return String(p).split('.').reduce(function(a,k){ return (a==null||BAD_KEYS[k]||!hasOwn(a,k))?undefined:a[k]; },o); }
+function setPath(o,p,v){ const ks=String(p).split('.'); if(ks.some(function(k){ return BAD_KEYS[k]; })) return false; let a=o; for(let i=0;i<ks.length-1;i++){ if(!hasOwn(a,ks[i])||a[ks[i]]==null||typeof a[ks[i]]!=='object') a[ks[i]]={}; a=a[ks[i]]; } a[ks[ks.length-1]]=v; return true; }
 
 /* ── record shape (DESIGN.md 2.1, 2.2) ───────────────────────── */
 const ORG_TYPES=['','Corporation','Limited liability company','Partnership','Sole proprietorship','Academic institution','Non-academic non-profit','Other'];
@@ -198,13 +205,14 @@ function blankRecord(){
    written by an earlier version gains any field added since. Keys that
    could reach an object's prototype are refused outright: the input may
    be a backup file from anywhere. */
-const BAD_KEYS={'__proto__':1,'constructor':1,'prototype':1};
+/* A null-prototype table: a name like "toString" is an ordinary key here, not an inherited function. */
+const BAD_KEYS=Object.create(null); ['__proto__','constructor','prototype'].forEach(function(k){ BAD_KEYS[k]=1; });
 function deepMerge(base,over){
   if(Array.isArray(base)) return Array.isArray(over)?over:base;
   if(base&&typeof base==='object'){
     const o={};
     Object.keys(base).forEach(function(k){ o[k]=(over&&typeof over==='object'&&Object.prototype.hasOwnProperty.call(over,k))?deepMerge(base[k],over[k]):base[k]; });
-    if(over&&typeof over==='object'&&!Array.isArray(over)) Object.keys(over).forEach(function(k){ if(!BAD_KEYS[k]&&!(k in o)) o[k]=over[k]; });
+    if(over&&typeof over==='object'&&!Array.isArray(over)) Object.keys(over).forEach(function(k){ if(!BAD_KEYS[k]&&!hasOwn(o,k)) o[k]=over[k]; });
     return o;
   }
   if(over===undefined) return base;
@@ -395,10 +403,12 @@ rule('DATA-02','error',A_DATA,'Dates are real; the adoption date is not in the f
 
 /* A parent counts as foreign for DATA-03 when it is foreign-controlled or its
    country is entered and has no U.S. token (a blank is unknown, DATA-05). */
-function foreignParent(x){ return x.foreignControlled===true||(txt(x.country)!==''&&!isUS(x.country)); }
+/* A debt to a U.S. lender owned or controlled by a foreign person is the same fact as foreignControlled (DESIGN.md 2.4). */
+function isFC(x){ return !!x&&(x.foreignControlled===true||x.lenderForeignControlledUS===true); }
+function foreignParent(x){ return isFC(x)||(txt(x.country)!==''&&!isUS(x.country)); }
 /* DATA-03: a foreign parent with the same normalized name as an owner row is one holder, so it is not added twice; a parent with a blank country is ignored here (DATA-05 covers it). */
 rule('DATA-03','error',A_DATA,'Foreign equity and foreign voting totals are 100% or less','A total over 100% means a figure was mistyped or counted twice.','Tool data check',function(r){
-  const owners=rows(r,'baseline.owners'); const names={};
+  const owners=rows(r,'baseline.owners'); const names=Object.create(null);
   owners.forEach(function(o){ const n=normName(o.name); if(n) names[n]=1; });
   let eq=0, vo=0;
   owners.forEach(function(o){ const e=num(o.pctEquity), v=num(o.pctVoting); if(!isNaN(e)) eq+=e; if(!isNaN(v)) vo+=v; });
@@ -416,9 +426,9 @@ const FC_LISTS=FOREIGN_ONLY.concat([['baseline.parents','name','Parent'],['basel
 rule('DATA-04','error',A_DATA,'Rows in foreign-only tables are foreign persons, and a foreign-controlled row names its controller\'s country','These tables list foreign persons; the engine does not count a U.S. person. An entity controlled by a foreign person is itself a foreign person; its controller\'s country is the effective country used for aggregation and the export (DESIGN.md 2.4).','S12 §800.224(a)-(b); S01 Definitions "Foreign Person"; S03 §117.3(b) [reg_117_foci.md §9]',function(r){
   const out=[];
   FOREIGN_ONLY.forEach(function(l){ rows(r,l[0]).forEach(function(x){
-    if(txt(x.country)&&isUS(x.country)&&x.foreignControlled!==true) out.push({msg:l[2]+' "'+rowLabel(x,l[1])+'" has a U.S. country ("'+txt(x.country)+'") and is not marked foreign-controlled. This table lists foreign persons.',key:l[0]+':'+x.id+':us'}); }); });
+    if(txt(x.country)&&isUS(x.country)&&!isFC(x)) out.push({msg:l[2]+' "'+rowLabel(x,l[1])+'" has a U.S. country ("'+txt(x.country)+'") and is not marked foreign-controlled. This table lists foreign persons.',key:l[0]+':'+x.id+':us'}); }); });
   FC_LISTS.forEach(function(l){ rows(r,l[0]).forEach(function(x){
-    if(x.foreignControlled===true&&!txt(x.controllerCountry)) out.push({msg:l[2]+' "'+rowLabel(x,l[1])+'" is marked foreign-controlled and has no controller country.',key:l[0]+':'+x.id+':cc'}); }); });
+    if(isFC(x)&&!txt(x.controllerCountry)) out.push({msg:l[2]+' "'+rowLabel(x,l[1])+'" is marked foreign-controlled and has no controller country.',key:l[0]+':'+x.id+':cc'}); }); });
   return out; });
 
 rule('DATA-05','error',A_DATA,'Citizenship or country recorded where an answer depends on it','People, parents and affiliates are mixed lists; a blank leaves Question 2, 3 or 4 undetermined.','S01 Instructions Q3; S01 Q2 [sf328.md §3, §4]',function(r){
@@ -471,32 +481,70 @@ const LISTS={
     {k:'appointedBy',l:'Appointed by (name)'},{k:'appointedByForeign',l:'Appointed by a foreign person',t:'cb'},
     {k:'foreignRole',l:'Position with, or consultant or representative for, a foreign person (capacity)'},{k:'foreignRoleParty',l:'Name of that foreign person'},{k:'foreignAddress',l:'Address of that foreign person'},{k:'foreignRoleCountry',l:'Country of that foreign person'},
     {k:'reportsToForeign',l:'Takes direction from, or needs approval of, a foreign person',t:'cb'},{k:'reportsToParty',l:'Name of that foreign person'},
-    {k:'heldAt',l:'Held at (family member or segment; blank means the entity)'}]}
+    {k:'heldAt',l:'Held at (family member or segment; blank means the entity)'}]},
+  /* L6 to L9 and Other factors (slice S5). Debt, arrangement and revenue-source fields follow the SF 328 tool's names so the S10 export maps them without conversion. */
+  segments:{lever:'L6',title:'Divisions, branch offices, business units and locations',add:'Add segment',hint:'List each division, branch office, business unit or location, cleared or not. No SF 328 item turns on this table; it records where the classified work is done and what separates it.',fields:[
+    {k:'name',l:'Name'},{k:'kind',l:'Kind',t:'select',o:['','Division','Branch office','Business unit','Location']},{k:'cage',l:'CAGE code'},{k:'cleared',l:'Cleared',t:'cb'},
+    {k:'performsClassified',l:'Performs classified work',t:'cb'},{k:'separation',l:'Separation from the rest of the organization',t:'select',o:['','None','Physical','Organizational','Physical and organizational']},
+    {k:'sharesFacilitiesWithForeign',l:'Shares facilities with a foreign parent or affiliate',t:'cb'},{k:'sharesNetworksWithForeign',l:'Shares networks with a foreign parent or affiliate',t:'cb'}]},
+  debts:{lever:'L7',title:'Debt, liabilities and obligations to foreign persons',add:'Add foreign debt',hint:'List each indebtedness, liability or obligation to a foreign person, as borrower, surety, guarantor or other, including debt to a U.S. lender owned or controlled by a foreign person.',fields:[
+    {k:'creditor',l:'Creditor or obligee'},{k:'country',l:'Citizenship or country of registration'}].concat(FC_FIELDS,[
+    {k:'kind',l:'Type',t:'select',o:['','Financial institution','Individual','Other entity']},{k:'role',l:'Role of the organization',t:'select',o:['','Borrower','Surety','Guarantor','Other']},
+    {k:'amount',l:'Amount (USD)',t:'num'},{k:'collateral',l:'Collateral furnished or pledged (or "None")'},{k:'pledgedEquity',l:'Stock, equity or assets are pledged',t:'cb'},
+    {k:'convertible',l:'Convertible to ownership',t:'cb'},{k:'conversionPct',l:'% ownership on conversion',t:'num'},{k:'inDefault',l:'Payments in default',t:'cb'},
+    {k:'controlCovenant',l:'Covenant lets an outside party assume operational control',t:'cb'},
+    {k:'lenderForeignControlledUS',l:'Lender is a U.S. entity owned or controlled by a foreign person',t:'cb'},
+    {k:'heldAt',l:'Held at (family member or segment; blank means the entity)'}])},
+  'revenue.sources':{lever:'L8',path:'baseline.revenue.sources',title:'Foreign sources of revenue, net income, tuition, gifts or endowments',add:'Add foreign source',hint:'List each foreign person that provided revenue, net income, tuition, gifts or endowments in the last fiscal year, with its share.',fields:[
+    {k:'name',l:'Foreign source'},{k:'country',l:'Citizenship or country of registration'},{k:'address',l:'Address'}].concat(FC_FIELDS,[
+    {k:'pct',l:'% of total revenue, net income, tuition, gifts or endowments',t:'num'},{k:'nature',l:'Nature of involvement; services or products'},
+    {k:'heldAt',l:'Held at (family member or segment; blank means the entity)'}])},
+  arrangements:{lever:'L9',title:'Contracts, agreements, understandings, grants, side letters and arrangements with foreign persons',add:'Add arrangement',hint:'List each contract, agreement, understanding, grant, side letter or other arrangement with a foreign person, written, oral or implied.',fields:[
+    {k:'party',l:'Foreign person'},{k:'country',l:'Citizenship or country of registration'},{k:'address',l:'Address'}].concat(FC_FIELDS,[
+    {k:'kind',l:'Kind',t:'select',o:['','Contract','Agreement','Understanding','Grant','Side letter','Arrangement','License','Supply','Service','Partnership or joint venture','Other']},
+    {k:'form',l:'Form',t:'select',o:['','Written','Oral','Implied']},{k:'nature',l:'Nature and length of involvement'},{k:'pctIncome',l:'% of gross income (or compensation)',t:'num'},
+    {k:'tech',l:'Technology, services or obligations involved'},{k:'sensitive',l:'Defense, nuclear, CUI or classified',t:'cb'},{k:'exportCtl',l:'Export-controlled',t:'cb'},
+    {k:'usgSupplier',l:'Supplies work used on U.S. Government contracts',t:'cb'},{k:'usgDetail',l:'Product or service, offerings affected, U.S. Government customers'},
+    {k:'substantial',l:'Service substantially aids the organization\'s operations',t:'cb'},{k:'heldAt',l:'Held at (family member or segment; blank means the entity)'}])},
+  otherFactors:{lever:'OTHER',title:'Other factors',add:'Add other factor',hint:'Information not recorded in any other area indicating that a foreign person could control or influence the operations or management of the organization.',fields:[
+    {k:'description',l:'Description'},{k:'party',l:'Foreign person'},{k:'country',l:'Citizenship or country of registration'}]}
 };
+/* A list name or lever name comes from a page attribute or a file. Only the table's own entries count: a prototype
+   key ("__proto__", "constructor", "toString") is not a list. These return null or false and never throw. */
+function listSpec(name){ return (typeof name==='string'&&hasOwn(LISTS,name))?LISTS[name]:null; }
+function listPath(name){ const sp=listSpec(name); return sp?(sp.path||('baseline.'+name)):''; }
 /* Fields outside any list: the number of voting seats on the governing body (L2). */
-const LEVER_FIELDS=[{path:'baseline.board.votingSeats',label:'Voting seats on the governing body',type:'text',hint:'The count of seats with a vote; observers are not counted.'}];
+const LEVER_FIELDS=[{path:'baseline.board.votingSeats',label:'Voting seats on the governing body',type:'text',hint:'The count of seats with a vote; observers are not counted.'},
+  {path:'baseline.revenue.fiscalYear',label:'Last completed fiscal year',type:'text',hint:'The fiscal year the figures below describe, for example 2025.'},
+  {path:'baseline.revenue.totalForeignPct',label:'Overall foreign share of revenue, net income, tuition, gifts or endowments (%)',type:'text',hint:'Enter 0 if there is none; the form asks for the overall percentage whatever the answer.'}];
 const LEVERS={
   L1:{title:'L1 Foreign ownership percentage and chain',lists:['owners'],confirm:'I have recorded every foreign owner, investor and subscriber in this area'},
   L2:{title:'L2 Board seats, observers, veto and negative-control rights',lists:['rights'],fields:['baseline.board.votingSeats'],confirm:'I have recorded every foreign board seat, observer, veto, consent and other control right in this area'},
   L3:{title:'L3 Key management personnel',lists:['people'],confirm:'I have recorded every director, officer, committee member, manager, observer and security official in this area'},
-  L5:{title:'L5 Corporate structure',lists:['parents','affiliates'],confirm:'I have recorded every parent, subsidiary, affiliate and joint venture in this area'}
+  L5:{title:'L5 Corporate structure',lists:['parents','affiliates'],confirm:'I have recorded every parent, subsidiary, affiliate and joint venture in this area'},
+  /* L6 decides no SF 328 item, so it has no confirmation. */
+  L6:{title:'L6 Organizational structure',lists:['segments']},
+  L7:{title:'L7 Foreign debt',lists:['debts'],confirm:'I have recorded every debt, liability and obligation to a foreign person in this area'},
+  L8:{title:'L8 Foreign revenue share',lists:['revenue.sources'],fields:['baseline.revenue.fiscalYear','baseline.revenue.totalForeignPct'],confirm:'I have recorded every foreign source of revenue, net income, tuition, gifts and endowments in this area'},
+  L9:{title:'L9 Contracts and agreements',lists:['arrangements'],confirm:'I have recorded every contract, agreement, understanding, grant, side letter and arrangement with a foreign person in this area'},
+  OTHER:{title:'Other factors',lists:['otherFactors'],confirm:'I have recorded every other factor in this area'}
 };
-function leverRows(r,list){ return LISTS[list]?rows(r,'baseline.'+list):[]; }
+function leverRows(r,list){ const p=listPath(list); return p?rows(r,p):[]; }
 function blankRoles(){ const o={}; ROLE_KEYS.forEach(function(x){ o[x[0]]=false; }); return o; }
-function blankLeverRow(list){ const o={id:uid('row')}; LISTS[list].fields.forEach(function(f){ o[f.k]=f.t==='cb'?false:(f.t==='roles'?blankRoles():''); }); return o; }
+function blankLeverRow(list){ const o={id:uid('row')}; listSpec(list).fields.forEach(function(f){ o[f.k]=f.t==='cb'?false:(f.t==='roles'?blankRoles():''); }); return o; }
 /* Add, update and remove return the row (or true/false); the whitelist is the spec, and prototype keys are refused. */
 function addLeverRow(r,list,fields){
-  if(!LISTS[list]||!r||!r.baseline) return null;
-  if(!Array.isArray(r.baseline[list])) r.baseline[list]=[];
-  const row=blankLeverRow(list); r.baseline[list].push(row);
+  const sp=listSpec(list); if(!sp||!r||typeof r!=='object'||!r.baseline||typeof r.baseline!=='object') return null;
+  const lp=listPath(list); let arr=getPath(r,lp); if(!Array.isArray(arr)){ arr=[]; if(!setPath(r,lp,arr)) return null; }
+  const row=blankLeverRow(list); arr.push(row);
   if(fields) updateLeverRow(r,list,row.id,fields);
   r.updated=nowIso(); return row;
 }
 function updateLeverRow(r,list,id,fields){
-  const sp=LISTS[list]; if(!sp||!r||!r.baseline||!fields||typeof fields!=='object') return false;
-  const row=rows(r,'baseline.'+list).find(function(x){ return x.id===id; }); if(!row) return false;
+  const sp=listSpec(list); if(!sp||!r||typeof r!=='object'||!r.baseline||!fields||typeof fields!=='object') return false;
+  const row=leverRows(r,list).find(function(x){ return x.id===id; }); if(!row) return false;
   Object.keys(fields).forEach(function(k){
-    if(BAD_KEYS[k]) return; const f=sp.fields.find(function(x){ return x.k===k; }); if(!f) return;
+    if(BAD_KEYS[k]||!hasOwn(fields,k)) return; const f=sp.fields.find(function(x){ return x.k===k; }); if(!f) return;
     if(f.t==='roles'){
       /* Roles take an object of booleans; only the known role names are written, and only true sets one. */
       const v=fields[k]; if(!v||typeof v!=='object'||Array.isArray(v)) return;
@@ -509,9 +557,10 @@ function updateLeverRow(r,list,id,fields){
   r.updated=nowIso(); return true;
 }
 function removeLeverRow(r,list,id){
-  if(!LISTS[list]||!r||!r.baseline||!Array.isArray(r.baseline[list])) return false;
-  const i=r.baseline[list].findIndex(function(x){ return x.id===id; }); if(i<0) return false;
-  r.baseline[list].splice(i,1); r.updated=nowIso(); return true;
+  if(!listSpec(list)||!r||typeof r!=='object'||!r.baseline) return false;
+  const arr=getPath(r,listPath(list)); if(!Array.isArray(arr)) return false;
+  const i=arr.findIndex(function(x){ return x&&x.id===id; }); if(i<0) return false;
+  arr.splice(i,1); r.updated=nowIso(); return true;
 }
 /* Completeness confirmations (DESIGN.md 2.5). Only a boolean true confirms. */
 const COMPLETE_KEYS=['L1','L2','L3','L5','L7','L8','L9','OTHER'];
@@ -526,8 +575,8 @@ function setComplete(r,lever,on){
 /* Foreign and effective country (DESIGN.md 2.4). A blank country is
    unknown, never U.S., so a row in a foreign-only table with a blank
    country is still treated as foreign. */
-function isForeignRow(x){ return x.foreignControlled===true||!isUS(x.country); }
-function effCountry(x){ return txt(x.foreignControlled===true?x.controllerCountry:x.country); }
+function isForeignRow(x){ return isFC(x)||!isUS(x.country); }
+function effCountry(x){ return txt(isFC(x)?x.controllerCountry:x.country); }
 function r6(v){ return Math.round(v*1e6)/1e6; }
 function ownerFigures(o){ return ['pctEquity','pctVoting','pctClassMax','pctCommitment'].map(function(k){ return num(o[k]); }).filter(function(n){ return !isNaN(n); }); }
 function ownerMax(o){ const f=ownerFigures(o); return f.length?Math.max.apply(null,f):NaN; }
@@ -535,7 +584,7 @@ function foreignOwners(r){ return rows(r,'baseline.owners').filter(isForeignRow)
 function pct(n){ return pctOf(n)+'%'; }
 /* Q1-D3 and Q4-D4 share this: a foreign parent that is not already an owner row. */
 function parentsAsOwners(r){
-  const names={}; rows(r,'baseline.owners').forEach(function(o){ const n=normName(o.name); if(n) names[n]=1; });
+  const names=Object.create(null); rows(r,'baseline.owners').forEach(function(o){ const n=normName(o.name); if(n) names[n]=1; });
   return rows(r,'baseline.parents').filter(function(p){ if(!foreignParent(p)) return false; const n=normName(p.name); return !(n&&names[n]); });
 }
 /* Groups of foreign owners that are added together: by effective country, and by affiliate label. */
@@ -589,7 +638,7 @@ rule('Q2-D1','info',A_Q2,'Owning 10% or more of a foreign interest makes Questio
   return foreignAffiliates(r).map(function(a){
     return {msg:'The organization owns '+pct(num(a.pctOwned))+' of '+rowLabel(a,'name')+', organized in '+txt(a.country)+'. That is 10% or more of a foreign interest, so Question 2 is Yes.',go:'l-'+a.id+'-pctOwned',key:a.id}; }); },'2');
 rule('Q2-01','warn',A_Q2,'A 10% foreign interest is within Question 5\'s coverage','The Q5 coverage list includes subsidiaries and interests in which the organization owns 10% or more.','S01 Instructions Q5 [sf328.md §4]',function(r){
-  const named={}; rows(r,'baseline.arrangements').forEach(function(x){ const n=normName(x.party); if(n) named[n]=1; });
+  const named=Object.create(null); rows(r,'baseline.arrangements').forEach(function(x){ const n=normName(x.party); if(n) named[n]=1; });
   return foreignAffiliates(r).filter(function(a){ return !named[normName(a.name)]; }).map(function(a){
     return {msg:rowLabel(a,'name')+' is a 10% or greater foreign interest and no arrangement names it.',go:'l-'+a.id+'-name',key:a.id}; }); });
 
@@ -704,9 +753,118 @@ rule('KMP-04','warn',A_KMP,'Under a FOCI action plan, positions requiring PCLs a
   return rows(r,'baseline.people').filter(function(p){ return (p.requiresPCL===true||hasRole(p,'smo')||hasRole(p,'fso')||hasRole(p,'itpso'))&&(nonUS(p.citizenship)||p.residesUS==='No'); }).map(function(p){
     return {msg:rowLabel(p,'name')+' holds a position that requires a personnel security clearance'+(nonUS(p.citizenship)?' and has citizenship "'+txt(p.citizenship)+'"':'')+(p.residesUS==='No'?' and does not reside in the U.S.':'')+'.',go:'l-'+p.id+'-name',key:p.id}; }); });
 
+/* ── Questions 5 to 7 and 9, organization, completeness (slice S5) ──────────
+   Rows in L7, L8, L9 and Other factors are foreign persons by construction (DATA-04), so a row's presence is what decides
+   Q5, Q6 and Q9 (I-3). The revenue the rules read is the revenue used for Q7 (DESIGN.md 3.1): a scenario's state carries
+   it as baseline.revenueQ7; without one it is the baseline's own revenue, so projected figures never reach Q7 (I-5). */
+function revenueUsed(r){ const b=r&&r.baseline; const q=b&&b.revenueQ7; const v=(q&&typeof q==='object')?q:(b&&b.revenue); return (v&&typeof v==='object')?v:{fiscalYear:'',totalForeignPct:'',sources:[]}; }
+function revenueSources(r){ const s=revenueUsed(r).sources; return Array.isArray(s)?s:[]; }
+function revenueSum(r){ return r6(revenueSources(r).reduce(function(s,x){ const n=num(x&&x.pct); return s+(isNaN(n)?0:n); },0)); }
+const A_Q5='Question 5: contracts and arrangements';
+
+rule('Q5-D1','info',A_Q5,'Any contract, agreement, understanding, grant, side letter or arrangement with a foreign person makes Question 5 Yes','The question names all of these; understandings and arrangements may be oral, express or implied.','S01 Q5; S01 Definitions "Agreement", "Arrangement", "Understanding" [sf328.md §3, §5]',function(r){
+  return rows(r,'baseline.arrangements').map(function(a){
+    return {msg:'An arrangement with '+rowLabel(a,'party')+(txt(a.kind)?' ('+txt(a.kind).toLowerCase()+(txt(a.form)?', '+txt(a.form).toLowerCase():'')+')':'')+' is recorded, so Question 5 is Yes.',go:'l-'+a.id+'-party',key:a.id}; }); },'5');
+const CONTRACT_BASES=['Contract, side letter or investor rights','Debt covenant','Informal or oral understanding'];
+rule('Q5-D2','info',A_Q5,'A foreign right held by contract, side letter, investor agreement, covenant or informal understanding makes Question 5 Yes','The right rests on an agreement or understanding with a foreign person.','S01 Q5; S01 Definitions [sf328.md §3, §5]',function(r){
+  return rows(r,'baseline.rights').filter(function(x){ return isForeignRow(x)&&CONTRACT_BASES.indexOf(x.basis)>=0; }).map(function(x){
+    return {msg:'Right holder '+rowLabel(x,'holder')+' holds a right ("'+(txt(x.kind)||'kind not chosen')+'") that rests on a '+x.basis.toLowerCase()+'. That is an agreement or understanding with a foreign person, so Question 5 is Yes.',go:'l-'+x.id+'-basis',key:x.id}; }); },'5');
+rule('Q5-D3','info',A_Q5,'Foreign debt makes Question 5 Yes','Q5 coverage names financial institutions; a loan or guarantee is an agreement with the creditor (I-3).','S01 Q5; S01 Instructions Q5 [sf328.md §4]',function(r){
+  return rows(r,'baseline.debts').map(function(d){
+    return {msg:'Debt to '+rowLabel(d,'creditor')+' is recorded. A loan or guarantee is an agreement with the creditor, so Question 5 is Yes.',go:'l-'+d.id+'-creditor',key:d.id}; }); },'5');
+rule('Q5-D4','info',A_Q5,'A foreign revenue source makes Question 5 Yes','Revenue from a foreign person arises under a contract, agreement or arrangement; Q5 coverage names resellers, suppliers and service providers (I-3).','S01 Q5; S01 Instructions Q5 [sf328.md §4]',function(r){
+  return revenueSources(r).map(function(x){
+    return {msg:'Revenue from '+rowLabel(x,'name')+' is recorded. Revenue from a foreign person arises under a contract, agreement or arrangement, so Question 5 is Yes.',go:'l-'+x.id+'-name',key:x.id}; }); },'5');
+rule('Q5-D5','info',A_Q5,'Technology or IP sharing with a foreign joint-venture partner makes Question 5 Yes','The Q2 NOTE says such an agreement, formalized or not, requires an affirmative Q5.','S01 Instructions Q2 NOTE [sf328.md §4]',function(r){
+  return rows(r,'baseline.affiliates').filter(function(a){ return a.relation==='Joint venture'&&a.techShare===true; }).map(function(a){
+    return {msg:'The joint venture '+rowLabel(a,'name')+' is recorded with technology or IP sharing with a partner. Such an agreement, formalized or not, requires Question 5 to be Yes.',go:'l-'+a.id+'-techShare',key:a.id}; }); },'5');
+
+rule('Q6-D1','info',A_Q69,'Any indebtedness, liability or obligation to a foreign person makes Question 6 Yes','As borrower, surety, guarantor or other.','S01 Q6 [sf328.md §3]',function(r){
+  return rows(r,'baseline.debts').map(function(d){
+    return {msg:'Debt to '+rowLabel(d,'creditor')+(txt(d.role)?' (organization as '+txt(d.role).toLowerCase()+')':'')+' is recorded, so Question 6 is Yes.',go:'l-'+d.id+'-creditor',key:d.id}; }); },'6');
+rule('Q6-D2','info',A_Q69,'Debt to a U.S. lender owned or controlled by a foreign person counts','The Q6 NOTE requires Yes in that case.','S01 Instructions Q6 NOTE [sf328.md §4]',function(r){
+  return rows(r,'baseline.debts').filter(function(d){ return d.lenderForeignControlledUS===true; }).map(function(d){
+    return {msg:'The lender '+rowLabel(d,'creditor')+' is a U.S. entity owned or controlled by a foreign person. Debt to it counts, so Question 6 is Yes.',go:'l-'+d.id+'-lenderForeignControlledUS',key:d.id}; }); },'6');
+
+/* Q7 boundaries: 5 and above is Yes for 7a, 15 and above for 7b; 4.99 and 14.99 are No (T4). Sums are rounded to six places so 5 held as 2.5+2.5 reads as 5. */
+rule('Q7-D1','info',A_Q69,'A single foreign source at 5% or more makes 7a Yes','Last fiscal year; total revenue, net income, tuition, gifts or endowments.','S01 Q7a [sf328.md §3]',function(r){
+  return revenueSources(r).filter(function(x){ return num(x.pct)>=5; }).map(function(x){
+    return {msg:rowLabel(x,'name')+' provided '+pct(num(x.pct))+' of the total, which is 5% or more from a single foreign person, so Question 7a is Yes.',go:'l-'+x.id+'-pct',key:x.id}; }); },'7a');
+rule('Q7-D2','info',A_Q69,'Foreign sources at 15% or more in aggregate make 7b Yes','The aggregate threshold is 15% (lowered from 30%).','S01 Q7b; S07 SF 328 UPDATES b [sf328.md §3]',function(r){
+  const t=num(revenueUsed(r).totalForeignPct), s=revenueSum(r); const m=Math.max(isNaN(t)?0:t,s);
+  if(!(m>=15)) return [];
+  return [{msg:'Foreign sources provided '+pct(m)+' in the aggregate ('+(m===s&&!(t>=m)?'the sum of the listed sources':'the overall foreign share')+'), which is 15% or more, so Question 7b is Yes.',go:fid('baseline.revenue.totalForeignPct'),key:'agg'}]; },'7b');
+rule('Q7-01','error',A_Q69,'Overall foreign share for the last fiscal year entered (0 if none)','The Q7 instructions ask for the overall percentage whatever the answer.','S01 Instructions Q7 [sf328.md §4]',function(r){
+  const rv=r.baseline.revenue||{}, out=[];
+  if(!txt(rv.fiscalYear)) out.push({msg:'The last completed fiscal year is not entered.',go:fid('baseline.revenue.fiscalYear'),key:'fy'});
+  if(!txt(rv.totalForeignPct)) out.push({msg:'The overall foreign share of revenue is not entered (enter 0 if there is none).',go:fid('baseline.revenue.totalForeignPct'),key:'total'});
+  return out; });
+/* Q7-02 needs a scenario (slice S6): without ctx.scenario it cannot fire. A scenario's revenue reaches Q7 only when its basis is Actual and it changes the fiscal year (DESIGN.md 3.1, I-5). */
+function revenueOps(sc){ return (sc&&Array.isArray(sc.ops)?sc.ops:[]).filter(function(o){ return o&&(o.list==='revenue.sources'||(o.op==='set'&&(o.path==='revenue.fiscalYear'||o.path==='revenue.totalForeignPct'))); }); }
+function scenarioRevenueBasis(sc){ let b=''; (sc&&Array.isArray(sc.ops)?sc.ops:[]).forEach(function(o){ if(o&&o.op==='set'&&o.path==='revenue.basis') b=txt(o.value); }); return b; }
+function scenarioFiscalYear(sc){ let y=null; (sc&&Array.isArray(sc.ops)?sc.ops:[]).forEach(function(o){ if(o&&o.op==='set'&&o.path==='revenue.fiscalYear') y=txt(o.value); }); return y; }
+/* True when the scenario's revenue is actual figures for a later completed fiscal year, so Q7 uses it. */
+function scenarioRevenueCounts(sc,baseRevenue){ const y=scenarioFiscalYear(sc); return scenarioRevenueBasis(sc)==='Actual'&&y!==null&&y!==''&&y!==txt(baseRevenue&&baseRevenue.fiscalYear); }
+/* Revenue status of a scenario (DESIGN.md 3.1): 'none' no revenue change; 'projected' (never reaches Q7); 'counts' (Actual, new fiscal year);
+   'same' (Actual, same fiscal year, same figures); 'nobasis' (blank input) and 'conflict' (Actual, same fiscal year, different figures) leave Q7 Undetermined.
+   The scenario engine (S6) puts it on the state as baseline.revenueStatus; blankCauses reads it. */
+function revenueFigures(rv){ rv=rv||{}; const src=(Array.isArray(rv.sources)?rv.sources:[]).map(function(x){ return normName(x&&x.name)+'|'+r6(num(x&&x.pct)||0); }).sort(); return JSON.stringify([r6(num(rv.totalForeignPct)||0),src]); }
+function revenueStatus(sc,baseRevenue,newRevenue){
+  if(!revenueOps(sc).length) return 'none';
+  const b=scenarioRevenueBasis(sc);
+  if(b==='Projected') return 'projected';
+  if(b!=='Actual') return 'nobasis';
+  if(scenarioRevenueCounts(sc,baseRevenue)) return 'counts';
+  return revenueFigures(baseRevenue)===revenueFigures(newRevenue)?'same':'conflict';
+}
+rule('Q7-02','warn',A_Q69,'Projected revenue does not change Question 7','Q7 asks about the last fiscal year. Projected figures are shown but Q7 uses actual figures for the last completed fiscal year (I-5).','S01 Q7 [sf328.md §3]',function(r,ctx){
+  const sc=ctx&&ctx.scenario; if(!sc||!Array.isArray(sc.ops)) return [];
+  if(!revenueOps(sc).length||scenarioRevenueBasis(sc)!=='Projected') return [];
+  return [{msg:'The scenario changes revenue with basis Projected. Question 7 asks about the last completed fiscal year, so it keeps the baseline figures.',key:'revenue'}]; });
+rule('Q7-03','error',A_Q69,'The overall share is not smaller than the listed sources','A total smaller than its parts is a data error.','Tool data check',function(r){
+  const t=num(r.baseline.revenue&&r.baseline.revenue.totalForeignPct); if(isNaN(t)) return [];
+  const s=r6(rows(r,'baseline.revenue.sources').reduce(function(a,x){ const n=num(x.pct); return a+(isNaN(n)?0:n); },0));
+  return s>r6(t)?[{msg:'The listed foreign sources total '+pct(s)+', which is more than the overall foreign share of '+pct(t)+'.',go:fid('baseline.revenue.totalForeignPct'),key:'sum'}]:[]; });
+rule('Q9-D1','info',A_Q69,'A recorded other factor makes Question 9 Yes','Q9 covers information not given elsewhere indicating a foreign person could control or influence operations or management; 117.11(b)(8) is the matching factor.','S01 Q9; S03 §117.11(b)(8) [sf328.md §3; reg_117_foci.md §2]',function(r){
+  return rows(r,'baseline.otherFactors').map(function(x){
+    return {msg:'An other factor is recorded'+(txt(x.party)?' (foreign person: '+txt(x.party)+')':'')+(txt(x.description)?': '+txt(x.description):'')+', so Question 9 is Yes.',go:'l-'+x.id+'-description',key:x.id}; }); },'9');
+
+/* ORG-01 needs a scenario (slice S6): without ctx.scenario it cannot fire. The lists that carry heldAt are people, debts, revenue sources and arrangements (DESIGN.md 2.3). */
+const HELD_LISTS=['people','debts','revenue.sources','arrangements'];
+rule('ORG-01','warn',A_STR,'Moving a foreign item within the organization does not change the SF 328','"Organization" means a business entity and its parents, subsidiaries, branch offices and divisions; an item moved among them stays in the answer (I-6).','S01 Definitions "Organization" [sf328.md §5]',function(r,ctx){
+  const sc=ctx&&ctx.scenario; if(!sc||!Array.isArray(sc.ops)) return [];
+  const out=[];
+  sc.ops.forEach(function(o,i){
+    if(!o||o.op!=='update'||HELD_LISTS.indexOf(o.list)<0||!o.fields||typeof o.fields!=='object') return;
+    const ks=Object.keys(o.fields); if(ks.length!==1||ks[0]!=='heldAt') return;
+    const row=leverRows(r,o.list).find(function(x){ return x.id===o.rowId; }); if(!row) return;
+    if(o.list!=='people'&&!isForeignRow(row)) return;
+    const nm=o.list==='people'?rowLabel(row,'name'):rowLabel(row,o.list==='debts'?'creditor':o.list==='arrangements'?'party':'name');
+    out.push({msg:'The scenario changes only where '+nm+' is held ('+(txt(row.heldAt)||'the entity')+' to '+(txt(o.fields.heldAt)||'the entity')+'). The organization includes its parents, subsidiaries, branch offices and divisions, so no answer changes.',key:String(o.id||i)}); });
+  return out; });
+rule('ORG-02','info',A_STR,'Separating the classified component is one listed measure; no source says it replaces an ownership instrument','117.11(d)(1)(vii) lists physical or organizational separation among non-ownership measures.','S03 §117.11(d)(1)(vii); S05 Encl. 3 para 3.d(2); foci_sources.md OQ-14 [reg_117_foci.md §3]',function(r){
+  return rows(r,'baseline.segments').filter(function(x){ return txt(x.separation)!==''&&x.separation!=='None'; }).map(function(x){
+    return {msg:rowLabel(x,'name')+' is recorded with '+x.separation.toLowerCase()+' separation.',go:'l-'+x.id+'-separation',key:x.id}; }); });
+rule('ORG-03','warn',A_STR,'Shared facilities or networks with a foreign parent or affiliate','A U.S. entity generally cannot be collocated with the foreign parent or affiliate; an electronic communications plan addresses network separation.','S03 §117.11(h)(2), (h)(4) [reg_117_foci.md §4]',function(r){
+  return rows(r,'baseline.segments').filter(function(x){ return x.sharesFacilitiesWithForeign===true||x.sharesNetworksWithForeign===true; }).map(function(x){
+    return {msg:rowLabel(x,'name')+' is recorded as sharing '+[x.sharesFacilitiesWithForeign===true?'facilities':'',x.sharesNetworksWithForeign===true?'networks':''].filter(Boolean).join(' and ')+' with a foreign parent or affiliate.',go:'l-'+x.id+(x.sharesFacilitiesWithForeign===true?'-sharesFacilitiesWithForeign':'-sharesNetworksWithForeign'),key:x.id}; }); });
+
+/* LEV-01 runs on the baseline (a scenario inherits the confirmations and cannot change them). LEV-02 reads the ten items through itemsOf(), which does not run the findings, so it cannot recurse into validate(). */
+rule('LEV-01','error',A_DATA,'Each area that decides an answer is confirmed complete','An empty table cannot show that nothing exists. Until the area is confirmed, an answer it decides that would otherwise be No is Undetermined. Omission and partial answers are within the penalty notice.','S01 PENALTY NOTICE; S01 Provisions 8 [sf328.md §2, §8]',function(r,ctx){
+  if(ctx&&ctx.scenario) return [];
+  const c=(r.baseline&&r.baseline.complete)||{};
+  return COMPLETE_KEYS.filter(function(k){ return !isComplete(c,k); }).map(function(k){
+    return {msg:AREA_NAMES[k]+' is not confirmed complete.',go:'complete-'+k,key:k}; }); });
+rule('LEV-02','error',A_DATA,'Every SF 328 item is determined','The form requires Yes or No for each question; failure to answer all questions may be a basis for denial or revocation.','S01 Provisions 8; S01 PENALTY NOTICE [sf328.md §2, §8]',function(r){
+  const items=itemsOf(r);
+  return ITEM_KEYS.filter(function(k){ return items[k].answer==='undetermined'; }).map(function(k){
+    const o=items[k], c=o.causes[0];
+    return {msg:o.label+' is undetermined: '+c.msg+(o.causes.length>1?' ('+plural(o.causes.length-1,'more cause')+')':''),go:c.go||'',key:k}; }); });
+
 /* ── SF 328 items and the evaluation (DESIGN.md 3.2) ─────────────
-   Pure functions, no DOM. Items 1, 2, 3, 4 and 8 are live in this slice;
-   every other item reports 'notEvaluated', which is never a No. */
+   Pure functions, no DOM. All ten items are evaluated. An item is Yes when a
+   derivation rule fires, Undetermined when an area is unconfirmed or an input
+   is blank, and No only when neither holds: a missing answer is never a No. */
 const FORM_ITEMS=[
   {key:'1',label:'Q1',wording:'Does any foreign person(s), directly or indirectly, own, beneficially own, or subscribe to 5 percent or more of the outstanding shares of any class of stock, participation interest, units, or total capital commitment for your organization?'},
   {key:'2',label:'Q2',wording:'Does your organization directly or indirectly through your subsidiaries and/or affiliates, own 10 percent or more of any foreign interest(s)?'},
@@ -722,8 +880,6 @@ const FORM_ITEMS=[
 const ITEM_KEYS=FORM_ITEMS.map(function(i){ return i.key; });
 /* Areas each item depends on (DESIGN.md 2.5). */
 const ITEM_DEPS={'1':['L1','L5'],'2':['L5'],'3':['L2','L3'],'4':['L1','L2','L3','L5','L7'],'5':['L2','L5','L7','L8','L9'],'6':['L7'],'7a':['L8'],'7b':['L8'],'8':['L3'],'9':['OTHER']};
-/* Items whose answer this build can fully decide. */
-const LIVE_ITEMS={'1':true,'2':true,'3':true,'4':true,'8':true};
 const AREA_NAMES={L1:'L1 Foreign ownership',L2:'L2 Board seats and rights',L3:'L3 Key management personnel',L5:'L5 Corporate structure',L7:'L7 Foreign debt',L8:'L8 Foreign revenue share',L9:'L9 Contracts and agreements',OTHER:'Other factors'};
 /* Blank inputs that leave an item undetermined (DESIGN.md 3.2). */
 function blankCauses(r,key){
@@ -740,36 +896,52 @@ function blankCauses(r,key){
     /* A right with no kind cannot be read as a power (a choice where the design is silent: never No on an unreadable row). */
     rows(r,'baseline.rights').forEach(function(x){ if(!txt(x.kind)) out.push({kind:'blank',msg:'Right holder '+rowLabel(x,'holder')+' has no kind of right chosen.',go:'l-'+x.id+'-kind'}); });
   }
+  /* Q5: a right whose source is not chosen cannot be read as resting on a contract or understanding (a choice where the design is silent: never No on an unreadable row). */
+  if(key==='5') rows(r,'baseline.rights').forEach(function(x){ if(isForeignRow(x)&&!txt(x.basis)) out.push({kind:'blank',msg:'Right holder '+rowLabel(x,'holder')+' has no source of the right chosen.',go:'l-'+x.id+'-basis'}); });
+  if(key==='7a'||key==='7b'){
+    const rs=r.baseline&&r.baseline.revenueStatus;
+    if(rs==='nobasis') out.push({kind:'blank',msg:'The scenario changes revenue and no basis (Projected or Actual) is chosen.'});
+    if(rs==='conflict') out.push({kind:'blank',msg:'The scenario\'s actual figures conflict with the baseline\'s for the same fiscal year.'});
+    const rv=revenueUsed(r);
+    if(!txt(rv.fiscalYear)) out.push({kind:'blank',msg:'The last completed fiscal year is not entered.',go:fid('baseline.revenue.fiscalYear')});
+    if(isNaN(num(rv.totalForeignPct))) out.push({kind:'blank',msg:'The overall foreign share of revenue is not entered.',go:fid('baseline.revenue.totalForeignPct')});
+    revenueSources(r).forEach(function(x){ if(isNaN(num(x.pct))) out.push({kind:'blank',msg:'Revenue source '+rowLabel(x,'name')+' has no percentage entered.',go:'l-'+x.id+'-pct'}); });
+  }
   if(key==='2') rows(r,'baseline.affiliates').forEach(function(a){ if(!txt(a.country)||isNaN(num(a.pctOwned))) out.push({kind:'blank',msg:'Affiliate '+rowLabel(a,'name')+' has no country or no percentage owned entered.',go:'l-'+a.id+'-name'}); });
   return out;
 }
 function baselineState(r){ const s=clone(r.baseline); delete s.complete; s.entity=clone(r.entity); return s; }
 /* evaluate(state, complete) -> {items, facts, tier, factors, findings}.
    items[key] = {key, label, wording, live, answer, reasons[{rule,msg,go}], causes[{kind,msg,lever?,go?}]}
-   answer is 'yes', 'no', 'undetermined' or 'notEvaluated'. Yes wins over
+   answer is 'yes', 'no' or 'undetermined'. Yes wins over
    Undetermined; an unconfirmed area or a blank input gives Undetermined,
    never No. tier and factors arrive with a later slice. */
-function evaluate(state,complete){
-  state=state||{}; complete=complete||{};
-  const base=Object.assign({},state); delete base.entity; base.complete=complete;
-  const rec={entity:state.entity||{},baseline:base,scenarios:[],dismissed:{}};
+/* itemsOf(rec) reads the ten items for a record-shaped {entity, baseline} whose baseline carries its own `complete`.
+   It does not run the findings, so a rule (LEV-02) can call it without recursing into validate(). */
+function itemsOf(rec){
+  const complete=(rec&&rec.baseline&&rec.baseline.complete)||{};
   const items={};
   FORM_ITEMS.forEach(function(it){
-    const k=it.key, live=LIVE_ITEMS[k]===true;
-    const reasons=[];
+    const k=it.key, reasons=[];
     RULES.filter(function(ru){ return ru.item===k; }).forEach(function(ru){
       let res=[]; try{ res=ru.check(rec)||[]; }catch(e){ res=[]; }
       res.forEach(function(f){ reasons.push({rule:ru.id,msg:f.msg,go:f.go||''}); });
     });
-    const o={key:k,label:it.label,wording:it.wording,live:live,answer:'notEvaluated',reasons:reasons,causes:[]};
-    if(reasons.length) o.answer='yes';
-    else if(live){
-      (ITEM_DEPS[k]||[]).forEach(function(l){ if(!isComplete(complete,l)) o.causes.push({kind:'unconfirmed',lever:l,msg:AREA_NAMES[l]+' is not confirmed complete.'}); });
+    const o={key:k,label:it.label,wording:it.wording,live:true,answer:'yes',reasons:reasons,causes:[]};
+    if(!reasons.length){
+      (ITEM_DEPS[k]||[]).forEach(function(l){ if(!isComplete(complete,l)) o.causes.push({kind:'unconfirmed',lever:l,msg:AREA_NAMES[l]+' is not confirmed complete.',go:'complete-'+l}); });
       blankCauses(rec,k).forEach(function(c){ o.causes.push(c); });
       o.answer=o.causes.length?'undetermined':'no';
     }
     items[k]=o;
   });
+  return items;
+}
+function evaluate(state,complete){
+  state=state||{}; complete=complete||{};
+  const base=Object.assign({},state); delete base.entity; base.complete=complete;
+  const rec={entity:state.entity||{},baseline:base,scenarios:[],dismissed:{}};
+  const items=itemsOf(rec);
   const findings=validate(rec).filter(function(f){ return !f.item; });
   return {items:items,facts:{},tier:null,factors:[],findings:findings};
 }
@@ -783,7 +955,7 @@ function validate(r,ctx){
     try{ res=ru.check(r,ctx)||[]; }catch(e){ res=[{msg:'This check could not run: '+e.message,key:'exception'}]; }
     res.forEach(function(f){
       const key=ru.id+'|'+(f.key==null?'':f.key);
-      out.push({rule:ru.id,sev:ru.sev,area:ru.area,title:ru.title,ref:ru.ref,item:ru.item,msg:f.msg,go:f.go||'',key:key,reviewed:ru.sev==='warn'&&!!(r.dismissed&&r.dismissed[key])});
+      out.push({rule:ru.id,sev:ru.sev,area:ru.area,title:ru.title,ref:ru.ref,item:ru.item,msg:f.msg,go:f.go||'',key:key,reviewed:ru.sev==='warn'&&!!(r.dismissed&&hasOwn(r.dismissed,key))});
     });
   });
   return out;
@@ -799,10 +971,11 @@ function tally(f){
 function reviewWarning(r,key,note){
   const f=validate(r).find(function(x){ return x.key===key; });
   if(!f||f.sev!=='warn') return false;
+  if(BAD_KEYS[key]) return false;
   r.dismissed[key]={note:txt(note),ts:nowIso()}; addAudit(r,'Warning reviewed',key+(txt(note)?' · '+txt(note):'')); return true;
 }
 function reopenWarning(r,key){
-  if(!r.dismissed[key]) return false;
+  if(!hasOwn(r.dismissed,key)) return false;
   delete r.dismissed[key]; addAudit(r,'Warning reopened',key); return true;
 }
 
@@ -874,8 +1047,8 @@ function fieldHtml(f){
   else ctl='<input type="'+(f.type==='date'?'date':'text')+'" id="'+id+'" data-path="'+esc(f.path)+'" value="'+esc(v)+'">';
   return '<div class="field" id="w-'+id+'">'+lab+(f.hint?'<div class="hint">'+esc(f.hint)+'</div>':'')+ctl+'</div>';
 }
-/* Steps of the baseline screen. L6 to L9 and Other factors arrive in later slices. */
-const STEPS=[['profile','Entity profile'],['L1','L1 Foreign ownership'],['L2','L2 Board seats and rights'],['L3','L3 Key management personnel'],['L4','L4 Senior management official'],['L5','L5 Corporate structure'],['eval','Baseline evaluation']];
+/* Steps of the baseline screen (DESIGN.md section 12). */
+const STEPS=[['profile','Entity profile'],['L1','L1 Foreign ownership'],['L2','L2 Board seats and rights'],['L3','L3 Key management personnel'],['L4','L4 Senior management official'],['L5','L5 Corporate structure'],['L6','L6 Organizational structure'],['L7','L7 Foreign debt'],['L8','L8 Foreign revenue share'],['L9','L9 Contracts and agreements'],['OTHER','Other factors'],['eval','Baseline evaluation']];
 let STEP='profile';
 const STEP_HINT='The nine levers are this project\'s own grouping of the places foreign influence can sit, not a source\'s.';
 function setStep(id){
@@ -903,7 +1076,7 @@ function rowFieldHtml(list,row,f){
   return '<div class="field"><label for="'+esc(id)+'">'+esc(f.l)+'</label>'+ctl+'</div>';
 }
 function listHtml(list){
-  const sp=LISTS[list], rs=leverRows(CUR,list);
+  const sp=listSpec(list), rs=leverRows(CUR,list);
   return '<div class="sect list" id="list-'+esc(list)+'"><h3>'+esc(sp.title)+'</h3><div class="hint">'+esc(sp.hint)+'</div>'
     +rs.map(function(row){
       return '<div class="lrow" id="row-'+esc(row.id)+'">'+sp.fields.map(function(f){ return rowFieldHtml(list,row,f); }).join('')
@@ -916,8 +1089,8 @@ function renderLevers(){
   Object.keys(LEVERS).forEach(function(l){
     const lv=LEVERS[l];
     document.getElementById('lever'+l).innerHTML='<h2>'+esc(lv.title)+'</h2>'+(lv.fields||[]).map(function(p){ return fieldHtml(LEVER_FIELDS.find(function(x){ return x.path===p; })); }).join('')+lv.lists.map(listHtml).join('')
-      +'<div class="field check"><input type="checkbox" id="complete-'+esc(l)+'" data-complete="'+esc(l)+'"'+(isComplete(CUR.baseline.complete,l)?' checked':'')+'><label for="complete-'+esc(l)+'">'+esc(lv.confirm)+'</label></div>'
-      +'<div class="hint">An empty table cannot show that nothing exists: until this is confirmed, an answer this area decides that would otherwise be No is Undetermined.</div>';
+      +(lv.confirm?'<div class="field check"><input type="checkbox" id="complete-'+esc(l)+'" data-complete="'+esc(l)+'"'+(isComplete(CUR.baseline.complete,l)?' checked':'')+'><label for="complete-'+esc(l)+'">'+esc(lv.confirm)+'</label></div>'
+      +'<div class="hint">An empty table cannot show that nothing exists: until this is confirmed, an answer this area decides that would otherwise be No is Undetermined.</div>':'');
   });
   renderL4();
 }
@@ -933,7 +1106,7 @@ function renderL4(){
     +'<p><button class="btn small" type="button" data-act="addsmo">+ Add the senior management official</button></p>';
 }
 /* Baseline evaluation page (DESIGN.md section 12, item 3). */
-const ANSWER_LABEL={yes:['Yes','warn'],no:['No','ok'],undetermined:['Undetermined','warn'],notEvaluated:['Not yet evaluated','na']};
+const ANSWER_LABEL={yes:['Yes','warn'],no:['No','ok'],undetermined:['Undetermined','warn']};
 function renderEval(){
   const box=document.getElementById('evalView'); if(!box) return;
   if(!CUR){ box.innerHTML=''; return; }
@@ -941,13 +1114,12 @@ function renderEval(){
   const body=FORM_ITEMS.map(function(it){
     const o=ev.items[it.key], lab=ANSWER_LABEL[o.answer];
     const detail=o.reasons.map(function(x){ return '<div class="small"><b>'+esc(x.rule)+'</b> '+esc(x.msg)+'</div>'; }).join('')
-      +o.causes.map(function(x){ return '<div class="small muted">'+esc(x.msg)+'</div>'; }).join('')
-      +(o.answer==='notEvaluated'?'<div class="small muted">This item is not evaluated yet. This is not an answer of No.</div>':'');
+      +o.causes.map(function(x){ return '<div class="small muted">'+esc(x.msg)+'</div>'; }).join('');
     return '<tr data-item="'+esc(it.key)+'"><td>'+esc(it.label)+'</td><td>'+esc(it.wording)+'</td><td class="ans" data-answer="'+esc(o.answer)+'"><span class="chip '+lab[1]+'">'+esc(lab[0])+'</span></td><td>'+detail+'</td></tr>';
   }).join('');
   const fnd=ev.findings.filter(function(f){ return !f.reviewed; });
   box.innerHTML='<h2>Baseline evaluation</h2>'
-    +'<p class="small">Form edition: <b id="evalEdition">'+esc(FORM_EDITION)+'</b>. This page shows the ten Yes/No items of the form for the baseline recorded so far. Questions 1, 2, 3, 4 and 8 are evaluated; the other items are shown as not yet evaluated, which is not an answer of No. There is no outcome class until a scenario exists.</p>'
+    +'<p class="small">Form edition: <b id="evalEdition">'+esc(FORM_EDITION)+'</b>. This page shows the ten Yes/No items of the form for the baseline recorded so far. An item that depends on an area not yet confirmed complete, or on a blank entry, is shown as Undetermined, never as No. There is no outcome class until a scenario exists.</p>'
     +'<div id="evalStatements"></div>'
     +'<table class="eval" id="evalTable"><thead><tr><th>Item</th><th>Form wording</th><th>Answer</th><th>Reasons</th></tr></thead><tbody>'+body+'</tbody></table>'
     +(fnd.length?'<h3 style="margin-top:12px">Findings</h3>'+fnd.map(function(f){ return '<div class="find '+esc(f.sev)+'" data-rule="'+esc(f.rule)+'"><div class="fh">'+esc(f.title)+'</div><div>'+esc(f.msg)+'</div><div class="fr">'+esc(f.rule)+' \u00b7 '+esc(f.ref)+'</div></div>'; }).join(''):'');
@@ -967,20 +1139,20 @@ function onRowInput(e){
   if(d.complete){ if(setComplete(CUR,d.complete,el.checked)){ touch(); refreshFindings(); } return; }
   if(!d.list||!d.row||!d.field) return;
   const o={};
-  if(d.field==='roles'){ if(!d.role) return; const ro={}; ro[d.role]=el.checked; o.roles=ro; }
+  if(d.field==='roles'){ if(!d.role||BAD_KEYS[d.role]) return; const ro={}; ro[d.role]=el.checked; o.roles=ro; }
   else o[d.field]=el.type==='checkbox'?el.checked:el.value;
   if(updateLeverRow(CUR,d.list,d.row,o)){ touch(); refreshFindings(); if(d.field==='roles') renderL4(); else if(d.list==='people') renderL4(); }
 }
 function onEntityClick(e){
   const b=e.target.closest('button'); if(!b||!CUR) return;
   if(b.dataset.step){ setStep(b.dataset.step); return; }
-  if(b.dataset.act==='addrow'&&LISTS[b.dataset.list]){
+  if(b.dataset.act==='addrow'&&listSpec(b.dataset.list)){
     const row=addLeverRow(CUR,b.dataset.list); touch(); renderLevers(); refreshFindings();
-    const n=document.getElementById('l-'+row.id+'-'+LISTS[b.dataset.list].fields[0].k); if(n) n.focus(); return; }
+    const n=document.getElementById('l-'+row.id+'-'+listSpec(b.dataset.list).fields[0].k); if(n) n.focus(); return; }
   if(b.dataset.act==='addsmo'){
     const row=addLeverRow(CUR,'people',{roles:{smo:true}}); touch(); renderLevers(); refreshFindings(); setStep('L3');
     const n=document.getElementById('l-'+row.id+'-name'); if(n) n.focus(); return; }
-  if(b.dataset.act==='rmrow'&&LISTS[b.dataset.list]){
+  if(b.dataset.act==='rmrow'&&listSpec(b.dataset.list)){
     if(removeLeverRow(CUR,b.dataset.list,b.dataset.row)){ touch(); renderLevers(); refreshFindings(); } }
 }
 function onFieldInput(e){
@@ -1001,7 +1173,7 @@ function refreshFindings(){
     return '<div class="find '+esc(x.sev)+'" data-rule="'+esc(x.rule)+'"><div class="fh">'+esc(x.title)+'</div><div>'+esc(x.msg)+'</div><div class="fr">'+esc(x.rule)+' · '+esc(x.ref)+'</div>'
       +'<div class="fa">'+(x.go?'<button class="btn small" type="button" data-go="'+esc(x.go)+'">Go to it</button>':'')
       +(x.sev==='warn'&&!x.reviewed?'<button class="btn small" type="button" data-act="review" data-key="'+esc(x.key)+'">Mark reviewed…</button>':'')
-      +(x.reviewed?'<span class="small muted">Reviewed: '+esc((CUR.dismissed[x.key]&&CUR.dismissed[x.key].note)||'(no note)')+'</span> <button class="btn small" type="button" data-act="unreview" data-key="'+esc(x.key)+'">Reopen</button>':'')+'</div></div>';
+      +(x.reviewed?'<span class="small muted">Reviewed: '+esc((hasOwn(CUR.dismissed,x.key)&&CUR.dismissed[x.key].note)||'(no note)')+'</span> <button class="btn small" type="button" data-act="unreview" data-key="'+esc(x.key)+'">Reopen</button>':'')+'</div></div>';
   };
   p.innerHTML='<h2>Cross-checks</h2><div class="counts">'+countChips(t)+(t.info?'<span class="chip info">'+esc(plural(t.info,'note'))+'</span>':'')+'</div>'
     +shown.map(one).join('')

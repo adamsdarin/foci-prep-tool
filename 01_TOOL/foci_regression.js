@@ -145,7 +145,7 @@ P1.close();
    built from a family that is still partial (none at the moment; keep the mechanism). Every built
    rule must be in rules.md with the same severity and must be accounted for by one
    of the two lists, so an unlisted rule appearing in the build fails. */
-const COMPLETE_FAMILIES=['ENT','DATA','Q1','Q2','STR','Q3','Q4','Q8','KMP'];
+const COMPLETE_FAMILIES=['ENT','DATA','Q1','Q2','STR','Q3','Q4','Q8','KMP','Q5','Q6','Q7','Q9','ORG','LEV'];
 const EXPECTED_EXTRA=[];
 const SEV_MAP={Error:'error',Warning:'warn',Note:'info'};
 function parseRulesMd(){
@@ -183,8 +183,9 @@ t('the generated rule catalog matches the build (make_rule_catalog.py --check ex
 
 /* ═══════════════ T3. Every rule: one firing case and one clean case ═══════════════ */
 /* Fictitious entity. The clean fixture passes every Error rule (DESIGN.md section 14) and
-   is a valid structure: the parent holds more than 50% of the vote, exactly one U.S. SMO, a U.S. FSO and ITPSO,
-   and L1, L2, L3 and L5 are confirmed. Notes (Q1-D1, Q1-D3, Q4-D4) may appear on it, no warning does. Each positive case below changes one thing from it; a rule
+   is a complete, valid baseline: the parent holds more than 50% of the vote, exactly one U.S. SMO, a U.S. FSO and ITPSO,
+   every area of DESIGN.md 2.5 is confirmed (L1, L2, L3, L5, L7, L8, L9, OTHER; L6 has none), revenue for the last completed fiscal year is entered
+   and consistent, and all ten SF 328 items are determined (so neither LEV-01 nor LEV-02 fires). Notes (Q1-D1, Q1-D3, Q4-D4) may appear on it, no warning does. Each positive case below changes one thing from it; a rule
    that the fixture already fires is exercised through bare(), which empties the owner,
    parent and affiliate lists first. A negative case asserts only that its own rule does not fire. */
 const CLEAN={id:'fixture-clean',
@@ -192,7 +193,7 @@ const CLEAN={id:'fixture-clean',
   baseline:{asOf:'2026-01-15',
     owners:[{id:'o1',name:'Alpine Fictional Holdings',country:'Ruritania',pctEquity:'40',pctVoting:'20%',pctOnExercise:'0'},
             {id:'o2',name:'Birch Sample Fund',country:'Freedonia',pctEquity:'30',pctVoting:'10'}],
-    rights:[{id:'rt1',holder:'Alpine Fictional Holdings',country:'Ruritania'}],
+    rights:[{id:'rt1',holder:'Alpine Fictional Holdings',country:'Ruritania',kind:'Information right',basis:'Governance documents'}],
     people:[{id:'p1',name:'Pat Example',citizenship:'US',residesUS:'Yes',roles:{officer:true,smo:true}},
             {id:'p2',name:'Quinn Sample',citizenship:'US',residesUS:'Yes',roles:{fso:true,itpso:true}}],
     parents:[{id:'pa1',name:'Northwind Fictional Parent',country:'Ruritania',pctOfEntity:'60'}],
@@ -202,7 +203,7 @@ const CLEAN={id:'fixture-clean',
     revenue:{fiscalYear:'2025',totalForeignPct:'8',sources:[{id:'rs1',name:'Eastern Sample Buyer',country:'Ruritania',pct:'3'}]},
     arrangements:[{id:'ar1',party:'Echo Fictional Partners',country:'Freedonia',pctIncome:'2'}],
     otherFactors:[{id:'of1',party:'Foxtrot Sample Co',country:'Ruritania'}],
-    complete:{L1:true,L2:true,L3:true,L5:true}},
+    complete:{L1:true,L2:true,L3:true,L5:true,L7:true,L8:true,L9:true,OTHER:true}},
   scenarios:[{id:'sc1',name:'Earlier change',adoption:{date:'2020-01-01'}}]};
 const fx=m=>{ const c=JSON.parse(JSON.stringify(CLEAN)); if(m) m(c); return c; };
 const findings=rec=>PR.J('validate(normalizeRecord('+JSON.stringify(rec)+'))');
@@ -214,14 +215,17 @@ t('the clean fixture has zero Error findings (notes and warnings may appear)', (
 t('the clean fixture has no warnings either (it is a realistic structure)', ()=>{ const f=findings(fx()).filter(x=>x.sev==='warn'); return !f.length||f.map(x=>x.rule+': '+x.msg); });
 /* A positive case must fire its rule, and for Error rules no other Error rule: one change, one finding. */
 const POS=new Set(), NEG=new Set();
-function pos(id,label,mutate,minCount){
+/* LEV2: a case whose one change leaves an SF 328 item Undetermined (a blank or unreadable figure the item needs) also fires LEV-02,
+   which is the rule working as designed, so the case names it as an expected companion. Any other Error rule still fails the case. */
+const LEV2=['LEV-02'];
+function pos(id,label,mutate,minCount,allow){
   POS.add(id);
   t(id+' fires: '+label, ()=>{ const f=findings(fx(mutate)); const mine=f.filter(x=>x.rule===id);
     if(!mine.length) return 'did not fire; fired: '+JSON.stringify([...new Set(f.map(x=>x.rule))]);
     if(minCount&&mine.length<minCount) return 'expected at least '+minCount+' findings, got '+mine.length;
     const sev=PR.J('RULES.find(function(r){return r.id===' +JSON.stringify(id)+ '}).sev');
     if(!mine.every(x=>x.sev===sev)) return 'finding severity differs from the rule';
-    const other=[...new Set(f.filter(x=>x.sev==='error'&&x.rule!==id).map(x=>x.rule))]; return !other.length||'other Error rules fired: '+other.join(','); }); }
+    const other=[...new Set(f.filter(x=>x.sev==='error'&&x.rule!==id&&!(allow||[]).includes(x.rule)).map(x=>x.rule))]; return !other.length||'other Error rules fired: '+other.join(','); }); }
 function neg(id,label,mutate){ NEG.add(id); t(id+' does not fire: '+label, ()=>{ const f=fired(fx(mutate)); return !f.includes(id)||'fired'; }); }
 
 /* ENT */
@@ -249,9 +253,9 @@ pos('DATA-01','an owner percentage that is not a number',c=>{ c.baseline.owners[
 pos('DATA-01','an owner percentage over 100',c=>{ c.baseline.owners[1].pctClassMax='100.5'; });
 pos('DATA-01','a negative percentage',c=>{ c.baseline.owners[0].pctClassMax='-1'; });
 pos('DATA-01','a parent percentage over 100',c=>{ c.baseline.parents[0].name='Alpine Fictional Holdings'; c.baseline.parents[0].pctOfEntity='150'; });
-pos('DATA-01','an affiliate percentage not a number',c=>{ c.baseline.affiliates[0].pctOwned='n/a'; });
-pos('DATA-01','a revenue source percentage over 100',c=>{ c.baseline.revenue.sources[0].pct='101'; });
-pos('DATA-01','the overall foreign revenue share not a number',c=>{ c.baseline.revenue.totalForeignPct='some'; });
+pos('DATA-01','an affiliate percentage not a number',c=>{ c.baseline.affiliates[0].pctOwned='n/a'; },undefined,LEV2);
+pos('DATA-01','a revenue source percentage over 100 (the overall share is raised with it, so Q7-03 stays silent)',c=>{ c.baseline.revenue.sources[0].pct='101'; c.baseline.revenue.totalForeignPct='101'; });
+pos('DATA-01','the overall foreign revenue share not a number',c=>{ c.baseline.revenue.totalForeignPct='some'; },undefined,LEV2);
 pos('DATA-01','the overall foreign revenue share over 100',c=>{ c.baseline.revenue.totalForeignPct='120'; });
 pos('DATA-01','an arrangement income percentage over 100',c=>{ c.baseline.arrangements[0].pctIncome='500'; });
 pos('DATA-01','a convertible debt percentage below 0',c=>{ c.baseline.debts[0].conversionPct='-5'; });
@@ -300,10 +304,10 @@ neg('DATA-04','a blank country is left to other rules',c=>{ c.baseline.owners[0]
 neg('DATA-04','a dual-national style "US/UK" country counts as U.S. only when foreign-controlled is not needed: foreign-controlled with controller named',c=>{ c.baseline.owners[0].country='US/UK'; c.baseline.owners[0].foreignControlled=true; c.baseline.owners[0].controllerCountry='Ruritania'; });
 
 /* DATA-05 */
-pos('DATA-05','a person with no citizenship',c=>{ c.baseline.people[0].citizenship=''; });
-pos('DATA-05','a parent with no country',c=>{ c.baseline.parents[0].country=''; });
-pos('DATA-05','an affiliate with no country',c=>{ c.baseline.affiliates[0].country=''; });
-pos('DATA-05','a person whose citizenship is only spaces',c=>{ c.baseline.people[0].citizenship='   '; });
+pos('DATA-05','a person with no citizenship',c=>{ c.baseline.people[0].citizenship=''; },undefined,LEV2);
+pos('DATA-05','a parent with no country',c=>{ c.baseline.parents[0].country=''; },undefined,LEV2);
+pos('DATA-05','an affiliate with no country',c=>{ c.baseline.affiliates[0].country=''; },undefined,LEV2);
+pos('DATA-05','a person whose citizenship is only spaces',c=>{ c.baseline.people[0].citizenship='   '; },undefined,LEV2);
 neg('DATA-05','every person, parent and affiliate has a citizenship or country (clean fixture)');
 neg('DATA-05','a dual national "US/Freedonia" is recorded',c=>{ c.baseline.people[0].citizenship='US/Freedonia'; });
 neg('DATA-05','owners and debts with a blank country are not covered by this rule',c=>{ c.baseline.owners[1].country=''; c.baseline.debts[0].country=''; });
@@ -323,11 +327,11 @@ const US_FC={country:'United States',foreignControlled:true,controllerCountry:'R
 
 /* Q1-D1 */
 ['pctEquity','pctVoting','pctClassMax','pctCommitment'].forEach(k=>{
-  pos('Q1-D1','an owner at exactly 5 in '+k,bm(c=>{ addO(c,{[k]:'5'}); }));
+  pos('Q1-D1','an owner at exactly 5 in '+k,bm(c=>{ addO(c,{[k]:'5'}); }),undefined,LEV2);
   neg('Q1-D1','an owner at 4.99 in '+k,bm(c=>{ addO(c,{[k]:'4.99'}); })); });
 pos('Q1-D1','the highest of several figures decides (1, 2, 7)',bm(c=>{ addO(c,{pctEquity:'1',pctVoting:'2',pctClassMax:'7'}); }));
-pos('Q1-D1','a percent sign is read ("5%")',bm(c=>{ addO(c,{pctEquity:'5%'}); }));
-pos('Q1-D1','a foreign-controlled U.S. entity at 6 counts as foreign',bm(c=>{ addO(c,Object.assign({pctEquity:'6'},US_FC)); }));
+pos('Q1-D1','a percent sign is read ("5%")',bm(c=>{ addO(c,{pctEquity:'5%'}); }),undefined,LEV2);
+pos('Q1-D1','a foreign-controlled U.S. entity at 6 counts as foreign',bm(c=>{ addO(c,Object.assign({pctEquity:'6'},US_FC)); }),undefined,LEV2);
 neg('Q1-D1','no owners at all',bm());
 neg('Q1-D1','an owner with every percentage blank',bm(c=>{ addO(c,{}); }));
 neg('Q1-D1','a U.S. owner at 40 (not foreign, not foreign-controlled)',bm(c=>{ addO(c,{country:'United States',pctEquity:'40'}); }));
@@ -335,11 +339,11 @@ neg('Q1-D1','a dual national holding U.S. citizenship ("US/Ruritania") at 40 is 
 t('Q1-D1 reports one finding per qualifying owner and keys it by the row id', ()=>{ const f=findings(fx(bm(c=>{ addO(c,{pctEquity:'6'}); addO(c,{pctEquity:'7'}); addO(c,{pctEquity:'1'}); }))).filter(x=>x.rule==='Q1-D1'); return (f.length===2&&f.every(x=>/^Q1-D1\|ox/.test(x.key)))||f; });
 
 /* Q1-D2 */
-pos('Q1-D2','two owners from the same country at 3 + 3',bm(c=>{ addO(c,{pctEquity:'3'}); addO(c,{pctEquity:'3'}); }));
+pos('Q1-D2','two owners from the same country at 3 + 3',bm(c=>{ addO(c,{pctEquity:'3'}); addO(c,{pctEquity:'3'}); }),undefined,LEV2);
 pos('Q1-D2','two same-country owners whose voting reaches 5 together (3 + 2)',bm(c=>{ addO(c,{pctVoting:'3'}); addO(c,{pctVoting:'2'}); }));
-pos('Q1-D2','same country is compared ignoring case and spacing',bm(c=>{ addO(c,{country:'Ruritania',pctEquity:'3'}); addO(c,{country:' ruritania ',pctEquity:'2'}); }));
-pos('Q1-D2','an affiliated group across different countries at 2.5 + 2.5',bm(c=>{ addO(c,{country:'Ruritania',pctEquity:'2.5',affiliateGroup:'Grp A'}); addO(c,{country:'Freedonia',pctEquity:'2.5',affiliateGroup:'grp a'}); }));
-pos('Q1-D2','a foreign-controlled U.S. entity aggregates by its controller\'s country (3 + 3 with a Ruritania owner)',bm(c=>{ addO(c,Object.assign({pctEquity:'3'},US_FC)); addO(c,{country:'Ruritania',pctEquity:'3'}); }));
+pos('Q1-D2','same country is compared ignoring case and spacing',bm(c=>{ addO(c,{country:'Ruritania',pctEquity:'3'}); addO(c,{country:' ruritania ',pctEquity:'2'}); }),undefined,LEV2);
+pos('Q1-D2','an affiliated group across different countries at 2.5 + 2.5',bm(c=>{ addO(c,{country:'Ruritania',pctEquity:'2.5',affiliateGroup:'Grp A'}); addO(c,{country:'Freedonia',pctEquity:'2.5',affiliateGroup:'grp a'}); }),undefined,LEV2);
+pos('Q1-D2','a foreign-controlled U.S. entity aggregates by its controller\'s country (3 + 3 with a Ruritania owner)',bm(c=>{ addO(c,Object.assign({pctEquity:'3'},US_FC)); addO(c,{country:'Ruritania',pctEquity:'3'}); }),undefined,LEV2);
 neg('Q1-D2','same country at 2.5 + 2.49 = 4.99',bm(c=>{ addO(c,{pctEquity:'2.5'}); addO(c,{pctEquity:'2.49'}); }));
 neg('Q1-D2','different countries at 3 + 3',bm(c=>{ addO(c,{country:'Ruritania',pctEquity:'3'}); addO(c,{country:'Freedonia',pctEquity:'3'}); }));
 neg('Q1-D2','a single owner at 4',bm(c=>{ addO(c,{pctEquity:'4'}); }));
@@ -358,23 +362,23 @@ neg('Q1-D3','a parent with a blank country is unknown, not foreign',bm(c=>{ addP
 neg('Q1-D3','a dual national style "US/Ruritania" parent country',bm(c=>{ addP(c,{country:'US/Ruritania',pctOfEntity:'60'}); }));
 
 /* Q1-01 */
-pos('Q1-01','a fund whose investors are not identified',bm(c=>{ addO(c,{kind:'Fund',investorsIdentified:'No',pctEquity:'6'}); }));
-pos('Q1-01','a trust whose beneficiaries are not identified',bm(c=>{ addO(c,{kind:'Trust',investorsIdentified:'No',pctEquity:'6'}); }));
+pos('Q1-01','a fund whose investors are not identified',bm(c=>{ addO(c,{kind:'Fund',investorsIdentified:'No',pctEquity:'6'}); }),undefined,LEV2);
+pos('Q1-01','a trust whose beneficiaries are not identified',bm(c=>{ addO(c,{kind:'Trust',investorsIdentified:'No',pctEquity:'6'}); }),undefined,LEV2);
 neg('Q1-01','a fund whose investors are identified (Yes)',bm(c=>{ addO(c,{kind:'Fund',investorsIdentified:'Yes',pctEquity:'6'}); }));
 neg('Q1-01','a fund marked Not applicable',bm(c=>{ addO(c,{kind:'Fund',investorsIdentified:'Not applicable',pctEquity:'6'}); }));
 neg('Q1-01','a fund with the question unanswered (blank)',bm(c=>{ addO(c,{kind:'Fund',investorsIdentified:'',pctEquity:'6'}); }));
 neg('Q1-01','an individual with No recorded (not a fund or trust)',bm(c=>{ addO(c,{kind:'Individual',investorsIdentified:'No',pctEquity:'6'}); }));
 
 /* Q1-02 */
-pos('Q1-02','a nominee holding with no beneficial owner',bm(c=>{ addO(c,{nominee:true,beneficialOwner:'',pctEquity:'6'}); }));
-pos('Q1-02','a nominee holding whose beneficial owner is only spaces',bm(c=>{ addO(c,{nominee:true,beneficialOwner:'   ',pctEquity:'6'}); }));
+pos('Q1-02','a nominee holding with no beneficial owner',bm(c=>{ addO(c,{nominee:true,beneficialOwner:'',pctEquity:'6'}); }),undefined,LEV2);
+pos('Q1-02','a nominee holding whose beneficial owner is only spaces',bm(c=>{ addO(c,{nominee:true,beneficialOwner:'   ',pctEquity:'6'}); }),undefined,LEV2);
 neg('Q1-02','a nominee holding that names the beneficial owner',bm(c=>{ addO(c,{nominee:true,beneficialOwner:'Gamma Sample Trust',pctEquity:'6'}); }));
 neg('Q1-02','an owner that is not a nominee',bm(c=>{ addO(c,{nominee:false,beneficialOwner:'',pctEquity:'6'}); }));
 
 /* Q1-03 */
-pos('Q1-03','a contingent right with no percentage on exercise',bm(c=>{ addO(c,{contingent:'Warrant to buy shares',pctEquity:'1'}); }));
-pos('Q1-03','a right that would reach exactly 5 while the holding is 4',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'4',pctOnExercise:'5'}); }));
-pos('Q1-03','a right that would reach 6 while no current holding is recorded',bm(c=>{ addO(c,{contingent:'Option',pctOnExercise:'6'}); }));
+pos('Q1-03','a contingent right with no percentage on exercise',bm(c=>{ addO(c,{contingent:'Warrant to buy shares',pctEquity:'1'}); }),undefined,LEV2);
+pos('Q1-03','a right that would reach exactly 5 while the holding is 4',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'4',pctOnExercise:'5'}); }),undefined,LEV2);
+pos('Q1-03','a right that would reach 6 while no current holding is recorded',bm(c=>{ addO(c,{contingent:'Option',pctOnExercise:'6'}); }),undefined,LEV2);
 pos('Q1-03','a convertible debt that converts to exactly 5',bm(c=>{ c.baseline.debts[0].conversionPct='5'; }));
 neg('Q1-03','a right that would reach 4.99',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'1',pctOnExercise:'4.99'}); }));
 neg('Q1-03','the current holding is already 5 or more (exercise 10)',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'5',pctOnExercise:'10'}); }));
@@ -383,7 +387,7 @@ neg('Q1-03','a convertible debt that converts to 4.99',bm(c=>{ c.baseline.debts[
 neg('Q1-03','debt with no conversion (clean fixture)');
 
 /* Q1-04 */
-pos('Q1-04','a foreign government owner',bm(c=>{ addO(c,{govt:true,pctEquity:'1'}); }));
+pos('Q1-04','a foreign government owner',bm(c=>{ addO(c,{govt:true,pctEquity:'1'}); }),undefined,LEV2);
 pos('Q1-04','a foreign government parent',bm(c=>{ addP(c,{govt:true,pctOfEntity:'60'}); }));
 neg('Q1-04','owners and parents not marked as government',bm(c=>{ addO(c,{govt:false,pctEquity:'6'}); addP(c,{govt:false,pctOfEntity:'60'}); }));
 t('Q1-04 is a note and Q1-01, Q1-02, Q1-03 are warnings in the build', ()=>{ const sv=id=>PR.J('RULES.find(function(r){return r.id==='+JSON.stringify(id)+'}).sev'); return (sv('Q1-04')==='info'&&['Q1-01','Q1-02','Q1-03'].every(i=>sv(i)==='warn'))||'wrong severity'; });
@@ -494,7 +498,7 @@ t('Q3-D1 reports one finding per qualifying person, keyed by the row id, with th
 
 /* Q3-01 */
 pos('Q3-01','a dual national "US/Ruritania"',bp(c=>{ addPer(c,{citizenship:'US/Ruritania',roles:R('director')}); }));
-pos('Q3-01','a dual national written "United States, Freedonia" with no role',bp(c=>{ addPer(c,{citizenship:'United States, Freedonia'}); }));
+pos('Q3-01','a dual national written "United States, Freedonia" with no role',bp(c=>{ addPer(c,{citizenship:'United States, Freedonia'}); }),undefined,LEV2);
 pos('Q3-01','a dual national written "US and Ruritania"',bp(c=>{ addPer(c,{citizenship:'US and Ruritania',roles:R('manager')}); }));
 neg('Q3-01','U.S. citizenship only',bp(c=>{ addPer(c,{citizenship:'US',roles:R('director')}); }));
 neg('Q3-01','a foreign citizenship only',bp(c=>{ addPer(c,{citizenship:FR,roles:R('director')}); }));
@@ -625,6 +629,184 @@ t('no S4 rule throws on hostile or missing role data (roles absent, a string, an
   const f=findings(fx(bp(c=>{ c.baseline.people.push({id:'h1',name:'A',citizenship:FR}); c.baseline.people.push({id:'h2',name:'B',citizenship:FR,roles:'director'}); c.baseline.people.push({id:'h3',name:'C',citizenship:FR,roles:['director']}); c.baseline.people.push({id:'h4',name:'D',citizenship:FR,roles:null}); c.baseline.people.push({id:'h5',name:'E',citizenship:FR,roles:{director:'true'}}); })));
   const ex=f.filter(x=>/exception$/.test(x.key)); return (!ex.length&&!f.some(x=>x.rule==='Q3-D1'))||{ex,q3:f.filter(x=>x.rule==='Q3-D1')}; });
 
+/* ═══════════════ T3 (S5). Q5, Q6, Q7, Q9, ORG and LEV rules ═══════════════ */
+H('T3. Q5, Q6, Q7, Q9, ORG and LEV rules');
+/* The clean fixture already holds one debt, arrangement, other factor, segment and revenue source, so a Q5, Q6, Q7 or Q9 rule that
+   needs "none" or "one more" starts from b5(): the S5 lists are emptied (the revenue year and the overall share stay, as the fixture is complete),
+   then the case adds its own row. ALL_CONF confirms every area that has a confirmation (L6 has none: no item depends on it). */
+const ALL_CONF={L1:true,L2:true,L3:true,L5:true,L7:true,L8:true,L9:true,OTHER:true};
+const b5=m=>c=>{ c.baseline.debts=[]; c.baseline.arrangements=[]; c.baseline.otherFactors=[]; c.baseline.segments=[]; c.baseline.revenue.sources=[]; if(m) m(c); };
+const addD=(c,o)=>{ c.baseline.debts.push(Object.assign({id:'dx'+(++ROWN),creditor:'Fictional Lender '+ROWN,country:'Freedonia',conversionPct:'0'},o)); };
+const addAr=(c,o)=>{ c.baseline.arrangements.push(Object.assign({id:'arx'+(++ROWN),party:'Fictional Partner '+ROWN,country:'Freedonia',pctIncome:'1'},o)); };
+const addOf=(c,o)=>{ c.baseline.otherFactors.push(Object.assign({id:'ofx'+(++ROWN),party:'Fictional Party '+ROWN,country:'Ruritania',description:'A fictional fact'},o)); };
+const addSg=(c,o)=>{ c.baseline.segments.push(Object.assign({id:'sgx'+(++ROWN),name:'Fictional Segment '+ROWN},o)); };
+const addRs=(c,o)=>{ c.baseline.revenue.sources.push(Object.assign({id:'rsx'+(++ROWN),name:'Fictional Buyer '+ROWN,country:'Ruritania',pct:'1'},o)); };
+const US_LENDER={country:'United States',lenderForeignControlledUS:true,controllerCountry:'Ruritania'};
+function posC(id,label,mutate,ctx,pred){ POS.add(id); t(id+' fires: '+label,()=>{ const f=findCtx(fx(mutate),ctx); const mine=f.filter(x=>x.rule===id);
+  if(!mine.length) return 'did not fire; fired: '+JSON.stringify([...new Set(f.map(x=>x.rule))]);
+  const sev=PR.J('RULES.find(function(r){return r.id==='+JSON.stringify(id)+'}).sev'); if(!mine.every(x=>x.sev===sev)) return 'finding severity differs from the rule';
+  const err=[...new Set(f.filter(x=>x.sev==='error').map(x=>x.rule))]; if(err.length) return 'Error rules fired: '+err.join(',');
+  return (!pred||pred(mine))||mine; }); }
+function negC(id,label,mutate,ctx){ NEG.add(id); t(id+' does not fire: '+label,()=>!findCtx(fx(mutate),ctx).some(x=>x.rule===id)||'fired'); }
+
+/* Q5 */
+pos('Q5-D1','an arrangement with a foreign person',b5(c=>{ addAr(c); }));
+neg('Q5-D1','no arrangement is recorded',b5());
+pos('Q5-D1','one finding per arrangement row',b5(c=>{ addAr(c); addAr(c); }),2);
+const CONTRACT_BASES_T=['Contract, side letter or investor rights','Debt covenant','Informal or oral understanding'];
+CONTRACT_BASES_T.forEach(b=>{ pos('Q5-D2','a foreign right whose source is "'+b+'"',bm(c=>{ addR(c,{kind:'Information right',basis:b}); })); });
+pos('Q5-D2','a right held by a foreign-controlled U.S. entity',bm(c=>{ addR(c,Object.assign({kind:'Information right',basis:'Debt covenant'},US_FC)); }));
+neg('Q5-D2','a right whose source is governance documents',bm(c=>{ addR(c,{kind:'Information right',basis:'Governance documents'}); }));
+neg('Q5-D2','a right whose source is ownership or voting rights',bm(c=>{ addR(c,{kind:'Information right',basis:'Ownership or voting rights'}); }));
+neg('Q5-D2','a right whose source is Other',bm(c=>{ addR(c,{kind:'Information right',basis:'Other'}); }));
+neg('Q5-D2','a right with no source chosen (the evaluation leaves Q5 Undetermined instead)',bm(c=>{ addR(c,{kind:'Information right',basis:''}); }));
+neg('Q5-D2','a contract-based right held by a U.S. person',bm(c=>{ addR(c,{kind:'Information right',basis:'Debt covenant',country:'United States'}); }));
+neg('Q5-D2','no rights at all',bm());
+pos('Q5-D3','a foreign debt',b5(c=>{ addD(c); }));
+neg('Q5-D3','no debt is recorded',b5());
+pos('Q5-D4','a foreign revenue source in the revenue used for Q7',b5(c=>{ addRs(c); }));
+neg('Q5-D4','no revenue source is recorded',b5());
+t('Q5-D4 reads the revenue used for Q7 (baseline.revenueQ7), not the baseline\'s own: a baseline source does not fire it when the revenue used has none, and the reverse', ()=>{
+  const o=PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(fx(b5(c=>{ addRs(c,{name:"Base Buyer"}); })))+'); const f0=validate(r).some(function(x){return x.rule==="Q5-D4";}); r.baseline.revenueQ7={fiscalYear:"2026",totalForeignPct:"3",sources:[]}; const f1=validate(r).some(function(x){return x.rule==="Q5-D4";}); r.baseline.revenueQ7={fiscalYear:"2026",totalForeignPct:"3",sources:[{id:"z",name:"New Buyer",pct:"2"}]}; const f2=validate(r).filter(function(x){return x.rule==="Q5-D4";}); return {f0:f0,f1:f1,n:f2.length,msg:f2[0]&&f2[0].msg}; })()');
+  return (o.f0===true&&o.f1===false&&o.n===1&&/New Buyer/.test(o.msg))||o; });
+pos('Q5-D5','a joint venture with technology sharing',b5(c=>{ c.baseline.affiliates[0].relation='Joint venture'; c.baseline.affiliates[0].techShare=true; }));
+neg('Q5-D5','a joint venture without technology sharing',b5(c=>{ c.baseline.affiliates[0].relation='Joint venture'; c.baseline.affiliates[0].techShare=false; }));
+neg('Q5-D5','a subsidiary with the technology-sharing box ticked (not a joint venture)',b5(c=>{ c.baseline.affiliates[0].relation='Subsidiary'; c.baseline.affiliates[0].techShare=true; }));
+neg('Q5-D5','an affiliate (not a joint venture) with the box ticked',b5(c=>{ c.baseline.affiliates[0].relation='Affiliate'; c.baseline.affiliates[0].techShare=true; }));
+
+/* Q6 */
+pos('Q6-D1','a foreign debt',b5(c=>{ addD(c); }));
+neg('Q6-D1','no debt is recorded',b5());
+pos('Q6-D2','a U.S. lender owned or controlled by a foreign person (names the controller country, so DATA-04 is silent)',b5(c=>{ addD(c,US_LENDER); }));
+neg('Q6-D2','a foreign lender with the box not ticked',b5(c=>{ addD(c,{lenderForeignControlledUS:false}); }));
+neg('Q6-D2','a U.S. lender that is not foreign-controlled (DATA-04 flags it; Q6-D2 does not)',b5(c=>{ addD(c,{country:'United States',lenderForeignControlledUS:false}); }));
+neg('Q6-D2','no debt is recorded',b5());
+t('Q6-D2 fires alongside Q6-D1 for the same row; both set item 6 and Q6-D1 alone does not fire Q6-D2', ()=>{
+  const f=findings(fx(b5(c=>{ addD(c,US_LENDER); }))); const g=findings(fx(b5(c=>{ addD(c); })));
+  return (f.some(x=>x.rule==='Q6-D1')&&f.some(x=>x.rule==='Q6-D2')&&g.some(x=>x.rule==='Q6-D1')&&!g.some(x=>x.rule==='Q6-D2'))||{f:f.map(x=>x.rule),g:g.map(x=>x.rule)}; });
+
+/* Debts: a U.S. lender owned or controlled by a foreign person is the same fact as foreignControlled (DESIGN.md 2.4) */
+t('isFC: lenderForeignControlledUS true counts as foreign-controlled; foreignControlled true does; neither does not; non-objects do not', ()=>{
+  const o=PR.J('[isFC({lenderForeignControlledUS:true}),isFC({foreignControlled:true}),isFC({}),isFC(null),isFC({lenderForeignControlledUS:"true"}),isFC({foreignControlled:1})]'); return JSON.stringify(o)==='[true,true,false,false,false,false]'||o; });
+t('debts: a U.S. lender flagged lenderForeignControlledUS with a controller country is a foreign row, so the first clause of DATA-04 stays silent', ()=>{
+  const f=findings(fx(b5(c=>{ addD(c,US_LENDER); }))).filter(x=>x.rule==='DATA-04'); return !f.length||f; });
+t('debts: the same U.S. lender without the flag fires the first clause of DATA-04 (U.S. country, not foreign-controlled)', ()=>{
+  const f=findings(fx(b5(c=>{ addD(c,{country:'United States'}); }))).filter(x=>x.rule==='DATA-04'); return (f.length===1&&/U\.S\. country/.test(f[0].msg)&&/:us$/.test(f[0].key))||f; });
+t('debts: lenderForeignControlledUS still needs controllerCountry; without it DATA-04 fires its second clause only', ()=>{
+  const f=findings(fx(b5(c=>{ addD(c,{country:'United States',lenderForeignControlledUS:true,controllerCountry:''}); }))).filter(x=>x.rule==='DATA-04'); return (f.length===1&&/no controller country/.test(f[0].msg)&&/:cc$/.test(f[0].key))||f; });
+t('debts: whitespace in controllerCountry does not satisfy DATA-04', ()=>{
+  const f=findings(fx(b5(c=>{ addD(c,{country:'United States',lenderForeignControlledUS:true,controllerCountry:'   '}); }))).filter(x=>x.rule==='DATA-04'); return f.length===1||f; });
+t('debts: a foreign lender that also carries foreignControlled without a controller country fires DATA-04 as for other tables', ()=>{
+  const f=findings(fx(b5(c=>{ addD(c,{foreignControlled:true,controllerCountry:''}); }))).filter(x=>x.rule==='DATA-04'); return f.length===1||f; });
+
+/* Q7 */
+pos('Q7-D1','a single source at exactly 5',b5(c=>{ addRs(c,{pct:'5'}); }));
+neg('Q7-D1','a single source at 4.99',b5(c=>{ addRs(c,{pct:'4.99'}); }));
+neg('Q7-D1','two sources at 3 each are not added for 7a (the aggregate is 7b)',b5(c=>{ addRs(c,{pct:'3'}); addRs(c,{pct:'3'}); }));
+neg('Q7-D1','no sources',b5());
+neg('Q7-D1','a source with a blank percentage',b5(c=>{ addRs(c,{pct:''}); }));
+pos('Q7-D2','the overall foreign share at exactly 15',b5(c=>{ c.baseline.revenue.totalForeignPct='15'; }));
+neg('Q7-D2','the overall foreign share at 14.99',b5(c=>{ c.baseline.revenue.totalForeignPct='14.99'; }));
+pos('Q7-D2','sources that sum to 16 against an overall share of 10 (the larger figure decides; Q7-03 also flags the data)',b5(c=>{ c.baseline.revenue.totalForeignPct='10'; [4,4,4,4].forEach(p=>addRs(c,{pct:String(p)})); }),undefined,['Q7-03']);
+pos('Q7-D2','sources that sum to exactly 15 held as 7.5 + 7.5',b5(c=>{ c.baseline.revenue.totalForeignPct='15'; addRs(c,{pct:'7.5'}); addRs(c,{pct:'7.5'}); }));
+neg('Q7-D2','sources that sum to 14.99 against an overall share of 14.99',b5(c=>{ c.baseline.revenue.totalForeignPct='14.99'; [4.99,4.99,4.99,0.02].forEach(p=>addRs(c,{pct:String(p)})); }));
+neg('Q7-D2','an overall share blank and no sources',b5(c=>{ c.baseline.revenue.totalForeignPct=''; }));
+pos('Q7-01','the last completed fiscal year is blank',c=>{ c.baseline.revenue.fiscalYear=''; },undefined,LEV2);
+pos('Q7-01','the last completed fiscal year is only spaces',c=>{ c.baseline.revenue.fiscalYear='   '; },undefined,LEV2);
+pos('Q7-01','the overall foreign share is blank',c=>{ c.baseline.revenue.totalForeignPct=''; },undefined,LEV2);
+pos('Q7-01','both are blank (two findings)',c=>{ c.baseline.revenue.fiscalYear=''; c.baseline.revenue.totalForeignPct=''; },2,LEV2);
+neg('Q7-01','the year and an overall share are entered (clean fixture)');
+neg('Q7-01','an overall share of 0 is entered ("0 if none")',c=>{ c.baseline.revenue.totalForeignPct='0'; c.baseline.revenue.sources=[]; });
+pos('Q7-03','a source above the overall share (9 against 8)',c=>{ c.baseline.revenue.sources[0].pct='9'; });
+pos('Q7-03','two sources whose sum (6) exceeds the overall share (5)',b5(c=>{ c.baseline.revenue.totalForeignPct='5'; addRs(c,{pct:'3'}); addRs(c,{pct:'3'}); }));
+neg('Q7-03','the sources are smaller than the overall share (3 against 8, clean fixture)');
+neg('Q7-03','the sources equal the overall share (4 + 4 against 8)',b5(c=>{ addRs(c,{pct:'4'}); addRs(c,{pct:'4'}); }));
+neg('Q7-03','floating-point sums read as equal (0.1 + 0.2 against 0.3)',b5(c=>{ c.baseline.revenue.totalForeignPct='0.3'; addRs(c,{pct:'0.1'}); addRs(c,{pct:'0.2'}); }));
+neg('Q7-03','the overall share is blank (Q7-01 covers it)',b5(c=>{ c.baseline.revenue.totalForeignPct=''; addRs(c,{pct:'3'}); }));
+neg('Q7-03','no sources',b5());
+/* Q7-02 reads a scenario context; the S6 engine will supply it from real scenarios. Its ops are the DESIGN.md 2.6 shapes. */
+const REV_PROJ=[{id:'r1',op:'set',path:'revenue.basis',value:'Projected'},{id:'r2',op:'set',path:'revenue.totalForeignPct',value:'40'}];
+posC('Q7-02','a scenario changes the overall share with basis Projected',null,{scenario:{ops:REV_PROJ}},f=>f.length===1&&/Projected/.test(f[0].msg)&&/last completed fiscal year/.test(f[0].msg));
+posC('Q7-02','a scenario adds a revenue source with basis Projected',null,{scenario:{ops:[{id:'r1',op:'set',path:'revenue.basis',value:'Projected'},{id:'r3',list:'revenue.sources',op:'add',row:{name:'New Buyer',pct:'9'}}]}});
+negC('Q7-02','the basis is Actual',null,{scenario:{ops:[{id:'r1',op:'set',path:'revenue.basis',value:'Actual'},{id:'r2',op:'set',path:'revenue.fiscalYear',value:'2026'}]}});
+negC('Q7-02','the scenario changes no revenue (basis alone is not a revenue change)',null,{scenario:{ops:[{id:'r1',op:'set',path:'revenue.basis',value:'Projected'}]}});
+negC('Q7-02','the scenario changes revenue and no basis is chosen',null,{scenario:{ops:[{id:'r2',op:'set',path:'revenue.totalForeignPct',value:'40'}]}});
+negC('Q7-02','the scenario changes only another list',null,{scenario:{ops:[{id:'o1',list:'owners',op:'add',row:{name:'X'}},{id:'r1',op:'set',path:'revenue.basis',value:'Projected'}]}});
+negC('Q7-02','no scenario context (baseline evaluation)',null,undefined);
+negC('Q7-02','a scenario with no ops array',null,{scenario:{}});
+t('Q7-02 is a warning (so it adds no Error finding) and sets no item', ()=>{ const o=PR.J('RULES.find(function(r){return r.id==="Q7-02"})'); return (o.sev==='warn'&&!o.item)||o; });
+
+/* Q9 */
+pos('Q9-D1','an other factor',b5(c=>{ addOf(c); }));
+neg('Q9-D1','no other factor is recorded',b5());
+pos('Q9-D1','one finding per other-factor row',b5(c=>{ addOf(c); addOf(c); }),2);
+
+/* ORG-01 reads a scenario context (S6 supplies it); the ops are DESIGN.md 2.6 update ops that change only heldAt. */
+const held=(list,rowId,fields)=>({scenario:{ops:[{id:'h1',list:list,op:'update',rowId:rowId,fields:fields}]}});
+posC('ORG-01','a foreign debt moved from the entity to a subsidiary (heldAt only)',null,held('debts','d1',{heldAt:'Cedar Test Ltd'}),f=>f.length===1&&/Cedar Test Ltd/.test(f[0].msg)&&/no answer changes/.test(f[0].msg));
+posC('ORG-01','a person moved within the organization (heldAt only; citizenship does not matter)',null,held('people','p1',{heldAt:'Test Division'}));
+posC('ORG-01','a revenue source moved',null,held('revenue.sources','rs1',{heldAt:'Cedar Test Ltd'}));
+posC('ORG-01','an arrangement moved',null,held('arrangements','ar1',{heldAt:'Cedar Test Ltd'}));
+negC('ORG-01','an update that changes heldAt and another field',null,held('debts','d1',{heldAt:'Cedar Test Ltd',conversionPct:'3'}));
+negC('ORG-01','an update that changes another field only',null,held('debts','d1',{conversionPct:'3'}));
+negC('ORG-01','a list without heldAt (owners)',null,held('owners','o1',{heldAt:'Cedar Test Ltd'}));
+negC('ORG-01','a row that does not exist (ADP-03 covers it)',null,held('debts','nope',{heldAt:'Cedar Test Ltd'}));
+negC('ORG-01','a U.S. debt row that is not foreign-controlled (not a foreign item)',c=>{ c.baseline.debts[0].country='United States'; },held('debts','d1',{heldAt:'Cedar Test Ltd'}));
+negC('ORG-01','an add op, not an update',null,{scenario:{ops:[{id:'h1',list:'debts',op:'add',row:{creditor:'X',heldAt:'Cedar Test Ltd'}}]}});
+negC('ORG-01','no scenario context (baseline evaluation)',null,undefined);
+t('ORG-01 is a warning and sets no item', ()=>{ const o=PR.J('RULES.find(function(r){return r.id==="ORG-01"})'); return (o.sev==='warn'&&!o.item)||o; });
+pos('ORG-02','a segment with physical separation',b5(c=>{ addSg(c,{separation:'Physical'}); }));
+['Organizational','Physical and organizational'].forEach(v=>pos('ORG-02','a segment with "'+v+'" separation',b5(c=>{ addSg(c,{separation:v}); })));
+neg('ORG-02','a segment with separation None',b5(c=>{ addSg(c,{separation:'None'}); }));
+neg('ORG-02','a segment with no separation chosen',b5(c=>{ addSg(c,{separation:''}); }));
+neg('ORG-02','no segments',b5());
+pos('ORG-03','a segment that shares facilities with a foreign parent or affiliate',b5(c=>{ addSg(c,{sharesFacilitiesWithForeign:true}); }));
+pos('ORG-03','a segment that shares networks with a foreign parent or affiliate',b5(c=>{ addSg(c,{sharesNetworksWithForeign:true}); }));
+pos('ORG-03','a segment that shares both is one finding',b5(c=>{ addSg(c,{sharesFacilitiesWithForeign:true,sharesNetworksWithForeign:true}); }),1);
+neg('ORG-03','a segment that shares neither',b5(c=>{ addSg(c,{sharesFacilitiesWithForeign:false,sharesNetworksWithForeign:false}); }));
+neg('ORG-03','a string "true" is not a ticked box',b5(c=>{ addSg(c,{sharesFacilitiesWithForeign:'true'}); }));
+t('ORG-02 is a note and ORG-03 a warning; neither sets an item (L6 decides no SF 328 item)', ()=>{ const g=id=>PR.J('RULES.find(function(r){return r.id==='+JSON.stringify(id)+'})'); const a=g('ORG-02'), b=g('ORG-03'); return (a.sev==='info'&&b.sev==='warn'&&!a.item&&!b.item)||{a,b}; });
+
+/* LEV-01 and LEV-02 */
+['L1','L2','L3','L5','L7','L8','L9','OTHER'].forEach(k=>{
+  pos('LEV-01','area '+k+' is not confirmed (the others are)',c=>{ c.baseline.complete[k]=false; },1,LEV2); });
+pos('LEV-01','nothing is confirmed (eight findings, one per area)',c=>{ c.baseline.complete={}; },8,LEV2);
+pos('LEV-01','a string "true" is not a confirmation',c=>{ c.baseline.complete.L7='true'; },1,LEV2);
+neg('LEV-01','every area is confirmed (clean fixture)');
+negC('LEV-01','a scenario evaluation inherits the confirmations and does not repeat the finding',c=>{ c.baseline.complete={}; },{scenario:{ops:[]}});
+t('LEV-01 names each unconfirmed area, links to its confirmation box, and says nothing about L6', ()=>{
+  const f=findings(fx(c=>{ c.baseline.complete={L1:true,L2:true,L3:true,L5:true,L7:false,L8:true,L9:true,OTHER:true}; })).filter(x=>x.rule==='LEV-01');
+  return (f.length===1&&/L7 Foreign debt is not confirmed complete/.test(f[0].msg)&&f[0].go==='complete-L7'&&f[0].sev==='error'&&!f.some(x=>/L6/.test(x.msg)))||f; });
+pos('LEV-02','an item is Undetermined because its area is unconfirmed and no Yes decides it (L8 unconfirmed on a record with no revenue source)',b5(c=>{ c.baseline.complete.L8=false; }),undefined,['LEV-01']);
+pos('LEV-02','an item is Undetermined by a blank figure with every area confirmed (an affiliate without a percentage)',c=>{ c.baseline.affiliates[0].pctOwned=''; });
+pos('LEV-02','one finding per Undetermined item (Q7a and Q7b both lack the overall share)',c=>{ c.baseline.revenue.totalForeignPct=''; },2,['Q7-01']);
+neg('LEV-02','all ten items are determined (clean fixture)');
+neg('LEV-02','Yes wins: debt and revenue areas are unconfirmed but their items are Yes by recorded data (L7 unconfirmed; Q4, Q5, Q6 are Yes)',c=>{ c.baseline.complete.L7=false; });
+neg('LEV-02','an unconfirmed area that no remaining item depends on (L6 is not a confirmation key)',c=>{ c.baseline.complete.L6=false; });
+t('LEV-02 message names the item and the first cause, and counts further causes', ()=>{
+  const f=findings(fx(b5(c=>{ c.baseline.complete.L8=false; c.baseline.revenue.totalForeignPct=''; }))).filter(x=>x.rule==='LEV-02'&&/Q7a/.test(x.msg));
+  return (f.length===1&&/Q7a is undetermined: L8 Foreign revenue share is not confirmed complete/.test(f[0].msg)&&/more cause/.test(f[0].msg))||f; });
+t('LEV-02 runs through itemsOf and does not recurse into validate (no exception findings on a blank record)', ()=>{ const f=PR.J('validate(blankRecord()).filter(function(x){ return /exception$/.test(x.key); })'); return !f.length||f; });
+t('LEV-01 and LEV-02 are Errors, so a record with an unconfirmed area is not adoptable (the export gate reads the Error count)', ()=>{ const sv=id=>PR.J('RULES.find(function(r){return r.id==='+JSON.stringify(id)+'}).sev'); return (sv('LEV-01')==='error'&&sv('LEV-02')==='error'&&sv('Q7-01')==='error'&&sv('Q7-03')==='error')||'wrong severity'; });
+t('S5 derivation rules set the right items: Q5-D1..D5 item 5, Q6-D1 and D2 item 6, Q7-D1 item 7a, Q7-D2 item 7b, Q9-D1 item 9; the other S5 rules set none', ()=>{
+  const m=PR.J('RULES.filter(function(r){return /^(Q5|Q6|Q7|Q9|ORG|LEV)-/.test(r.id);}).map(function(r){return [r.id,r.item||"",r.sev];})');
+  const item={'Q5-D1':'5','Q5-D2':'5','Q5-D3':'5','Q5-D4':'5','Q5-D5':'5','Q6-D1':'6','Q6-D2':'6','Q7-D1':'7a','Q7-D2':'7b','Q9-D1':'9'};
+  const sev={'Q7-01':'error','Q7-02':'warn','Q7-03':'error','ORG-01':'warn','ORG-02':'info','ORG-03':'warn','LEV-01':'error','LEV-02':'error'};
+  const bad=m.filter(x=>(item[x[0]]||'')!==x[1]||(/-D\d$/.test(x[0])?'info':sev[x[0]])!==x[2]); return (m.length===18&&!bad.length)||{n:m.length,bad}; });
+t('S5 rule messages state facts and do not tell the user what to change', ()=>{
+  const recs=[fx(b5(c=>{ addAr(c,{kind:'Side letter',form:'Oral'}); addD(c,Object.assign({role:'Guarantor'},US_LENDER)); addRs(c,{pct:'6'}); addOf(c,{description:'A fictional fact'}); addSg(c,{separation:'Physical',sharesNetworksWithForeign:true}); c.baseline.revenue.totalForeignPct='5'; c.baseline.complete.L8=false; })),fx(c=>{ c.baseline.revenue.fiscalYear=''; c.baseline.complete={}; })];
+  const msgs=[]; recs.forEach(r=>findings(r).filter(x=>/^(Q5|Q6|Q7|Q9|ORG|LEV)-/.test(x.rule)).forEach(x=>msgs.push(x.rule+': '+x.msg)));
+  findCtx(fx(),{scenario:{ops:REV_PROJ.concat(held('debts','d1',{heldAt:'X'}).scenario.ops)}}).filter(x=>/^(Q7-02|ORG-01)$/.test(x.rule)).forEach(x=>msgs.push(x.rule+': '+x.msg));
+  const bad=msgs.filter(m=>/\b(you should|you must|please|change the|should be changed|reduce|increase|set it to|enter a|remove the|untick)\b/i.test(m)); return (msgs.length>=15&&!bad.length)||{n:msgs.length,bad}; });
+t('no S5 rule throws on hostile or missing data that arrives in a record (lists absent or not arrays, null and non-object rows, revenue missing)', ()=>{
+  const rec=fx(c=>{ c.baseline.debts=null; c.baseline.arrangements='x'; c.baseline.otherFactors=[null,5,{}]; c.baseline.segments={}; c.baseline.revenue=null; c.baseline.complete=null; c.baseline.revenueQ7='x'; });
+  const ex=x=>x.filter(y=>/exception$/.test(y.key)).map(y=>y.rule+': '+y.msg);
+  const a=ex(findings(rec)), b=ex(findCtx(rec,{scenario:{ops:[null,{op:'update',list:'debts',fields:null},{op:'update',list:'debts',rowId:'d1',fields:{heldAt:'x'}}]}}));
+  const rec2=fx(c=>{ c.baseline.debts=[null,'x',7,{}]; c.baseline.revenue={fiscalYear:null,totalForeignPct:{},sources:[null,{pct:{}}]}; }); const c2=ex(findings(rec2));
+  return (!a.length&&!b.length&&!c2.length)||{a,b,c2}; });
+t('every S5 derivation rule is reachable: each of the ten items has at least one derivation rule, and a bare record fires none of them', ()=>{
+  const d=PR.J('ITEM_KEYS.map(function(k){ return [k,RULES.filter(function(r){return r.item===k;}).length]; })'); const none=findings(fx(bm(b5()))).filter(x=>x.item); const noItem=d.filter(x=>x[1]===0).map(x=>x[0]); return (!noItem.length&&!none.length)||{noItem,none:none.map(x=>x.rule)}; });
+
 /* Deferred coverage (explicit, named, checked) */
 t('DEFERRED_COVERAGE lists only real rules, each with a slice, and none that already has both cases', ()=>{
   const ids=Object.keys(DEFERRED_COVERAGE); const unreal=ids.filter(i=>!RT.some(r=>r.id===i)); const noSlice=ids.filter(i=>!/^S\d+\b/.test(DEFERRED_COVERAGE[i]));
@@ -682,7 +864,8 @@ t('Q4 Yes reasons name Q4-D4; Q1 and Q2 reasons name their derivation rules', ()
 
 /* ═══════════════ Undetermined logic (DESIGN.md 3.2, 2.5) ═══════════════ */
 H('Undetermined logic');
-const Z=cmp=>ans(null,cmp);
+const Z=cmp=>ans(b5(),cmp);   /* a bare S5 record: owners, parents, affiliates, rights, debts, arrangements, other factors, segments and revenue sources all empty */
+const ITEM_LIST=['1','2','3','4','5','6','7a','7b','8','9'];
 t('both areas confirmed and nothing recorded: Q1 and Q2 are No', ()=>{ const a=Z({L1:true,L5:true}); return (a['1']==='no'&&a['2']==='no')||a; });
 t('L1 not confirmed (L5 confirmed): Q1 is Undetermined, never No; Q2 is No (it depends on L5 only)', ()=>{ const a=Z({L1:false,L5:true}); return (a['1']==='undetermined'&&a['2']==='no')||a; });
 t('L5 not confirmed (L1 confirmed): Q1 and Q2 are Undetermined, never No', ()=>{ const a=Z({L1:true,L5:false}); return (a['1']==='undetermined'&&a['2']==='undetermined')||a; });
@@ -701,14 +884,16 @@ t('Yes wins over Undetermined: an unconfirmed area plus an owner at 6 is Yes', (
 t('Yes wins over Undetermined: a Yes owner plus a blank owner is Yes', ()=>ans(c=>{ addO(c,{pctEquity:'6'}); addO(c,{}); })['1']==='yes'||'not Yes');
 t('Yes wins over Undetermined: a 10% affiliate plus a blank affiliate, areas unconfirmed, is Yes', ()=>ans(c=>{ addA(c,{pctOwned:'10'}); addA(c,{pctOwned:''}); },{})['2']==='yes'||'not Yes');
 t('a Yes item carries its reasons and no causes', ()=>{ const e=evalOf(evRec(c=>{ addO(c,{pctEquity:'6'}); addO(c,{}); },{})).items['1']; return (e.answer==='yes'&&e.reasons.length===1&&e.causes.length===0)||e; });
-t('items not yet built (5, 6, 7a, 7b, 9) are notEvaluated and never No, with every area confirmed', ()=>{
-  const all={L1:true,L2:true,L3:true,L5:true,L7:true,L8:true,L9:true,OTHER:true}; const a=Z(all); const bad=['5','6','7a','7b','9'].filter(k=>a[k]!=='notEvaluated'); return !bad.length||a; });
-t('items not yet built are notEvaluated with nothing confirmed, too', ()=>{ const a=Z({}); const bad=['5','6','7a','7b','9'].filter(k=>a[k]!=='notEvaluated'); return !bad.length||a; });
+t('all ten items evaluate: with every area confirmed no item is notEvaluated, and a bare record gives Q5, Q6, Q7a, Q7b and Q9 No', ()=>{
+  const a=Z(ALL_CONF); const bad=ITEM_LIST.filter(k=>!['yes','no'].includes(a[k])); const no=['5','6','7a','7b','9'].filter(k=>a[k]!=='no'); return (!bad.length&&!no.length)||a; });
+t('with nothing confirmed no item is notEvaluated and a bare record gives Undetermined for every item (never No)', ()=>{ const a=Z({}); const bad=ITEM_LIST.filter(k=>a[k]!=='undetermined'); return !bad.length||a; });
 t('item 4 with no Q4 fact is No when L1, L2, L3, L5 and L7 are all confirmed', ()=>Z(ALLC)['4']==='no'||Z(ALLC)['4']);
 t('item 4 with no Q4 fact is Undetermined (never No) while L7 is unconfirmed, and says which area', ()=>{ const e=evalOf(evRec(null,{L1:true,L2:true,L3:true,L5:true})).items['4']; return (e.answer==='undetermined'&&e.causes.some(x=>x.kind==='unconfirmed'&&x.lever==='L7'))||e; });
 t('the ten items are present in order and every answer is one of the four values', ()=>{ const e=evalOf(evRec()); const keys=PR.J('ITEM_KEYS'); const ok=JSON.stringify(keys)==='["1","2","3","4","5","6","7a","7b","8","9"]'&&Object.values(e.a).every(v=>['yes','no','undetermined','notEvaluated'].includes(v)); return ok||{keys,a:e.a}; });
-t('notEvaluated items are marked not live and carry no cause; items 1, 2, 3, 4 and 8 are live', ()=>{ const e=evalOf(evRec()).items; return (['1','2','3','4','8'].every(k=>e[k].live===true)&&['5','6','7a','7b','9'].every(k=>e[k].live===false&&e[k].causes.length===0&&e[k].answer==='notEvaluated'))||'live flags wrong'; });
-t('ITEM_DEPS lists the areas each item depends on (Q1: L1, L5; Q2: L5; Q3: L2, L3; Q4: L1, L2, L3, L5, L7; Q8: L3)', ()=>{ const d=PR.J('ITEM_DEPS'); return (JSON.stringify(d['1'])==='["L1","L5"]'&&JSON.stringify(d['2'])==='["L5"]'&&JSON.stringify(d['3'])==='["L2","L3"]'&&JSON.stringify(d['4'])==='["L1","L2","L3","L5","L7"]'&&JSON.stringify(d['8'])==='["L3"]')||d; });
+t('every item is live and the answer "notEvaluated" no longer exists as a state', ()=>{ const e=evalOf(evRec()).items; const bad=ITEM_LIST.filter(k=>e[k].live!==true||e[k].answer==='notEvaluated'); return !bad.length||bad; });
+t('ITEM_DEPS lists the areas each item depends on, as the DESIGN.md 2.5 table (Q1 L1, L5; Q2 L5; Q3 L2, L3; Q4 L1, L2, L3, L5, L7; Q5 L2, L5, L7, L8, L9; Q6 L7; Q7a, Q7b L8; Q8 L3; Q9 OTHER)', ()=>{ const d=PR.J('ITEM_DEPS');
+  const want={'1':['L1','L5'],'2':['L5'],'3':['L2','L3'],'4':['L1','L2','L3','L5','L7'],'5':['L2','L5','L7','L8','L9'],'6':['L7'],'7a':['L8'],'7b':['L8'],'8':['L3'],'9':['OTHER']};
+  return JSON.stringify(d)===JSON.stringify(want)||d; });
 t('evaluate(state, complete) agrees with evaluateBaseline(record) and baselineState drops the confirmations', ()=>{
   const rec=evRec(c=>{ addO(c,{pctEquity:'6'}); },{L1:true});
   const o=PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(rec)+'); const s=baselineState(r); const a=evaluate(s,r.baseline.complete), b=evaluateBaseline(r); const x={},y={}; ITEM_KEYS.forEach(function(k){x[k]=a.items[k].answer;y[k]=b.items[k].answer;}); return {x:x,y:y,hasComplete:("complete" in s),hasEntity:("entity" in s)}; })()');
@@ -806,6 +991,156 @@ t('the facts that decide Q3, Q4 and Q8 are not read from the confirmations: unco
   const x=ev4(c=>{ addR(c,{kind:'Veto or consent over decisions',holder:'Hh'}); },ALLC).items['4'].reasons, y=ev4(c=>{ addR(c,{kind:'Veto or consent over decisions',holder:'Hh'}); },{}).items['4'].reasons; return JSON.stringify(x.map(z=>z.msg))===JSON.stringify(y.map(z=>z.msg))||{x,y}; });
 
 /* ═══════════════ Lever row functions ═══════════════ */
+/* ═══════════════ T4 (S5). Boundaries and answers for Q5, Q6, Q7a, Q7b and Q9, completeness of L7 to OTHER, approved interpretations ═══════════════ */
+H('T4. Q5, Q6, Q7 and Q9 through the evaluation');
+/* ans5(m, cmp): a bare S5 record (b5) with every area confirmed unless cmp says otherwise; returns each item's answer. ev5 returns the whole evaluation. */
+const ev5=(mut,cmp)=>evalOf(evRec(b5(mut),cmp||ALL_CONF));
+const ans5=(mut,cmp)=>ev5(mut,cmp).a;
+const rsum=(c,total,list)=>{ c.baseline.revenue.totalForeignPct=String(total); (list||[]).forEach(p=>addRs(c,{pct:String(p)})); };
+[['4.99','no'],['5','yes'],['5.01','yes'],['0','no'],['5%','yes']].forEach(([v,w])=>{
+  t('Q7a boundary: a single source at '+v+' is '+w+' (a total of the same share; Q7b stays No)', ()=>{ const a=ans5(c=>{ rsum(c,v.replace('%',''),[v]); }); return (a['7a']===w&&a['7b']==='no')||a; }); });
+[['14.99','no'],['15','yes'],['15.01','yes'],['100','yes'],['0','no']].forEach(([v,w])=>{
+  t('Q7b boundary: an overall foreign share of '+v+' gives 7b '+w+' (no single source: 7a No)', ()=>{ const a=ans5(c=>{ rsum(c,v); }); return (a['7b']===w&&a['7a']==='no')||a; }); });
+t('Q7b boundary through the listed sources: 4.99, 4.99, 4.99 and 0.02 total 14.99 (No); 4.99, 4.99, 4.99 and 0.03 total 15 (Yes); neither makes 7a Yes', ()=>{
+  const a=ans5(c=>{ rsum(c,'14.99',[4.99,4.99,4.99,0.02]); }), b=ans5(c=>{ rsum(c,'15',[4.99,4.99,4.99,0.03]); }); return (a['7b']==='no'&&b['7b']==='yes'&&a['7a']==='no'&&b['7a']==='no')||{a,b}; });
+t('Q7b: the larger of the overall share and the sum of sources decides (overall 10, sources 4 x 4 = 16 is Yes; overall 16, one source of 3 is Yes)', ()=>{
+  const a=ans5(c=>{ rsum(c,'10',[4,4,4,4]); }), b=ans5(c=>{ rsum(c,'16',[3]); }); return (a['7b']==='yes'&&b['7b']==='yes')||{a,b}; });
+t('Q7a: two sources at 4.99 are not added together for 7a (No)', ()=>{ const a=ans5(c=>{ rsum(c,'9.98',[4.99,4.99]); }); return (a['7a']==='no'&&a['7b']==='no')||a; });
+t('Q7a and Q7b reasons name Q7-D1 and Q7-D2 with the figure', ()=>{ const e=ev5(c=>{ rsum(c,'20',[6]); }); const r=k=>e.items[k].reasons.map(x=>x.rule);
+  return (JSON.stringify(r('7a'))==='["Q7-D1"]'&&JSON.stringify(r('7b'))==='["Q7-D2"]'&&/6%/.test(e.items['7a'].reasons[0].msg)&&/20%/.test(e.items['7b'].reasons[0].msg))||e.items; });
+t('Q7 blank inputs: no fiscal year, no overall share, or a source without a percentage leaves 7a and 7b Undetermined with a stated cause, never No', ()=>{
+  const y=ev5(c=>{ c.baseline.revenue.fiscalYear=''; }), tt=ev5(c=>{ c.baseline.revenue.totalForeignPct=''; }), s=ev5(c=>{ addRs(c,{pct:''}); });
+  const m=(e,k)=>e.items[k].causes.map(x=>x.msg).join('|');
+  return (['7a','7b'].every(k=>y.a[k]==='undetermined'&&tt.a[k]==='undetermined'&&s.a[k]==='undetermined')&&/fiscal year is not entered/.test(m(y,'7a'))&&/overall foreign share/.test(m(tt,'7b'))&&/Revenue source .* has no percentage/.test(m(s,'7a')))||{y:y.items['7a'].causes,t:tt.items['7a'].causes,s:s.items['7a'].causes}; });
+t('Q7 blank inputs: Yes wins (a source at 6 with the overall share blank gives 7a Yes and 7b Undetermined)', ()=>{ const a=ans5(c=>{ c.baseline.revenue.totalForeignPct=''; addRs(c,{pct:'6'}); }); return (a['7a']==='yes'&&a['7b']==='undetermined')||a; });
+t('Q7 with an overall share of 0 and no sources (the form asks for 0 if none) is No for 7a and 7b', ()=>{ const a=ans5(c=>{ c.baseline.revenue.totalForeignPct='0'; }); return (a['7a']==='no'&&a['7b']==='no')||a; });
+/* Q5, Q6, Q9 */
+t('foreign debt makes Q5 and Q6 Yes (I-3): reasons Q5-D3 and Q6-D1', ()=>{ const e=ev5(c=>{ addD(c); }); const r=k=>e.items[k].reasons.map(x=>x.rule); return (e.a['5']==='yes'&&e.a['6']==='yes'&&JSON.stringify(r('5'))==='["Q5-D3"]'&&JSON.stringify(r('6'))==='["Q6-D1"]')||e.items; });
+t('foreign revenue makes Q5 Yes (I-3) with reason Q5-D4, and Q6 stays No', ()=>{ const e=ev5(c=>{ addRs(c,{pct:'1'}); }); return (e.a['5']==='yes'&&e.a['6']==='no'&&JSON.stringify(e.items['5'].reasons.map(x=>x.rule))==='["Q5-D4"]')||e.items; });
+t('an arrangement makes Q5 Yes (Q5-D1); Q6 and Q9 stay No', ()=>{ const a=ans5(c=>{ addAr(c); }); return (a['5']==='yes'&&a['6']==='no'&&a['9']==='no')||a; });
+t('a contract-based foreign right makes Q5 Yes (Q5-D2) and, being only an information right, leaves Q4 No', ()=>{ const a=ans5(c=>{ addR(c,{kind:'Information right',basis:'Debt covenant'}); }); return (a['5']==='yes'&&a['4']==='no')||a; });
+t('a foreign right whose source is governance documents does not make Q5 Yes', ()=>{ const a=ans5(c=>{ addR(c,{kind:'Information right',basis:'Governance documents'}); }); return a['5']==='no'||a; });
+t('a foreign right with no source chosen leaves Q5 Undetermined with a blank cause naming the holder (never No); a Yes elsewhere wins', ()=>{
+  const e=ev5(c=>{ addR(c,{kind:'Information right',basis:'',holder:'Holder Nine'}); }), y=ans5(c=>{ addR(c,{kind:'Information right',basis:''}); addAr(c); });
+  return (e.a['5']==='undetermined'&&e.items['5'].causes.some(x=>x.kind==='blank'&&/Holder Nine/.test(x.msg)&&/source of the right/.test(x.msg))&&y['5']==='yes')||e.items['5']; });
+t('a joint venture with technology sharing makes Q5 Yes (Q5-D5); without it Q5 stays No', ()=>{
+  const f=v=>ans5(c=>{ addA(c,{relation:'Joint venture',pctOwned:'1',techShare:v}); })['5']; return (f(true)==='yes'&&f(false)==='no')||[f(true),f(false)]; });
+t('a U.S. lender owned or controlled by a foreign person makes Q6 Yes with both reasons Q6-D1 and Q6-D2', ()=>{ const e=ev5(c=>{ addD(c,US_LENDER); }); return (e.a['6']==='yes'&&JSON.stringify(e.items['6'].reasons.map(x=>x.rule))==='["Q6-D1","Q6-D2"]')||e.items['6']; });
+t('Q5 reasons list every contributing rule in order (arrangement, debt, revenue)', ()=>{ const e=ev5(c=>{ addAr(c); addD(c); addRs(c); }); return JSON.stringify(e.items['5'].reasons.map(x=>x.rule))==='["Q5-D1","Q5-D3","Q5-D4"]'||e.items['5'].reasons.map(x=>x.rule); });
+t('an other factor makes Q9 Yes with reason Q9-D1; no other factor and OTHER confirmed gives No', ()=>{ const e=ev5(c=>{ addOf(c,{party:'Gamma Fictional Holdings'}); }); return (e.a['9']==='yes'&&/Gamma Fictional Holdings/.test(e.items['9'].reasons[0].msg)&&ans5()['9']==='no')||e.items['9']; });
+t('a debt with controlCovenant makes Q4 Yes (Q4-D5)', ()=>{ const a=ans5(c=>{ addD(c,{controlCovenant:true}); }); return a['4']==='yes'||a; });
+
+/* All ten items determined; dependency table (DESIGN.md 2.5) */
+const DEPS_DESIGN={'1':['L1','L5'],'2':['L5'],'3':['L2','L3'],'4':['L1','L2','L3','L5','L7'],'5':['L2','L5','L7','L8','L9'],'6':['L7'],'7a':['L8'],'7b':['L8'],'8':['L3'],'9':['OTHER']};
+t('the clean fixture: all ten items are determined (Yes or No), with no cause on any item', ()=>{ const e=evalOf(fx()); const bad=ITEM_LIST.filter(k=>!['yes','no'].includes(e.a[k])||e.items[k].causes.length); return !bad.length||e.a; });
+t('the clean fixture answers: Q1 Yes, Q2 No, Q3 No, Q4 Yes, Q5 Yes, Q6 Yes, Q7a No, Q7b No, Q8 No, Q9 Yes', ()=>{ const a=evalOf(fx()).a; return JSON.stringify(ITEM_LIST.map(k=>a[k]))==='["yes","no","no","yes","yes","yes","no","no","no","yes"]'||a; });
+t('the clean fixture has no Error and no Warning finding, and so neither LEV-01 nor LEV-02', ()=>{ const f=findings(fx()).filter(x=>x.sev!=='info'); return !f.length||f.map(x=>x.rule); });
+t('all ten items are No on a bare record with every area confirmed', ()=>{ const a=ans5(); const bad=ITEM_LIST.filter(k=>a[k]!=='no'); return !bad.length||a; });
+['L7','L8','L9','OTHER','L2','L5'].forEach(L=>{
+  t('with '+L+' unconfirmed (all others confirmed) on a bare record, exactly the items that depend on it are Undetermined, each naming '+L+'; the rest are No', ()=>{
+    const e=ev5(null,Object.assign({},ALL_CONF,{[L]:false})); const want=ITEM_LIST.filter(k=>DEPS_DESIGN[k].includes(L));
+    const got=ITEM_LIST.filter(k=>e.a[k]==='undetermined'); const rest=ITEM_LIST.filter(k=>!want.includes(k)&&e.a[k]!=='no');
+    const named=want.every(k=>JSON.stringify(e.items[k].causes.map(x=>x.kind+':'+x.lever))===JSON.stringify(['unconfirmed:'+L]));
+    return (JSON.stringify(got)===JSON.stringify(want)&&!rest.length&&named)||{want,got,rest}; }); });
+t('with L7, L8, L9 and OTHER all unconfirmed on a bare record: Q4, Q5, Q6, Q7a, Q7b and Q9 are Undetermined; Q1, Q2, Q3 and Q8 are No', ()=>{
+  const a=ans5(null,{L1:true,L2:true,L3:true,L5:true}); return JSON.stringify(ITEM_LIST.map(k=>a[k]))==='["no","no","no","undetermined","undetermined","undetermined","undetermined","undetermined","no","undetermined"]'||a; });
+t('Yes wins over an unconfirmed area: the clean fixture with L7, L8, L9 and OTHER unconfirmed keeps Q4, Q5, Q6 and Q9 Yes, and Q7a, Q7b are Undetermined (L8)', ()=>{
+  const a=evalOf(fx(c=>{ c.baseline.complete={L1:true,L2:true,L3:true,L5:true}; })).a; return (a['4']==='yes'&&a['5']==='yes'&&a['6']==='yes'&&a['9']==='yes'&&a['7a']==='undetermined'&&a['7b']==='undetermined')||a; });
+t('an unconfirmed area gives the same Yes reasons as a confirmed one (the confirmation never changes a derivation)', ()=>{
+  const x=evalOf(fx(c=>{ c.baseline.complete={}; })).items, y=evalOf(fx()).items; const bad=ITEM_LIST.filter(k=>y[k].answer==='yes'&&JSON.stringify(x[k].reasons)!==JSON.stringify(y[k].reasons)); return !bad.length||bad; });
+t('L6 has no confirmation: a new record\'s confirmations are exactly L1, L2, L3, L5, L7, L8, L9 and OTHER; setComplete refuses L6; LEVERS.L6 has no confirm sentence and no item depends on it', ()=>{
+  const o=PR.J('(function(){ const r=blankRecord(); return {keys:Object.keys(r.baseline.complete),set:setComplete(r,"L6",true),has:("L6" in r.baseline.complete),confirm:LEVERS.L6.confirm,dep:Object.values(ITEM_DEPS).some(function(d){return d.indexOf("L6")>=0;}),all:["L7","L8","L9","OTHER"].map(function(k){return !!LEVERS[k].confirm;})}; })()');
+  return (JSON.stringify(o.keys)==='["L1","L2","L3","L5","L7","L8","L9","OTHER"]'&&o.set===false&&o.has===false&&o.confirm===undefined&&o.dep===false&&o.all.every(Boolean))||o; });
+t('setComplete accepts L7, L8, L9 and OTHER: each audited once, withdrawn on false', ()=>{
+  const o=PR.J('(function(){ const r=blankRecord(); const n0=r.audit.length; const a=["L7","L8","L9","OTHER"].map(function(k){return setComplete(r,k,true);}); const n1=r.audit.length; setComplete(r,"OTHER",false); return {a:a,add:n1-n0,det:r.audit.slice(n0,n1).map(function(x){return x.detail;}),other:r.baseline.complete.OTHER,last:r.audit[r.audit.length-1].action}; })()');
+  return (o.a.every(x=>x===true)&&o.add===4&&JSON.stringify(o.det)==='["L7","L8","L9","OTHER"]'&&o.other===false&&o.last==='Area confirmation withdrawn')||o; });
+t('LEVERS names the S5 areas: L6 segments, L7 debts, L8 revenue.sources with the year and overall share, L9 arrangements, OTHER otherFactors', ()=>{
+  const l=PR.J('LEVERS'); return (JSON.stringify(l.L6.lists)==='["segments"]'&&JSON.stringify(l.L7.lists)==='["debts"]'&&JSON.stringify(l.L8.lists)==='["revenue.sources"]'&&JSON.stringify(l.L8.fields)==='["baseline.revenue.fiscalYear","baseline.revenue.totalForeignPct"]'&&JSON.stringify(l.L9.lists)==='["arrangements"]'&&JSON.stringify(l.OTHER.lists)==='["otherFactors"]'&&['L7','L8','L9','OTHER'].every(k=>l[k].confirm.length>10))||l; });
+t('a segment never changes any item answer (L6 has no completeness confirmation and no item depends on it)', ()=>{
+  const a=evalOf(fx(b5(c=>{ addSg(c,{separation:'Physical',sharesFacilitiesWithForeign:true,cleared:true,performsClassified:true}); }))).a, b=evalOf(fx(b5())).a; return JSON.stringify(a)===JSON.stringify(b)||{a,b}; });
+t('itemsOf(rec) agrees with the items of evaluateBaseline', ()=>{
+  const o=PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(fx(c=>{ c.baseline.complete.L8=false; }))+'); const a=itemsOf(r), b=evaluateBaseline(r).items; return {same:ITEM_KEYS.every(function(k){return JSON.stringify(a[k])===JSON.stringify(b[k]);}),keys:Object.keys(a)}; })()'); return (o.same&&o.keys.length===10)||o; });
+
+/* Approved interpretations through the state: the S6 scenario engine puts revenueQ7 and revenueStatus on the state; here they are set directly. */
+const evState=(mut,patch,cmp)=>PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(fx(bm(b5(mut))))+'); const s=baselineState(r); Object.assign(s,'+JSON.stringify(patch||{})+'); const e=evaluate(s,'+JSON.stringify(cmp||ALL_CONF)+'); const a={}; ITEM_KEYS.forEach(function(k){a[k]=e.items[k].answer;}); return {a:a,items:e.items,findings:e.findings}; })()');
+const REV_BASE={fiscalYear:'2025',totalForeignPct:'8',sources:[]};
+const msgs7=e=>e.items['7a'].causes.map(x=>x.msg).join('|');
+t('I-5 projected revenue leaves Q7 unchanged: the scenario\'s own revenue (40% overall, a source at 30%) is on the state, the revenue used for Q7 is the baseline\'s, and 7a, 7b are the baseline\'s No', ()=>{
+  const proj={fiscalYear:'2026',totalForeignPct:'40',sources:[{id:'p1',name:'Projected Buyer',country:'Ruritania',pct:'30'}]};
+  const e=evState(null,{revenue:proj,revenueQ7:REV_BASE,revenueStatus:'projected'}); const b=evState(null,{}); return (e.a['7a']==='no'&&e.a['7b']==='no'&&e.a['5']==='no'&&JSON.stringify(e.a)===JSON.stringify(b.a)&&!e.items['7a'].causes.length)||e; });
+t('I-5 projected revenue leaves a baseline Yes unchanged too (baseline source at 6: 7a Yes with the same reason; the projected 0% is ignored)', ()=>{
+  const base={fiscalYear:'2025',totalForeignPct:'8',sources:[{id:'b1',name:'Base Buyer',country:'Ruritania',pct:'6'}]};
+  const mut=c=>{ addRs(c,{id:'b1',name:'Base Buyer',pct:'6'}); }; const e=evState(mut,{revenue:{fiscalYear:'2026',totalForeignPct:'0',sources:[]},revenueQ7:base,revenueStatus:'projected'}); const b=evState(mut,{});
+  return (e.a['7a']==='yes'&&JSON.stringify(e.items['7a'].reasons)===JSON.stringify(b.items['7a'].reasons)&&e.a['5']==='yes')||e.items['7a']; });
+t('I-5 Q7-02 fires for the projected scenario (a warning)', ()=>{ const f=findCtx(fx(),{scenario:{ops:REV_PROJ}}).filter(x=>x.rule==='Q7-02'); return (f.length===1&&f[0].sev==='warn')||f; });
+t('I-5 actual revenue for a NEW fiscal year changes Q7: the revenue used (2026, overall 20, a source at 6) gives 7a Yes and 7b Yes where the baseline was No', ()=>{
+  const nw={fiscalYear:'2026',totalForeignPct:'20',sources:[{id:'n1',name:'New Buyer',country:'Ruritania',pct:'6'}]};
+  const e=evState(null,{revenue:nw,revenueQ7:nw,revenueStatus:'counts'}); const b=evState(null,{}); return (b.a['7a']==='no'&&b.a['7b']==='no'&&e.a['7a']==='yes'&&e.a['7b']==='yes'&&e.a['5']==='yes')||{e:e.a,b:b.a}; });
+t('I-5 actual revenue for a new fiscal year can also lower an answer: a baseline Yes (source at 6) becomes No when the new year\'s figures are 2 and 3', ()=>{
+  const mut=c=>{ addRs(c,{id:'b1',name:'Base Buyer',pct:'6'}); }; const nw={fiscalYear:'2026',totalForeignPct:'3',sources:[{id:'n1',name:'New Buyer',country:'Ruritania',pct:'2'}]};
+  const e=evState(mut,{revenue:nw,revenueQ7:nw,revenueStatus:'counts'}); const b=evState(mut,{}); return (b.a['7a']==='yes'&&e.a['7a']==='no'&&e.a['7b']==='no')||{e:e.a,b:b.a}; });
+t('I-5 Q5-D4 follows the revenue used for Q7: with the new year\'s sources the reason names the new source, not the baseline one', ()=>{
+  const mut=c=>{ addRs(c,{id:'b1',name:'Base Buyer',pct:'1'}); }; const nw={fiscalYear:'2026',totalForeignPct:'3',sources:[{id:'n1',name:'New Buyer',country:'Ruritania',pct:'2'}]};
+  const e=evState(mut,{revenue:nw,revenueQ7:nw,revenueStatus:'counts'}); const m=e.items['5'].reasons.map(x=>x.msg).join('|'); return (/New Buyer/.test(m)&&!/Base Buyer/.test(m))||m; });
+t('scenario revenue with no basis: Q7a and Q7b are Undetermined with a stated cause', ()=>{ const e=evState(null,{revenueStatus:'nobasis',revenueQ7:REV_BASE}); return (e.a['7a']==='undetermined'&&e.a['7b']==='undetermined'&&/no basis \(Projected or Actual\) is chosen/.test(msgs7(e)))||e.items['7a']; });
+t('Actual with the SAME fiscal year and different figures: Q7a and Q7b are Undetermined with a stated conflict', ()=>{ const e=evState(null,{revenueStatus:'conflict',revenueQ7:REV_BASE}); return (e.a['7a']==='undetermined'&&e.a['7b']==='undetermined'&&/conflict with the baseline/.test(msgs7(e)))||e.items['7a']; });
+t('Actual with the same fiscal year and the same figures adds no cause: Q7 is the baseline\'s', ()=>{ const e=evState(null,{revenueStatus:'same',revenueQ7:REV_BASE}); return (e.a['7a']==='no'&&e.a['7b']==='no'&&!e.items['7a'].causes.length)||e.items['7a']; });
+t('the nobasis and conflict causes touch only Q7a and Q7b (every other item stays No)', ()=>{ const e=evState(null,{revenueStatus:'conflict',revenueQ7:REV_BASE}); const bad=['1','2','3','4','5','6','8','9'].filter(k=>e.a[k]!=='no'); return !bad.length||e.a; });
+t('Yes from elsewhere wins over the nobasis and conflict causes: a baseline source at 6 keeps 7a Yes (7b stays Undetermined); an overall share of 20 keeps 7b Yes too', ()=>{
+  const mut=c=>{ addRs(c,{id:'b1',name:'Base Buyer',pct:'6'}); }; const base={fiscalYear:'2025',totalForeignPct:'8',sources:[{id:'b1',name:'Base Buyer',country:'Ruritania',pct:'6'}]};
+  const o=['nobasis','conflict'].map(st=>evState(mut,{revenueStatus:st,revenueQ7:base})); const hi=['nobasis','conflict'].map(st=>evState(c=>{ addRs(c,{id:'b1',name:'Base Buyer',pct:'6'}); c.baseline.revenue.totalForeignPct='20'; },{revenueStatus:st,revenueQ7:{fiscalYear:'2025',totalForeignPct:'20',sources:base.sources}}));
+  return (o.every(e=>e.a['7a']==='yes'&&e.a['7b']==='undetermined'&&e.items['7b'].causes.length>=1)&&hi.every(e=>e.a['7a']==='yes'&&e.a['7b']==='yes'&&!e.items['7b'].causes.length))||{o:o.map(e=>e.a),hi:hi.map(e=>e.a)}; });
+t('an unknown revenueStatus value adds no cause (only nobasis and conflict do)', ()=>{ const e=evState(null,{revenueStatus:'bogus',revenueQ7:REV_BASE}); return (e.a['7a']==='no'&&e.a['7b']==='no')||e.a; });
+t('revenueUsed: the state\'s revenueQ7 when it is an object, else the state\'s own revenue, else an empty revenue; never throws', ()=>{
+  const o=PR.J('[revenueUsed({baseline:{revenueQ7:{fiscalYear:"2026"},revenue:{fiscalYear:"2025"}}}).fiscalYear,revenueUsed({baseline:{revenue:{fiscalYear:"2025"}}}).fiscalYear,revenueUsed({baseline:{revenueQ7:"x",revenue:{fiscalYear:"2025"}}}).fiscalYear,revenueUsed({baseline:{}}).fiscalYear,revenueUsed(null).fiscalYear,revenueUsed({baseline:{revenue:5}}).totalForeignPct,Array.isArray(revenueUsed({}).sources)]');
+  return JSON.stringify(o)==='["2026","2025","2025","","","",true]'||o; });
+const SCN=(ops)=>({ops:ops}); const SET=(path,value)=>({id:'s'+path,op:'set',path:path,value:value});
+const BASEREV=JSON.stringify({fiscalYear:'2025',totalForeignPct:'8',sources:[{name:'E',pct:'3'}]});
+const rsOf=(ops,nw)=>PR.J('revenueStatus('+JSON.stringify(SCN(ops))+','+BASEREV+','+JSON.stringify(nw||JSON.parse(BASEREV))+')');
+const cnt=(ops)=>PR.J('scenarioRevenueCounts('+JSON.stringify(SCN(ops))+','+BASEREV+')');
+t('revenueStatus: no revenue op is none; Projected is projected (even with a new fiscal year); Actual and a new fiscal year is counts', ()=>{
+  const a=rsOf([]), b=rsOf([SET('revenue.basis','Projected'),SET('revenue.totalForeignPct','40')]), c=rsOf([SET('revenue.basis','Projected'),SET('revenue.fiscalYear','2026')]), d=rsOf([SET('revenue.basis','Actual'),SET('revenue.fiscalYear','2026'),SET('revenue.totalForeignPct','12')]);
+  return (a==='none'&&b==='projected'&&c==='projected'&&d==='counts')||{a,b,c,d}; });
+t('revenueStatus: a revenue op with no basis is nobasis; Actual for the same fiscal year is same with equal figures and conflict with different ones', ()=>{
+  const nb=rsOf([SET('revenue.totalForeignPct','40')]), nb2=rsOf([SET('revenue.basis',''),SET('revenue.totalForeignPct','40')]);
+  const same=rsOf([SET('revenue.basis','Actual'),SET('revenue.totalForeignPct','8')],JSON.parse(BASEREV)), conf=rsOf([SET('revenue.basis','Actual'),SET('revenue.totalForeignPct','9')],{fiscalYear:'2025',totalForeignPct:'9',sources:[{name:'E',pct:'3'}]});
+  const confFy=rsOf([SET('revenue.basis','Actual'),SET('revenue.fiscalYear','2025'),SET('revenue.totalForeignPct','9')],{fiscalYear:'2025',totalForeignPct:'9',sources:[{name:'E',pct:'3'}]});
+  const confSrc=PR.J('revenueStatus('+JSON.stringify(SCN([SET('revenue.basis','Actual'),{id:'a',list:'revenue.sources',op:'add',row:{name:'X',pct:'1'}}]))+','+BASEREV+',{fiscalYear:"2025",totalForeignPct:"8",sources:[{name:"E",pct:"3"},{name:"X",pct:"1"}]})');
+  return (nb==='nobasis'&&nb2==='nobasis'&&same==='same'&&conf==='conflict'&&confFy==='conflict'&&confSrc==='conflict')||{nb,nb2,same,conf,confFy,confSrc}; });
+t('scenarioRevenueCounts: true only for Actual with a fiscal year that is set, not blank and different from the baseline\'s', ()=>{
+  const a=cnt([SET('revenue.basis','Actual'),SET('revenue.fiscalYear','2026')]), b=cnt([SET('revenue.basis','Actual'),SET('revenue.fiscalYear','2025')]), c=cnt([SET('revenue.basis','Projected'),SET('revenue.fiscalYear','2026')]),
+    d=cnt([SET('revenue.fiscalYear','2026')]), e=cnt([SET('revenue.basis','Actual')]), f=cnt([SET('revenue.basis','Actual'),SET('revenue.fiscalYear','')]), g=cnt([SET('revenue.basis','Actual'),SET('revenue.fiscalYear','  2025 ')]);
+  return (a===true&&b===false&&c===false&&d===false&&e===false&&f===false&&g===false)||{a,b,c,d,e,f,g}; });
+t('scenarioRevenueCounts takes the last op that sets the basis or the year, and revenueStatus and scenarioRevenueCounts survive a missing scenario', ()=>{
+  const a=cnt([SET('revenue.basis','Projected'),SET('revenue.basis','Actual'),SET('revenue.fiscalYear','2024'),SET('revenue.fiscalYear','2026')]);
+  const o=PR.J('[revenueStatus(null,{},{}),revenueStatus({},{},{}),scenarioRevenueCounts(null,null),scenarioRevenueCounts({ops:null},{})]'); return (a===true&&JSON.stringify(o)==='["none","none",false,false]')||{a,o}; });
+
+/* Prototype keys: a name that came from a page attribute or a file must never index a plain object */
+const PROTO_NAMES=['__proto__','constructor','toString','hasOwnProperty','valueOf','prototype'];
+const REAL_LISTS=['owners','rights','people','parents','affiliates','segments','debts','revenue.sources','arrangements','otherFactors'];
+t('prototype keys as a list name: addLeverRow returns null, removeLeverRow and updateLeverRow return false, leverRows is empty, listSpec is null and listPath is empty; nothing throws', ()=>{
+  const bad=PROTO_NAMES.filter(n=>{ try{ const o=PR.J('(function(){ const r=blankRecord(); const n='+JSON.stringify(n)+'; const a=addLeverRow(r,n), b=addLeverRow(r,n,{name:"x"}), c=removeLeverRow(r,n,"x"), d=updateLeverRow(r,n,"x",{name:"y"}), e=leverRows(r,n).length, f=listSpec(n), g=listPath(n); return [a,b,c,d,e,f,g,({}).polluted===undefined]; })()');
+    return !(o[0]===null&&o[1]===null&&o[2]===false&&o[3]===false&&o[4]===0&&o[5]===null&&o[6]===''&&o[7]===true); }catch(e){ return true; } }); return !bad.length||bad; });
+t('prototype keys as a row id: updateLeverRow and removeLeverRow return false and change nothing on every real list', ()=>{
+  const bad=[]; REAL_LISTS.forEach(l=>PROTO_NAMES.forEach(n=>{ try{
+    const o=PR.J('(function(){ const r=blankRecord(); const row=addLeverRow(r,'+JSON.stringify(l)+'); const before=JSON.stringify(row); const a=updateLeverRow(r,'+JSON.stringify(l)+','+JSON.stringify(n)+',{name:"y"}), b=removeLeverRow(r,'+JSON.stringify(l)+','+JSON.stringify(n)+'); return [a,b,JSON.stringify(row)===before,leverRows(r,'+JSON.stringify(l)+').length]; })()');
+    if(!(o[0]===false&&o[1]===false&&o[2]===true&&o[3]===1)) bad.push([l,n,o]); }catch(e){ bad.push([l,n,String(e)]); } })); return !bad.length||bad; });
+t('prototype keys as field names: updateLeverRow and addLeverRow ignore them on every real list (no own key is created, the prototype is not touched)', ()=>{
+  const o=PR.J('(function(){ const out=[]; '+JSON.stringify(REAL_LISTS)+'.forEach(function(l){ const r=blankRecord(); const f=JSON.parse(\'{"__proto__":{"polluted":"y"},"constructor":"c","toString":"t","prototype":"p","hasOwnProperty":"h","valueOf":"v"}\'); const row=addLeverRow(r,l,f); const ok=updateLeverRow(r,l,row.id,f); out.push([l,ok,Object.keys(row).filter(function(k){return ["constructor","toString","prototype","hasOwnProperty","valueOf","__proto__"].indexOf(k)>=0;}).length,({}).polluted===undefined,Object.getPrototypeOf(row)===Object.prototype]); }); return out; })()');
+  const bad=o.filter(x=>!(x[1]===true&&x[2]===0&&x[3]&&x[4])); return !bad.length||bad; });
+t('prototype keys as an area name: isComplete is false and setComplete returns false and writes nothing', ()=>{
+  const bad=PROTO_NAMES.filter(n=>{ const o=PR.J('(function(){ const r=blankRecord(); const n='+JSON.stringify(n)+'; const before=JSON.stringify(r.baseline.complete), n0=r.audit.length; const a=isComplete(r.baseline.complete,n), b=isComplete({},n), c=isComplete(Object.prototype,n), d=setComplete(r,n,true); return [a,b,c,d,JSON.stringify(r.baseline.complete)===before,r.audit.length-n0,({}).polluted===undefined]; })()');
+    return !(o[0]===false&&o[1]===false&&o[2]===false&&o[3]===false&&o[4]&&o[5]===0&&o[6]); }); return !bad.length||bad; });
+t('isComplete and setComplete tolerate a missing record or confirmations object', ()=>{ const o=PR.J('[isComplete(undefined,"L1"),isComplete("x","L1"),setComplete(null,"L1",true),setComplete({},"L1",true),setComplete({baseline:{},audit:[]},"L7",true)]'); return JSON.stringify(o)==='[false,false,false,false,true]'||o; });
+t('hasOwn: own keys only, string keys only, and never throws on null', ()=>{ const o=PR.J('[hasOwn({a:1},"a"),hasOwn({},"toString"),hasOwn({},"__proto__"),hasOwn(null,"a"),hasOwn(undefined,"a"),hasOwn({a:1},1),hasOwn({a:1},null),hasOwn(JSON.parse("{\\"__proto__\\":1}"),"__proto__")]'); return JSON.stringify(o)==='[true,false,false,false,false,false,false,true]'||o; });
+t('addLeverRow, updateLeverRow and removeLeverRow refuse a missing or malformed record', ()=>{ const o=PR.J('[addLeverRow(null,"debts"),addLeverRow({},"debts"),addLeverRow("x","debts"),updateLeverRow(null,"debts","a",{}),updateLeverRow({baseline:{}},"debts","a",null),removeLeverRow(null,"debts","a"),removeLeverRow({baseline:{}},"debts","a")]'); return JSON.stringify(o)==='[null,null,null,false,false,false,false]'||o; });
+t('every S5 list adds a blank row with every spec field, checkboxes false and text empty (segments, debts, revenue.sources, arrangements, otherFactors)', ()=>{
+  const o=PR.J('(function(){ const r=blankRecord(); return ["segments","debts","revenue.sources","arrangements","otherFactors"].map(function(l){ const row=addLeverRow(r,l); const f=LISTS[l].fields; return [l,!!row.id,f.every(function(x){return x.k in row;}),f.every(function(x){return x.t==="cb"?row[x.k]===false:row[x.k]==="";}),leverRows(r,l).length]; }); })()');
+  const bad=o.filter(x=>!(x[1]&&x[2]&&x[3]&&x[4]===1)); return !bad.length||bad; });
+t('revenue.sources rows are stored under baseline.revenue.sources and nowhere else', ()=>{ const o=PR.J('(function(){ const r=blankRecord(); const row=addLeverRow(r,"revenue.sources",{name:"Fictional Buyer",pct:"4"}); return [r.baseline.revenue.sources.length,r.baseline.revenue.sources[0].id===row.id,Array.isArray(r.baseline["revenue.sources"]),row.pct]; })()'); return JSON.stringify(o)==='[1,true,false,"4"]'||o; });
+t('updateLeverRow on S5 rows: checkboxes take only boolean true, text is stored as a string, percentage fields keep text', ()=>{
+  const o=PR.J('(function(){ const r=blankRecord(); const d=addLeverRow(r,"debts"); updateLeverRow(r,"debts",d.id,{lenderForeignControlledUS:"true",controlCovenant:1,amount:1500,conversionPct:5}); const a=[d.lenderForeignControlledUS,d.controlCovenant,d.amount,d.conversionPct]; updateLeverRow(r,"debts",d.id,{lenderForeignControlledUS:true,role:"Guarantor"}); return {a:a,l:d.lenderForeignControlledUS,role:d.role}; })()'); return (JSON.stringify(o.a)==='[false,false,"1500","5"]'&&o.l===true&&o.role==='Guarantor')||o; });
+
 H('Lever table functions');
 t('addLeverRow adds a blank row with an id and every spec field; leverRows returns it', ()=>{
   const o=PR.J('(function(){ const r=blankRecord(); const row=addLeverRow(r,"owners"); return {id:!!row.id,fields:LISTS.owners.fields.every(function(f){return f.k in row;}),n:leverRows(r,"owners").length,cb:row.govt,pct:row.pctEquity}; })()'); return (o.id&&o.fields&&o.n===1&&o.cb===false&&o.pct==='')||o; });
@@ -936,7 +1271,7 @@ await ta('after reload the profile fields hold what was typed', async()=>{
   const want={legalName:'Fixture Profile Corp',operatingName:'Harbor Test',address:'1 Sample Road, Testville',cage:'1ABC2',natureOfBusiness:'Fictional testing services',fyEnd:'December 31',orgType:'Corporation',publiclyTraded:'No',clearance:'cleared',
     highestCleared:true,isSubcontractor:true,proscribedAccess:true,existingMitigation:'Board resolution',lastSf328Date:'2025-06-30'};
   return JSON.stringify(got)===JSON.stringify(want)||got; });
-await ta('the reloaded record validates with no Error finding', async()=>{ const f=E2.J('validate(CUR)').filter(x=>x.sev==='error'); return !f.length||f.map(x=>x.rule); });
+await ta('the reloaded record has no Error finding about the profile or its data; only the completeness rules (Q7-01, LEV-01, LEV-02) remain, because no area is entered or confirmed', async()=>{ const f=E2.J('validate(CUR)').filter(x=>x.sev==='error'&&!/^(Q7-01|LEV-01|LEV-02)$/.test(x.rule)); return !f.length||f.map(x=>x.rule); });
 await ta('Mark reviewed through the findings panel stores the note and survives reload', async()=>{
   /* A new entity has no SMO, so KMP-01 is also an open warning: the button for ENT-03 is picked by its key. */
   E2.typeIn('f-entity-orgType',''); await waitFor(()=>E2.D.querySelector('#findPanel [data-act="review"][data-key="ENT-03|"]'),'a Mark reviewed button for ENT-03');
@@ -954,10 +1289,10 @@ const IDL=newIdb();
 const L1w=await openPage(IDL); let idLev;
 const clickAdd=(S,lever,list)=>S.D.querySelector('#lever'+lever+' [data-act="addrow"][data-list="'+list+'"]').click();
 const hiddenCard=(S,id)=>S.byId(id).classList.contains('hidden');
-await ta('the step bar offers profile, L1 to L5 (L4 is the SMO step) and the evaluation; each step shows only its own card', async()=>{
+await ta('the step bar offers profile, L1 to L9 (L4 is the SMO step), Other factors and the evaluation; each step shows only its own card', async()=>{
   idLev=await createEntityViaUi(L1w,'Lever Test Corp');
   const ids=[...L1w.D.querySelectorAll('#stepBar [data-step]')].map(b=>b.dataset.step);
-  const cards=['entForm','leverL1','leverL2','leverL3','leverL4','leverL5','evalView'];
+  const cards=['entForm','leverL1','leverL2','leverL3','leverL4','leverL5','leverL6','leverL7','leverL8','leverL9','leverOTHER','evalView'];
   const only=(id)=>cards.every(c=>hiddenCard(L1w,c)===(c!==id));
   const profileOnly=only('entForm');
   L1w.byId('step-L1').click(); const l1=only('leverL1');
@@ -965,9 +1300,11 @@ await ta('the step bar offers profile, L1 to L5 (L4 is the SMO step) and the eva
   L1w.byId('step-L3').click(); const l3=only('leverL3');
   L1w.byId('step-L4').click(); const l4=only('leverL4');
   L1w.byId('step-L5').click(); const l5=only('leverL5');
+  L1w.byId('step-L6').click(); const l6=only('leverL6'); L1w.byId('step-L7').click(); const l7=only('leverL7'); L1w.byId('step-L8').click(); const l8=only('leverL8');
+  L1w.byId('step-L9').click(); const l9=only('leverL9'); L1w.byId('step-OTHER').click(); const oth=only('leverOTHER');
   L1w.byId('step-eval').click(); const ev=only('evalView');
   L1w.byId('step-L1').click();
-  return (JSON.stringify(ids)==='["profile","L1","L2","L3","L4","L5","eval"]'&&profileOnly&&l1&&l2&&l3&&l4&&l5&&ev)||{ids,profileOnly,l1,l2,l3,l4,l5,ev}; });
+  return (JSON.stringify(ids)==='["profile","L1","L2","L3","L4","L5","L6","L7","L8","L9","OTHER","eval"]'&&profileOnly&&l1&&l2&&l3&&l4&&l5&&l6&&l7&&l8&&l9&&oth&&ev)||{ids,profileOnly,l1,l2,l3,l4,l5,l6,l7,l8,l9,oth,ev}; });
 await ta('Add foreign owner: a real click adds a row to the record and a row of controls with the documented ids', async()=>{
   clickAdd(L1w,'L1','owners'); const id=L1w.E('CUR.baseline.owners[0].id'); const fields=L1w.J('LISTS.owners.fields.map(function(f){return f.k;})');
   const missing=fields.filter(k=>!L1w.D.getElementById('l-'+id+'-'+k)); return (L1w.E('CUR.baseline.owners.length')===1&&!missing.length&&fields.length>=15)||{n:L1w.E('CUR.baseline.owners.length'),missing}; });
@@ -1014,12 +1351,12 @@ await ta('T8: the evaluation view shows the three statements and the disclaimer 
   const want=Object.entries(Object.assign({},STATEMENT_TEXT,{disclaimer:DISCLAIMER_TEXT})); return JSON.stringify(got)===JSON.stringify(want)||got; });
 await ta('T8: the evaluation view shows the form edition (REV. 7/2026)', async()=>{
   const ed=L1w.byId('evalEdition').textContent; return (/rev\.\s*7\/2026/i.test(ed)&&ed===L1w.E('FORM_EDITION'))||ed; });
-await ta('the evaluation view shows each answer from the record: Q1 Yes (5), Q2 Yes (10), Q3 and Q8 Undetermined (L2, L3 unconfirmed), Q4 Yes (51 of the vote), Q5 to Q7b and Q9 not evaluated', async()=>{
+await ta('the evaluation view shows each answer from the record: Q1 Yes (5), Q2 Yes (10), Q4 Yes (51 of the vote); every other item Undetermined because its area is unconfirmed (L2, L3, L7, L8, L9, Other)', async()=>{
   const g=k=>L1w.D.querySelector('#evalTable tr[data-item="'+k+'"] .ans').dataset.answer; const a=['1','2','3','4','5','6','7a','7b','8','9'].map(g);
-  return (JSON.stringify(a)==='["yes","yes","undetermined","yes","notEvaluated","notEvaluated","notEvaluated","notEvaluated","undetermined","notEvaluated"]')||a; });
-await ta('a not-yet-evaluated item reads "Not yet evaluated", says it is not an answer of No, and never shows the word No as its answer', async()=>{
+  return (JSON.stringify(a)==='["yes","yes","undetermined","yes","undetermined","undetermined","undetermined","undetermined","undetermined","undetermined"]')||a; });
+await ta('an Undetermined item reads "Undetermined", names the unconfirmed area, and the page has no "Not yet evaluated" state', async()=>{
   const row=L1w.D.querySelector('#evalTable tr[data-item="5"]'); const chip=row.querySelector('.ans .chip').textContent;
-  return (chip==='Not yet evaluated'&&/not an answer of No/i.test(row.textContent))||chip; });
+  return (chip==='Undetermined'&&/L7 Foreign debt is not confirmed complete/.test(row.textContent)&&!/not yet evaluated/i.test(L1w.byId('evalView').textContent))||chip; });
 await ta('a Yes item shows the derivation rule IDs and their reasons in the page', async()=>{
   const r=L1w.D.querySelector('#evalTable tr[data-item="1"]').textContent; return (/Q1-D1/.test(r)&&/Birch Sample Fund/.test(r)&&/5% or more/.test(r))||r; });
 await ta('the evaluation page carries no outcome class or tier and says so', async()=>{ const t=L1w.byId('evalView').textContent; return (/no outcome class/i.test(t)&&!/\bT[0-4]\b/.test(t))||t.slice(0,300); });
@@ -1165,6 +1502,115 @@ await ta('a role or lever row control cannot write a prototype key on a right or
   const el=S.byId('l-'+g+'-holder'); el.dataset.field='__proto__'; el.value='x'; S.fire(el,'input'); el.dataset.field='constructor'; S.fire(el,'input'); el.dataset.field='holder';
   const r=S.J('{pol:({}).polluted,keys:Object.keys(CUR.baseline.rights[0]).filter(function(k){return k==="__proto__"||k==="constructor";})}'); S.close(); return (r.pol===undefined&&!r.keys.length)||r; });
 
+/* ═══════════════ L6 to L9 and Other factors through the UI (S5) ═══════════════ */
+H('Lever tables (L6, L7, L8, L9, Other factors) through the UI');
+const IDF=newIdb();
+const V1=await openPage(IDF); let idFive;
+const dataRules=(S,rule)=>S.J('validate(CUR).filter(function(f){return f.rule==='+JSON.stringify(rule)+';}).map(function(f){return f.key;})');
+const auditConfirms=S=>S.J('CUR.audit.filter(function(a){return a.action==="Area confirmed complete";}).map(function(a){return a.detail;})');
+await ta('L6: Add segment adds a row with every documented control id; the controls edit the record; there is no completeness box (no item depends on L6)', async()=>{
+  idFive=await createEntityViaUi(V1,'Fixture Five Corp'); V1.byId('step-L6').click(); clickAdd(V1,'L6','segments');
+  const id=V1.E('CUR.baseline.segments[0].id'); const fields=V1.J('LISTS.segments.fields.map(function(f){return f.k;})'); const miss=fields.filter(k=>!V1.D.getElementById('l-'+id+'-'+k));
+  V1.typeIn('l-'+id+'-name','Test Division'); V1.typeIn('l-'+id+'-kind','Division'); V1.typeIn('l-'+id+'-cage','2DEF3'); setCheck(V1,'l-'+id+'-cleared',true); setCheck(V1,'l-'+id+'-performsClassified',true);
+  V1.typeIn('l-'+id+'-separation','Physical'); setCheck(V1,'l-'+id+'-sharesFacilitiesWithForeign',true); setCheck(V1,'l-'+id+'-sharesNetworksWithForeign',true);
+  const g=V1.J('CUR.baseline.segments[0]');
+  return (!miss.length&&fields.length>=8&&g.name==='Test Division'&&g.kind==='Division'&&g.cage==='2DEF3'&&g.cleared===true&&g.performsClassified===true&&g.separation==='Physical'&&g.sharesFacilitiesWithForeign===true&&g.sharesNetworksWithForeign===true
+    &&!V1.D.getElementById('complete-L6')&&!V1.D.querySelector('#leverL6 [data-complete]'))||{miss,g}; });
+await ta('L6: the segment drives ORG-02 (separation) and ORG-03 (shared facilities or networks) in the findings panel; clearing the boxes and choosing None clears them', async()=>{
+  const id=V1.E('CUR.baseline.segments[0].id'); const on=rulesInPanel(V1);
+  setCheck(V1,'l-'+id+'-sharesFacilitiesWithForeign',false); const still=rulesInPanel(V1).includes('ORG-03'); setCheck(V1,'l-'+id+'-sharesNetworksWithForeign',false); const off3=!rulesInPanel(V1).includes('ORG-03');
+  V1.typeIn('l-'+id+'-separation','None'); const off2=!rulesInPanel(V1).includes('ORG-02'); V1.typeIn('l-'+id+'-separation','Organizational'); const back=rulesInPanel(V1).includes('ORG-02');
+  return (on.includes('ORG-02')&&on.includes('ORG-03')&&still&&off3&&off2&&back)||{on,still,off3,off2,back}; });
+await ta('L6: a second segment can be added and removed through the button; exactly that row goes', async()=>{
+  clickAdd(V1,'L6','segments'); const [a,b]=V1.J('CUR.baseline.segments.map(function(x){return x.id;})'); V1.typeIn('l-'+b+'-name','Second Unit');
+  V1.D.querySelector('#row-'+b+' [data-act="rmrow"]').click();
+  return (JSON.stringify(V1.J('CUR.baseline.segments.map(function(x){return x.id;})'))===JSON.stringify([a])&&!V1.D.getElementById('row-'+b)&&!!V1.D.getElementById('row-'+a))||'wrong rows'; });
+await ta('L7: Add foreign debt adds a row with every control; the controls edit the record; Q5-D3, Q6-D1, Q4-D5 and Q1-03 follow the figures', async()=>{
+  V1.byId('step-L7').click(); clickAdd(V1,'L7','debts'); const id=V1.E('CUR.baseline.debts[0].id'); const fields=V1.J('LISTS.debts.fields.map(function(f){return f.k;})'); const miss=fields.filter(k=>!V1.D.getElementById('l-'+id+'-'+k));
+  V1.typeIn('l-'+id+'-creditor','Delta Sample Bank'); V1.typeIn('l-'+id+'-country','Freedonia'); V1.typeIn('l-'+id+'-kind','Financial institution'); V1.typeIn('l-'+id+'-role','Guarantor'); V1.typeIn('l-'+id+'-amount','250000'); V1.typeIn('l-'+id+'-collateral','None');
+  const before=rulesInPanel(V1); setCheck(V1,'l-'+id+'-convertible',true); V1.typeIn('l-'+id+'-conversionPct','5'); setCheck(V1,'l-'+id+'-controlCovenant',true); setCheck(V1,'l-'+id+'-inDefault',true); setCheck(V1,'l-'+id+'-pledgedEquity',true);
+  const g=V1.J('CUR.baseline.debts[0]'); const r=rulesInPanel(V1);
+  return (!miss.length&&fields.length>=14&&g.creditor==='Delta Sample Bank'&&g.role==='Guarantor'&&g.amount==='250000'&&g.convertible===true&&g.conversionPct==='5'&&g.controlCovenant===true&&g.inDefault===true&&g.pledgedEquity===true
+    &&before.includes('Q5-D3')&&before.includes('Q6-D1')&&!before.includes('Q4-D5')&&r.includes('Q4-D5')&&r.includes('Q1-03'))||{miss,g,before,r}; });
+await ta('L7: a U.S. lender flagged as owned or controlled by a foreign person counts as foreign: Q6-D2 appears and DATA-04\'s first clause stops; it still needs the controller\'s country', async()=>{
+  const id=V1.E('CUR.baseline.debts[0].id'); V1.typeIn('l-'+id+'-country','United States'); const us=dataRules(V1,'DATA-04');
+  setCheck(V1,'l-'+id+'-lenderForeignControlledUS',true); const flagged=dataRules(V1,'DATA-04'); const q6=rulesInPanel(V1).includes('Q6-D2');
+  V1.typeIn('l-'+id+'-controllerCountry','Ruritania'); const done=dataRules(V1,'DATA-04'); V1.typeIn('l-'+id+'-country','Freedonia');
+  return (JSON.stringify(us)==='["DATA-04|baseline.debts:'+id+':us"]'&&JSON.stringify(flagged)==='["DATA-04|baseline.debts:'+id+':cc"]'&&q6&&!done.length)||{us,flagged,q6,done}; });
+await ta('L7: the confirmation box sets baseline.complete.L7 and writes an audit entry', async()=>{
+  const off=!V1.byId('complete-L7').checked; setCheck(V1,'complete-L7',true); return (off&&V1.E('CUR.baseline.complete.L7')===true&&JSON.stringify(auditConfirms(V1))==='["L7"]')||auditConfirms(V1); });
+await ta('L8: the fiscal-year and overall-share fields are on the L8 step; Q7-01 is two findings until both are entered, then clears', async()=>{
+  V1.byId('step-L8').click(); const inL8=!!V1.D.querySelector('#leverL8 #f-baseline-revenue-fiscalYear')&&!!V1.D.querySelector('#leverL8 #f-baseline-revenue-totalForeignPct');
+  const n0=V1.J('validate(CUR).filter(function(f){return f.rule==="Q7-01";}).length'); V1.typeIn('f-baseline-revenue-fiscalYear','2025'); const n1=V1.J('validate(CUR).filter(function(f){return f.rule==="Q7-01";}).length');
+  V1.typeIn('f-baseline-revenue-totalForeignPct','8'); const n2=V1.J('validate(CUR).filter(function(f){return f.rule==="Q7-01";}).length'); const gone=!rulesInPanel(V1).includes('Q7-01');
+  return (inL8&&n0===2&&n1===1&&n2===0&&gone&&V1.E('CUR.baseline.revenue.fiscalYear')==='2025'&&V1.E('CUR.baseline.revenue.totalForeignPct')==='8')||{inL8,n0,n1,n2}; });
+await ta('L8: Add foreign source stores the row under baseline.revenue.sources; Q5-D4 and Q7-D1 (6 is 5 or more) appear; a source above the overall share raises Q7-03', async()=>{
+  clickAdd(V1,'L8','revenue.sources'); const id=V1.E('CUR.baseline.revenue.sources[0].id'); const fields=V1.J('LISTS["revenue.sources"].fields.map(function(f){return f.k;})'); const miss=fields.filter(k=>!V1.D.getElementById('l-'+id+'-'+k));
+  V1.typeIn('l-'+id+'-name','Eastern Sample Buyer'); V1.typeIn('l-'+id+'-country','Ruritania'); V1.typeIn('l-'+id+'-nature','Resale of fictional products'); V1.typeIn('l-'+id+'-pct','4.99'); const low=rulesInPanel(V1);
+  V1.typeIn('l-'+id+'-pct','6'); const hi=rulesInPanel(V1); V1.typeIn('f-baseline-revenue-totalForeignPct','5'); const q703=rulesInPanel(V1).includes('Q7-03'); V1.typeIn('f-baseline-revenue-totalForeignPct','8'); const q703off=!rulesInPanel(V1).includes('Q7-03');
+  return (!miss.length&&V1.E('CUR.baseline.revenue.sources.length')===1&&V1.E('CUR.baseline.revenue.sources[0].pct')==='6'&&low.includes('Q5-D4')&&!low.includes('Q7-D1')&&hi.includes('Q7-D1')&&q703&&q703off&&V1.J('Array.isArray(CUR.baseline["revenue.sources"])')===false)||{miss,low,hi,q703,q703off}; });
+await ta('L8: the confirmation box sets baseline.complete.L8 with an audit entry', async()=>{ setCheck(V1,'complete-L8',true); return (V1.E('CUR.baseline.complete.L8')===true&&JSON.stringify(auditConfirms(V1))==='["L7","L8"]')||auditConfirms(V1); });
+await ta('L9: Add arrangement adds a row with every control; Q5-D1 appears; the controls edit the record; the confirmation box works', async()=>{
+  V1.byId('step-L9').click(); clickAdd(V1,'L9','arrangements'); const id=V1.E('CUR.baseline.arrangements[0].id'); const fields=V1.J('LISTS.arrangements.fields.map(function(f){return f.k;})'); const miss=fields.filter(k=>!V1.D.getElementById('l-'+id+'-'+k));
+  V1.typeIn('l-'+id+'-party','Echo Fictional Partners'); V1.typeIn('l-'+id+'-country','Freedonia'); V1.typeIn('l-'+id+'-kind','Side letter'); V1.typeIn('l-'+id+'-form','Oral'); V1.typeIn('l-'+id+'-pctIncome','2'); V1.typeIn('l-'+id+'-tech','Fictional licensing'); setCheck(V1,'l-'+id+'-sensitive',true); setCheck(V1,'l-'+id+'-exportCtl',true);
+  setCheck(V1,'complete-L9',true); const g=V1.J('CUR.baseline.arrangements[0]');
+  return (!miss.length&&fields.length>=14&&g.party==='Echo Fictional Partners'&&g.kind==='Side letter'&&g.form==='Oral'&&g.sensitive===true&&g.exportCtl===true&&rulesInPanel(V1).includes('Q5-D1')&&V1.E('CUR.baseline.complete.L9')===true&&JSON.stringify(auditConfirms(V1))==='["L7","L8","L9"]')||{miss,g}; });
+await ta('Other factors: Add other factor adds a row; Q9-D1 appears with the party; the confirmation box works', async()=>{
+  V1.byId('step-OTHER').click(); clickAdd(V1,'OTHER','otherFactors'); const id=V1.E('CUR.baseline.otherFactors[0].id'); const fields=V1.J('LISTS.otherFactors.fields.map(function(f){return f.k;})'); const miss=fields.filter(k=>!V1.D.getElementById('l-'+id+'-'+k));
+  V1.typeIn('l-'+id+'-description','A fictional informal influence'); V1.typeIn('l-'+id+'-party','Foxtrot Sample Co'); V1.typeIn('l-'+id+'-country','Ruritania'); setCheck(V1,'complete-OTHER',true);
+  const f=V1.J('validate(CUR).filter(function(x){return x.rule==="Q9-D1";})');
+  return (!miss.length&&f.length===1&&/Foxtrot Sample Co/.test(f[0].msg)&&rulesInPanel(V1).includes('Q9-D1')&&V1.E('CUR.baseline.complete.OTHER')===true&&JSON.stringify(auditConfirms(V1))==='["L7","L8","L9","OTHER"]')||{miss,f}; });
+await ta('the evaluation page now shows Q4 Yes (covenant), Q5 Yes, Q6 Yes, Q7a Yes (6), Q7b No (8), Q9 Yes, and the unconfirmed L1, L2, L3, L5 items Undetermined', async()=>{
+  V1.byId('step-eval').click(); const a=ITEM_LIST.map(k=>ansOnPage(V1,k)); const txt=k=>V1.D.querySelector('#evalTable tr[data-item="'+k+'"]').textContent;
+  return (JSON.stringify(a)==='["undetermined","undetermined","undetermined","yes","yes","yes","yes","no","undetermined","yes"]'&&/Q6-D1/.test(txt('6'))&&/Q7-D1/.test(txt('7a'))&&/Q9-D1/.test(txt('9'))&&/Q5-D1/.test(txt('5'))&&/Eastern Sample Buyer/.test(txt('7a')))||a; });
+await ta('unticking L8 on the page makes Q7b Undetermined (nothing makes it Yes) and keeps Q7a Yes; unticking OTHER makes nothing change for Q9 (Yes wins)', async()=>{
+  V1.byId('step-L8').click(); setCheck(V1,'complete-L8',false); V1.byId('step-OTHER').click(); setCheck(V1,'complete-OTHER',false); V1.byId('step-eval').click();
+  const a=['7a','7b','9'].map(k=>ansOnPage(V1,k)); const cause=/L8 Foreign revenue share is not confirmed complete/.test(V1.D.querySelector('#evalTable tr[data-item="7b"]').textContent);
+  V1.byId('step-L8').click(); setCheck(V1,'complete-L8',true); V1.byId('step-OTHER').click(); setCheck(V1,'complete-OTHER',true); return (JSON.stringify(a)==='["yes","undetermined","yes"]'&&cause)||a; });
+await ta('the evaluation page shows the findings: Q7-01 and LEV rules are Errors on the page while L1, L2, L3 and L5 are unconfirmed', async()=>{
+  V1.byId('step-eval').click(); const r=[...V1.D.querySelectorAll('#evalView .find.error')].map(e=>e.dataset.rule); return (r.includes('LEV-01')&&r.includes('LEV-02')&&!r.includes('Q7-01'))||r; });
+await ta('flushSave, reload: segments, debts, revenue, arrangements, other factors and the four confirmations persist; the controls show them and L6 still has no box', async()=>{
+  await V1.E('flushSave()'); V1.close();
+  const R=await openPage(IDF); R.cards().find(c=>c.dataset.id===idFive).querySelector('[data-act="open"]').click(); await waitFor(()=>R.E('CUR')&&R.E('CUR.id')===idFive&&R.D.getElementById('leverL9'),'the record to open');
+  const sg=R.J('CUR.baseline.segments[0]'), d=R.J('CUR.baseline.debts[0]'), s=R.J('CUR.baseline.revenue.sources[0]'), a=R.J('CUR.baseline.arrangements[0]'), o=R.J('CUR.baseline.otherFactors[0]'), cm=R.J('CUR.baseline.complete');
+  const v=id=>R.byId(id).value, c=id=>R.byId(id).checked;
+  const ctl=v('l-'+sg.id+'-name')==='Test Division'&&v('l-'+sg.id+'-separation')==='Organizational'&&c('l-'+sg.id+'-cleared')&&!c('l-'+sg.id+'-sharesFacilitiesWithForeign')
+    &&v('l-'+d.id+'-creditor')==='Delta Sample Bank'&&v('l-'+d.id+'-role')==='Guarantor'&&c('l-'+d.id+'-controlCovenant')&&c('l-'+d.id+'-lenderForeignControlledUS')&&v('l-'+d.id+'-controllerCountry')==='Ruritania'&&v('l-'+d.id+'-conversionPct')==='5'
+    &&v('l-'+s.id+'-name')==='Eastern Sample Buyer'&&v('l-'+s.id+'-pct')==='6'&&v('f-baseline-revenue-fiscalYear')==='2025'&&v('f-baseline-revenue-totalForeignPct')==='8'
+    &&v('l-'+a.id+'-kind')==='Side letter'&&v('l-'+a.id+'-form')==='Oral'&&c('l-'+a.id+'-sensitive')&&v('l-'+o.id+'-description')==='A fictional informal influence'
+    &&c('complete-L7')&&c('complete-L8')&&c('complete-L9')&&c('complete-OTHER')&&!R.D.getElementById('complete-L6');
+  R.byId('step-eval').click(); const ans=ITEM_LIST.map(k=>ansOnPage(R,k)); R.close();
+  return (ctl&&cm.L7===true&&cm.L8===true&&cm.L9===true&&cm.OTHER===true&&cm.L1===false&&JSON.stringify(ans)==='["undetermined","undetermined","undetermined","yes","yes","yes","yes","no","undetermined","yes"]')||{ctl,cm,ans}; });
+
+H('L6 to L9 and Other factors: hostile text renders as text, prototype keys are refused');
+await ta('markup typed into segment, debt, revenue source, arrangement and other-factor fields becomes text in the tables, the findings panel and the evaluation, survives re-render, and runs no script', async()=>{
+  const S=await openPage(newIdb()); await createEntityViaUi(S,'Hostile Five Corp');
+  S.byId('step-L6').click(); clickAdd(S,'L6','segments'); const sg=S.E('CUR.baseline.segments[0].id'); S.typeIn('l-'+sg+'-name',HOSTILE); S.typeIn('l-'+sg+'-cage',HOSTILE); S.typeIn('l-'+sg+'-separation','Physical'); setCheck(S,'l-'+sg+'-sharesNetworksWithForeign',true);
+  S.byId('step-L7').click(); clickAdd(S,'L7','debts'); const d=S.E('CUR.baseline.debts[0].id'); S.typeIn('l-'+d+'-creditor',HOSTILE); S.typeIn('l-'+d+'-country','Freedonia'); S.typeIn('l-'+d+'-collateral',HOSTILE);
+  S.byId('step-L8').click(); clickAdd(S,'L8','revenue.sources'); const s=S.E('CUR.baseline.revenue.sources[0].id'); S.typeIn('l-'+s+'-name',HOSTILE); S.typeIn('l-'+s+'-nature',HOSTILE); S.typeIn('l-'+s+'-country','Ruritania'); S.typeIn('l-'+s+'-pct','6'); S.typeIn('f-baseline-revenue-fiscalYear',HOSTILE); S.typeIn('f-baseline-revenue-totalForeignPct','8');
+  S.byId('step-L9').click(); clickAdd(S,'L9','arrangements'); const a=S.E('CUR.baseline.arrangements[0].id'); S.typeIn('l-'+a+'-party',HOSTILE); S.typeIn('l-'+a+'-tech',HOSTILE); S.typeIn('l-'+a+'-usgDetail',HOSTILE); S.typeIn('l-'+a+'-country','Freedonia');
+  S.byId('step-OTHER').click(); clickAdd(S,'OTHER','otherFactors'); const o=S.E('CUR.baseline.otherFactors[0].id'); S.typeIn('l-'+o+'-description',HOSTILE); S.typeIn('l-'+o+'-party',HOSTILE); S.typeIn('l-'+o+'-country','Ruritania');
+  S.byId('step-L6').click(); clickAdd(S,'L6','segments'); /* a re-render writes the tables again from the record */ S.byId('step-eval').click();
+  const scope=['leverL6','leverL7','leverL8','leverL9','leverOTHER','findPanel','evalView'].map(id=>S.byId(id)); const els=scope.reduce((n,e)=>n+e.querySelectorAll('img,script,svg,iframe').length,0);
+  const inputOk=S.byId('l-'+sg+'-name').value===HOSTILE&&S.byId('l-'+d+'-creditor').value===HOSTILE&&S.byId('l-'+s+'-name').value===HOSTILE&&S.byId('l-'+a+'-party').value===HOSTILE&&S.byId('l-'+o+'-description').value===HOSTILE&&S.byId('f-baseline-revenue-fiscalYear').value===HOSTILE;
+  const panelTxt=S.byId('findPanel').textContent.includes('<img src=x'); const evTxt=S.byId('evalView').textContent.includes('<img src=x');
+  const pwn=S.w.__pwn; const stored=S.E('CUR.baseline.debts[0].creditor')===HOSTILE&&S.E('CUR.baseline.otherFactors[0].party')===HOSTILE; S.close();
+  return (els===0&&inputOk&&panelTxt&&evTxt&&pwn===undefined&&stored)||{els,inputOk,panelTxt,evTxt,pwn,stored}; });
+await ta('hostile text in the S5 tables survives a save and a reload as the same characters, and the reloaded page has no injected element', async()=>{
+  const I=newIdb(); const S=await openPage(I); const id=await createEntityViaUi(S,'Hostile Five Reload'); S.byId('step-L9').click(); clickAdd(S,'L9','arrangements'); const a=S.E('CUR.baseline.arrangements[0].id'); S.typeIn('l-'+a+'-party',HOSTILE);
+  S.byId('step-OTHER').click(); clickAdd(S,'OTHER','otherFactors'); const o=S.E('CUR.baseline.otherFactors[0].id'); S.typeIn('l-'+o+'-description',HOSTILE); await S.E('flushSave()'); S.close();
+  const R=await openPage(I); R.cards().find(c=>c.dataset.id===id).querySelector('[data-act="open"]').click(); await waitFor(()=>R.E('CUR')&&R.E('CUR.id')===id,'reopen');
+  const v=R.byId('l-'+a+'-party').value, w=R.byId('l-'+o+'-description').value; const n=R.D.querySelectorAll('#leverL9 img,#leverOTHER img,#leverL9 script,#leverOTHER script').length; R.close(); return (v===HOSTILE&&w===HOSTILE&&n===0)||{v,w,n}; });
+await ta('a row control, an add or remove button and a confirmation box carrying a prototype key as list, field or area name write nothing', async()=>{
+  const S=await openPage(newIdb()); await createEntityViaUi(S,'Proto Five Corp'); S.byId('step-L7').click(); clickAdd(S,'L7','debts'); const d=S.E('CUR.baseline.debts[0].id'); const el=S.byId('l-'+d+'-creditor');
+  ['__proto__','constructor','toString','bogusField'].forEach(n=>{ el.dataset.field=n; el.value='x'; S.fire(el,'input'); }); el.dataset.field='creditor';
+  ['__proto__','constructor','toString'].forEach(n=>{ el.dataset.list=n; el.value='y'; S.fire(el,'input'); }); el.dataset.list='debts';
+  const btn=S.D.createElement('button'); btn.type='button'; S.byId('leverL7').appendChild(btn);
+  ['__proto__','constructor','toString'].forEach(n=>{ btn.dataset.act='addrow'; btn.dataset.list=n; btn.click(); btn.dataset.act='rmrow'; btn.dataset.row=d; btn.click(); });
+  const cb=S.D.createElement('input'); cb.type='checkbox'; S.byId('leverL7').appendChild(cb); const n0=S.E('CUR.audit.length');
+  ['__proto__','constructor','toString','L6'].forEach(n=>{ cb.dataset.complete=n; cb.checked=true; S.fire(cb,'change'); });
+  const r=S.J('{pol:({}).polluted,keys:Object.keys(CUR.baseline.debts[0]).filter(function(k){return ["__proto__","constructor","toString","bogusField"].indexOf(k)>=0;}),n:CUR.baseline.debts.length,cname:CUR.baseline.debts[0].creditor,complete:Object.keys(CUR.baseline.complete),audit:CUR.audit.length}');
+  S.close(); return (r.pol===undefined&&!r.keys.length&&r.n===1&&r.cname===''&&JSON.stringify(r.complete)==='["L1","L2","L3","L5","L7","L8","L9","OTHER"]'&&r.audit===n0)||{r,n0}; });
 /* ═══════════════ T12. Storage round trip (backup and restore: see TODO) ═══════════════ */
 H('T12. Storage: IndexedDB round trip and reload');
 const IDB=newIdb();   // one fake IndexedDB shared by every window below = "the same browser profile"
