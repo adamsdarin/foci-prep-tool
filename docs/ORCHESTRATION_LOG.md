@@ -16,3 +16,7 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-12 | S1 skeleton: app, CSP, disclaimer, dashboard, storage, build_release.py | implementer | sonnet | done, about 103k tokens | none |
 | 2026-12-12 | S1 tests: harness, T1, T12 round trip (35 pass) | test-writer | sonnet | done | none |
 | 2026-12-12 | S1 verify and commit | mechanic | haiku | done | none |
+| 2026-12-12 | S2 rule framework, entity profile, ENT and DATA rules, statements, catalog generator | implementer | sonnet | done, about 100k tokens | none |
+| 2026-12-12 | S2 fix: ENT-04 scope narrowed to subsidiaries and segments; catalog plural | implementer | sonnet | done (same agent, resumed) | none |
+| 2026-12-12 | S2 tests: T2 with rules.md sync, T3 for ENT and DATA, reviewed warnings, T8 About (146 pass) | test-writer | sonnet | done | none |
+| 2026-12-12 | S2 verify and commit | mechanic | haiku | done | none |

@@ -139,6 +139,274 @@ t('storage is the real IndexedDB path, not the fallback', ()=>P1.E('DB.ls')===fa
 t('the page made no network call while loading', ()=>NET_CALLS.length===0||NET_CALLS.slice());
 P1.close();
 
+/* ═══════════════ T2. Rule table ═══════════════ */
+/* One list to extend per slice: the rule families present in this build. Every
+   row of docs/design/rules.md in these families must be in the build, and the
+   build must have no family outside the list. */
+const EXPECTED_FAMILIES=['ENT','DATA'];
+const SEV_MAP={Error:'error',Warning:'warn',Note:'info'};
+function parseRulesMd(){
+  const md=fs.readFileSync(path.join(HERE,'..','docs','design','rules.md'),'utf8'); const rows=[];
+  md.split(/\r?\n/).forEach(l=>{ const m=l.match(/^\|\s*([A-Z0-9]+-[A-Z0-9]+)\s*\|\s*(Error|Warning|Note)\s*\|/); if(m) rows.push({id:m[1],sev:SEV_MAP[m[2]]}); });
+  return rows;
+}
+const famOf=id=>id.split('-')[0];
+
+H('T2. Rule table');
+const PR=await openPage(newIdb());
+const RT=PR.J('RULES.map(function(r){return {id:r.id,sev:r.sev,area:r.area,title:r.title,why:r.why,ref:r.ref,hasCheck:typeof r.check==="function"};})');
+t('the build has rules', ()=>RT.length>0||RT.length);
+t('rule IDs are unique', ()=>{ const d=RT.map(r=>r.id).filter((x,i,a)=>a.indexOf(x)!==i); return !d.length||d; });
+t('every rule has a severity, area, title, why, reference and a check function', ()=>{
+  const bad=RT.filter(r=>!['error','warn','info'].includes(r.sev)||![r.area,r.title,r.why,r.ref].every(s=>typeof s==='string'&&s.trim().length>0)||!r.hasCheck).map(r=>r.id); return !bad.length||bad; });
+t('no rule throws on blankRecord()', ()=>{
+  const res=PR.J('RULES.map(function(ru){ try{ ru.check(blankRecord()); return null; }catch(e){ return ru.id+": "+e.message; } }).filter(Boolean)');
+  const ex=PR.J('validate(blankRecord()).filter(function(f){ return /\\|exception$/.test(f.key); }).map(function(f){return f.rule+": "+f.msg;})');
+  return (!res.length&&!ex.length)||{res,ex}; });
+t('a blank record is validated without error (findings come back as a list)', ()=>PR.J('Array.isArray(validate(blankRecord()))')===true);
+t('families present in the build equal the expected list', ()=>{ const have=[...new Set(RT.map(r=>famOf(r.id)))].sort(); const want=EXPECTED_FAMILIES.slice().sort(); return JSON.stringify(have)===JSON.stringify(want)||{have,want}; });
+const MD=parseRulesMd();
+t('docs/design/rules.md was parsed (rows found, IDs unique)', ()=>{ const d=MD.map(r=>r.id).filter((x,i,a)=>a.indexOf(x)!==i); return MD.length>20&&!d.length||{rows:MD.length,dup:d}; });
+t('every built rule exists in rules.md with the same severity', ()=>{
+  const bad=RT.filter(r=>{ const m=MD.find(x=>x.id===r.id); return !m||m.sev!==r.sev; }).map(r=>({id:r.id,built:r.sev,md:(MD.find(x=>x.id===r.id)||{}).sev})); return !bad.length||bad; });
+t('every rules.md row in the expected families is in the build', ()=>{
+  const miss=MD.filter(r=>EXPECTED_FAMILIES.includes(famOf(r.id))&&!RT.some(b=>b.id===r.id)).map(r=>r.id); return !miss.length||miss; });
+t('the generated rule catalog matches the build (make_rule_catalog.py --check exits 0)', ()=>{
+  const cp=require('child_process'); const script=path.join(HERE,'make_rule_catalog.py'); let r=null;
+  for(const py of ['python','python3','py']){ r=cp.spawnSync(py,[script,'--check'],{encoding:'utf8',cwd:path.join(HERE,'..')}); if(!r.error) break; }
+  return (r&&!r.error&&r.status===0)||{status:r&&r.status,err:r&&r.error&&String(r.error),out:r&&(r.stdout+r.stderr).slice(-600)}; });
+
+/* ═══════════════ T3. Every rule: one firing case and one clean case ═══════════════ */
+/* Fictitious entity. The clean fixture passes every Error rule and fires no rule at all;
+   each positive case below changes one thing from it. */
+const CLEAN={id:'fixture-clean',
+  entity:{legalName:'Harbor Test Systems LLC',cage:'1ABC2',orgType:'Corporation',clearance:'cleared',highestCleared:true,lastSf328Date:'2025-06-30'},
+  baseline:{asOf:'2026-01-15',
+    owners:[{id:'o1',name:'Alpine Fictional Holdings',country:'Ruritania',pctEquity:'40',pctVoting:'40%',pctOnExercise:'0'},
+            {id:'o2',name:'Birch Sample Fund',country:'Freedonia',pctEquity:'30',pctVoting:'30'}],
+    rights:[{id:'rt1',holder:'Alpine Fictional Holdings',country:'Ruritania'}],
+    people:[{id:'p1',name:'Pat Example',citizenship:'US'}],
+    parents:[{id:'pa1',name:'Northwind Fictional Parent',country:'Ruritania',pctOfEntity:'20'}],
+    affiliates:[{id:'af1',name:'Cedar Test Ltd',country:'Freedonia',pctOwned:'12.5',relation:'Subsidiary',cleared:false}],
+    segments:[{id:'sg1',name:'Test Division',cleared:false}],
+    debts:[{id:'d1',creditor:'Delta Sample Bank',country:'Freedonia',conversionPct:'0'}],
+    revenue:{fiscalYear:'2025',totalForeignPct:'8',sources:[{id:'rs1',name:'Eastern Sample Buyer',country:'Ruritania',pct:'3'}]},
+    arrangements:[{id:'ar1',party:'Echo Fictional Partners',country:'Freedonia',pctIncome:'2'}],
+    otherFactors:[{id:'of1',party:'Foxtrot Sample Co',country:'Ruritania'}]},
+  scenarios:[{id:'sc1',name:'Earlier change',adoption:{date:'2020-01-01'}}]};
+const fx=m=>{ const c=JSON.parse(JSON.stringify(CLEAN)); if(m) m(c); return c; };
+const findings=rec=>PR.J('validate(normalizeRecord('+JSON.stringify(rec)+'))');
+const fired=rec=>[...new Set(findings(rec).map(f=>f.rule))];
+const errsOf=rec=>[...new Set(findings(rec).filter(f=>f.sev==='error').map(f=>f.rule))];
+
+H('T3. ENT and DATA rules');
+t('the clean fixture has zero Error findings and fires no rule', ()=>{ const f=findings(fx()); return !f.length||f.map(x=>x.rule+': '+x.msg); });
+/* A positive case must fire its rule, and for Error rules no other Error rule: one change, one finding. */
+function pos(id,label,mutate,minCount){
+  t(id+' fires: '+label, ()=>{ const f=findings(fx(mutate)); const mine=f.filter(x=>x.rule===id);
+    if(!mine.length) return 'did not fire; fired: '+JSON.stringify([...new Set(f.map(x=>x.rule))]);
+    if(minCount&&mine.length<minCount) return 'expected at least '+minCount+' findings, got '+mine.length;
+    const sev=PR.J('RULES.find(function(r){return r.id===' +JSON.stringify(id)+ '}).sev');
+    if(!mine.every(x=>x.sev===sev)) return 'finding severity differs from the rule';
+    const other=[...new Set(f.filter(x=>x.sev==='error'&&x.rule!==id).map(x=>x.rule))]; return !other.length||'other Error rules fired: '+other.join(','); }); }
+function neg(id,label,mutate){ t(id+' does not fire: '+label, ()=>{ const f=fired(fx(mutate)); return !f.includes(id)||'fired'; }); }
+
+/* ENT */
+pos('ENT-01','legal name blank',c=>{ c.entity.legalName=''; });
+pos('ENT-01','legal name only spaces',c=>{ c.entity.legalName='   '; });
+neg('ENT-01','a legal name is entered (clean fixture)');
+pos('ENT-02','clearance status not chosen',c=>{ c.entity.clearance=''; });
+neg('ENT-02','uncleared is a chosen status',c=>{ c.entity.clearance='uncleared'; });
+neg('ENT-02','cleared is a chosen status (clean fixture)');
+pos('ENT-03','organization type blank',c=>{ c.entity.orgType=''; });
+neg('ENT-03','an organization type is chosen (clean fixture)');
+t('ENT-03 is a warning, not an error: a blank type adds no Error finding', ()=>errsOf(fx(c=>{ c.entity.orgType=''; })).length===0||'error raised');
+pos('ENT-04','highest cleared entity with a cleared subsidiary',c=>{ c.baseline.affiliates[0].cleared=true; });
+pos('ENT-04','highest cleared entity with a cleared segment',c=>{ c.baseline.segments[0].cleared=true; });
+neg('ENT-04','the subsidiary and segment are not cleared (clean fixture)');
+neg('ENT-04','a cleared affiliate that is not a subsidiary (Sister company)',c=>{ c.baseline.affiliates[0].relation='Sister company'; c.baseline.affiliates[0].cleared=true; });
+neg('ENT-04','a cleared joint-venture affiliate',c=>{ c.baseline.affiliates[0].relation='Joint venture'; c.baseline.affiliates[0].cleared=true; });
+neg('ENT-04','a cleared subsidiary but not marked the highest cleared entity',c=>{ c.entity.highestCleared=false; c.baseline.affiliates[0].cleared=true; });
+neg('ENT-04','an uncleared entity with a cleared subsidiary',c=>{ c.entity.clearance='uncleared'; c.baseline.affiliates[0].cleared=true; });
+neg('ENT-04','a cleared parent only (parents are not beneath the entity)',c=>{ c.baseline.parents[0].cleared=true; });
+t('ENT-04 is a note: it adds no error and no open warning', ()=>{ const f=findings(fx(c=>{ c.baseline.affiliates[0].cleared=true; })); return f.length===1&&f[0].sev==='info'||f.map(x=>x.rule); });
+
+/* DATA-01 */
+pos('DATA-01','an owner percentage that is not a number',c=>{ c.baseline.owners[0].pctEquity='lots'; });
+pos('DATA-01','an owner percentage over 100',c=>{ c.baseline.owners[1].pctClassMax='100.5'; });
+pos('DATA-01','a negative percentage',c=>{ c.baseline.owners[0].pctClassMax='-1'; });
+pos('DATA-01','a parent percentage over 100',c=>{ c.baseline.parents[0].name='Alpine Fictional Holdings'; c.baseline.parents[0].pctOfEntity='150'; });
+pos('DATA-01','an affiliate percentage not a number',c=>{ c.baseline.affiliates[0].pctOwned='n/a'; });
+pos('DATA-01','a revenue source percentage over 100',c=>{ c.baseline.revenue.sources[0].pct='101'; });
+pos('DATA-01','the overall foreign revenue share not a number',c=>{ c.baseline.revenue.totalForeignPct='some'; });
+pos('DATA-01','the overall foreign revenue share over 100',c=>{ c.baseline.revenue.totalForeignPct='120'; });
+pos('DATA-01','an arrangement income percentage over 100',c=>{ c.baseline.arrangements[0].pctIncome='500'; });
+pos('DATA-01','a convertible debt percentage below 0',c=>{ c.baseline.debts[0].conversionPct='-5'; });
+neg('DATA-01','every percentage is a number from 0 to 100 (clean fixture)');
+neg('DATA-01','the boundaries 0 and 100 themselves',c=>{ c.baseline.owners[0].pctEquity='0'; c.baseline.owners[0].pctVoting='0'; c.baseline.parents[0].pctOfEntity='100'; c.baseline.revenue.totalForeignPct='100'; c.baseline.revenue.sources[0].pct='100'; });
+neg('DATA-01','a blank percentage is not an invalid one',c=>{ c.baseline.owners[0].pctEquity=''; });
+neg('DATA-01','percent signs and commas are read ("25%", "1,0")',c=>{ c.baseline.owners[0].pctEquity='25%'; c.baseline.affiliates[0].pctOwned='1,0'; });
+
+/* DATA-02 */
+pos('DATA-02','the last SF 328 date is not a real date',c=>{ c.entity.lastSf328Date='2025-02-30'; });
+pos('DATA-02','the baseline "as of" date is malformed',c=>{ c.baseline.asOf='15/01/2026'; });
+pos('DATA-02','an adoption date in the future',c=>{ c.scenarios[0].adoption.date='2999-12-31'; });
+pos('DATA-02','an adoption date that is not a real date',c=>{ c.scenarios[0].adoption.date='2026-13-01'; });
+neg('DATA-02','real dates and a past adoption date (clean fixture)');
+neg('DATA-02','the dates are blank',c=>{ c.entity.lastSf328Date=''; c.baseline.asOf=''; c.scenarios[0].adoption.date=''; });
+t('DATA-02 does not fire when the adoption date is today (not after today)', ()=>{ const today=PR.E('todayIso()'); return !fired(fx(c=>{ c.scenarios[0].adoption.date=today; })).includes('DATA-02')||today; });
+t('DATA-02 fires on the day after today', ()=>{ const d=new Date(PR.E('todayIso()')+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+1); const tom=d.toISOString().slice(0,10);
+  return fired(fx(c=>{ c.scenarios[0].adoption.date=tom; })).includes('DATA-02')||tom; });
+
+/* DATA-03 */
+pos('DATA-03','foreign equity across owners totals over 100',c=>{ c.baseline.owners[1].pctEquity='70'; });
+pos('DATA-03','foreign voting across owners totals over 100',c=>{ c.baseline.owners[1].pctVoting='70'; });
+pos('DATA-03','owner voting plus a foreign parent exceeds 100',c=>{ c.baseline.parents[0].pctOfEntity='40'; c.baseline.owners[0].pctVoting='50'; c.baseline.owners[1].pctVoting='30'; });
+neg('DATA-03','totals of 70% equity and 90% voting (clean fixture)');
+neg('DATA-03','totals of exactly 100',c=>{ c.baseline.owners[1].pctEquity='60'; c.baseline.owners[1].pctVoting='60'; c.baseline.parents[0].pctOfEntity='0'; });
+neg('DATA-03','a parent with the same name as an owner is one holder, not counted twice',c=>{ c.baseline.parents[0].name='  alpine FICTIONAL holdings '; c.baseline.parents[0].pctOfEntity='60'; });
+neg('DATA-03','a U.S. parent is not a foreign holder',c=>{ c.baseline.parents[0].country='United States'; c.baseline.parents[0].pctOfEntity='90'; });
+neg('DATA-03','a parent with no country is left to DATA-05, not counted here',c=>{ c.baseline.parents[0].country=''; c.baseline.parents[0].pctOfEntity='90'; });
+t('DATA-03: a foreign-controlled U.S. parent does count', ()=>fired(fx(c=>{ c.baseline.parents[0].country='United States'; c.baseline.parents[0].foreignControlled=true; c.baseline.parents[0].controllerCountry='Ruritania'; c.baseline.parents[0].pctOfEntity='90'; })).includes('DATA-03')||'did not fire');
+
+/* DATA-04 */
+pos('DATA-04','an owner with a U.S. country and not foreign-controlled',c=>{ c.baseline.owners[0].country='United States'; });
+pos('DATA-04','a debt creditor with a U.S. country',c=>{ c.baseline.debts[0].country='US'; });
+pos('DATA-04','an arrangement party with a U.S. country',c=>{ c.baseline.arrangements[0].country='USA'; });
+pos('DATA-04','a revenue source with a U.S. country',c=>{ c.baseline.revenue.sources[0].country='United States'; });
+pos('DATA-04','a right holder with a U.S. country',c=>{ c.baseline.rights[0].country='United States'; });
+pos('DATA-04','an other-factor party with a U.S. country',c=>{ c.baseline.otherFactors[0].country='United States'; });
+pos('DATA-04','an owner marked foreign-controlled with no controller country',c=>{ c.baseline.owners[0].foreignControlled=true; c.baseline.owners[0].controllerCountry=''; });
+pos('DATA-04','an affiliate marked foreign-controlled with no controller country',c=>{ c.baseline.affiliates[0].foreignControlled=true; });
+pos('DATA-04','a parent marked foreign-controlled with no controller country',c=>{ c.baseline.parents[0].foreignControlled=true; });
+neg('DATA-04','every row is foreign and none is marked foreign-controlled (clean fixture)');
+neg('DATA-04','a U.S. owner that is foreign-controlled and names the controller country',c=>{ c.baseline.owners[0].country='United States'; c.baseline.owners[0].foreignControlled=true; c.baseline.owners[0].controllerCountry='Ruritania'; });
+neg('DATA-04','a U.S. affiliate is allowed (the affiliates list is mixed)',c=>{ c.baseline.affiliates[0].country='United States'; });
+neg('DATA-04','a U.S. parent is allowed (the parents list is mixed)',c=>{ c.baseline.parents[0].country='United States'; });
+neg('DATA-04','a blank country is left to other rules',c=>{ c.baseline.owners[0].country=''; });
+neg('DATA-04','a dual-national style "US/UK" country counts as U.S. only when foreign-controlled is not needed: foreign-controlled with controller named',c=>{ c.baseline.owners[0].country='US/UK'; c.baseline.owners[0].foreignControlled=true; c.baseline.owners[0].controllerCountry='Ruritania'; });
+
+/* DATA-05 */
+pos('DATA-05','a person with no citizenship',c=>{ c.baseline.people[0].citizenship=''; });
+pos('DATA-05','a parent with no country',c=>{ c.baseline.parents[0].country=''; });
+pos('DATA-05','an affiliate with no country',c=>{ c.baseline.affiliates[0].country=''; });
+pos('DATA-05','a person whose citizenship is only spaces',c=>{ c.baseline.people[0].citizenship='   '; });
+neg('DATA-05','every person, parent and affiliate has a citizenship or country (clean fixture)');
+neg('DATA-05','a dual national "US/Freedonia" is recorded',c=>{ c.baseline.people[0].citizenship='US/Freedonia'; });
+neg('DATA-05','owners and debts with a blank country are not covered by this rule',c=>{ c.baseline.owners[1].country=''; c.baseline.debts[0].country=''; });
+t('every ENT and DATA rule has a positive and a negative case above', ()=>{
+  const covered=['ENT-01','ENT-02','ENT-03','ENT-04','DATA-01','DATA-02','DATA-03','DATA-04','DATA-05'];
+  const missing=RT.filter(r=>/^(ENT|DATA)-/.test(r.id)&&!covered.includes(r.id)).map(r=>r.id); return !missing.length||missing; });
+
+/* ═══════════════ Reviewed warnings ═══════════════ */
+H('Reviewed warnings');
+const WREC=()=>fx(c=>{ c.entity.orgType=''; c.entity.legalName=''; });   // ENT-03 (warning) and ENT-01 (error)
+const rw=(body)=>PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(WREC())+'); '+body+' })()');
+t('an open warning counts as a warning and is not reviewed', ()=>{ const o=rw('const f=validate(r); return {f:f.find(function(x){return x.rule==="ENT-03";}),t:tally(f)};');
+  return (o.f.sev==='warn'&&o.f.reviewed===false&&o.t.warnings===1&&o.t.reviewed===0&&o.t.errors===1)||o; });
+t('reviewWarning on a warning key returns true and marks it reviewed in validate and in tally', ()=>{
+  const o=rw('const ok=reviewWarning(r,"ENT-03|","Fictional reason."); const f=validate(r); return {ok:ok,f:f.find(function(x){return x.rule==="ENT-03";}),t:tally(f)};');
+  return (o.ok===true&&o.f.reviewed===true&&o.t.warnings===0&&o.t.reviewed===1&&o.t.errors===1)||o; });
+t('reviewWarning keeps the note on the record and writes an audit entry', ()=>{
+  const o=rw('reviewWarning(r,"ENT-03|","Fictional reason."); return {d:r.dismissed["ENT-03|"],a:r.audit[r.audit.length-1]};');
+  return (o.d&&o.d.note==='Fictional reason.'&&!!o.d.ts&&o.a.action==='Warning reviewed'&&o.a.detail.includes('ENT-03|')&&o.a.detail.includes('Fictional reason.'))||o; });
+t('reviewWarning on an error key returns false and records nothing', ()=>{
+  const o=rw('const n=r.audit.length; const ok=reviewWarning(r,"ENT-01|","no"); const f=validate(r); return {ok:ok,d:Object.keys(r.dismissed),n:r.audit.length-n,f:f.find(function(x){return x.rule==="ENT-01";}),t:tally(f)};');
+  return (o.ok===false&&!o.d.length&&o.n===0&&o.f.reviewed===false&&o.t.errors===1)||o; });
+t('reviewWarning on an unknown key returns false', ()=>{ const o=rw('return {a:reviewWarning(r,"NOPE-99|",""),b:reviewWarning(r,"ENT-03|x","y"),d:Object.keys(r.dismissed).length};'); return (o.a===false&&o.b===false&&o.d===0)||o; });
+t('a note-only (info) finding cannot be marked reviewed', ()=>{
+  const o=PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(fx(c=>{ c.baseline.affiliates[0].cleared=true; }))+'); return {ok:reviewWarning(r,"ENT-04|",""),f:validate(r).find(function(x){return x.rule==="ENT-04";})}; })()');
+  return (o.ok===false&&o.f.reviewed===false)||o; });
+t('reviewing an already-open warning without a note is allowed and stores an empty note', ()=>{ const o=rw('const ok=reviewWarning(r,"ENT-03|"); return {ok:ok,n:r.dismissed["ENT-03|"].note};'); return (o.ok===true&&o.n==='')||o; });
+t('reopenWarning undoes the review, restores the warning count and writes an audit entry', ()=>{
+  const o=rw('reviewWarning(r,"ENT-03|","n"); const ok=reopenWarning(r,"ENT-03|"); const f=validate(r); return {ok:ok,d:Object.keys(r.dismissed).length,f:f.find(function(x){return x.rule==="ENT-03";}),t:tally(f),a:r.audit[r.audit.length-1]};');
+  return (o.ok===true&&o.d===0&&o.f.reviewed===false&&o.t.warnings===1&&o.t.reviewed===0&&o.a.action==='Warning reopened'&&o.a.detail==='ENT-03|')||o; });
+t('reopenWarning on a key that is not reviewed returns false and writes no audit entry', ()=>{ const o=rw('const n=r.audit.length; return {ok:reopenWarning(r,"ENT-03|"),n:r.audit.length-n};'); return (o.ok===false&&o.n===0)||o; });
+t('a review made for one finding does not hide a different finding of the same rule', ()=>{
+  const o=PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(fx())+'); r.dismissed["ENT-03|"]={note:"x",ts:"t"}; r.entity.orgType=""; const f=validate(r).filter(function(x){return x.rule==="ENT-03";}); return {n:f.length,rev:f[0]&&f[0].reviewed}; })()');
+  return (o.n===1&&o.rev===true)||o; });
+t('a dismissed key on an Error finding never reads as reviewed', ()=>{
+  const o=PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(fx(c=>{ c.entity.legalName=''; }))+'); r.dismissed["ENT-01|"]={note:"x",ts:"t"}; const f=validate(r); return {rev:f.find(function(x){return x.rule==="ENT-01";}).reviewed,t:tally(f)}; })()');
+  return (o.rev===false&&o.t.errors===1&&o.t.reviewed===0)||o; });
+PR.close();
+
+/* ═══════════════ T8. Required statements and disclaimer ═══════════════ */
+/* Verbatim from docs/design/DESIGN.md section 9. Kept here as literals, and also checked
+   against DESIGN.md so a wording change on either side is caught. */
+const STATEMENT_TEXT={
+  dcsa:'DCSA decides whether this entity is under foreign ownership, control or influence and what measures it requires. The outcome and instrument tier shown here are indications, not determinations.',
+  perjury:'The SF 328 is certified under 18 U.S.C. 1001: a knowingly false, incomplete or misleading statement is a criminal offense.',
+  adopted:'SF 328 answers must reflect the structure actually adopted, not a proposed or modeled one.'};
+const DISCLAIMER_TEXT='Drafting aid only. Not affiliated with, endorsed by or approved by DCSA or any U.S. Government agency. The SF 328, its instructions and 32 CFR Part 117 control. Not legal advice. Everything stays in this browser on this computer; nothing is sent anywhere. Not accredited for classified processing: do not enter classified information.';
+H('T8. Statements and disclaimer');
+const DESIGN_MD=fs.readFileSync(path.join(HERE,'..','docs','DESIGN.md'),'utf8');
+t('the statements and disclaimer in the tests match DESIGN.md section 9', ()=>{ const miss=[...Object.values(STATEMENT_TEXT),DISCLAIMER_TEXT].filter(s=>!DESIGN_MD.includes(s)); return !miss.length||miss; });
+const P8=await openPage(newIdb());
+t('the three statements component holds the three statements verbatim, in order', ()=>{ const el=P8.E('(function(){ const d=document.createElement("div"); d.appendChild(statementsEl(false)); return JSON.stringify(Array.from(d.querySelectorAll("[data-statement]")).map(function(p){return [p.dataset.statement,p.textContent];})); })()');
+  const got=JSON.parse(el); const want=Object.entries(STATEMENT_TEXT); return JSON.stringify(got)===JSON.stringify(want)||got; });
+t('statementsEl(true) adds the disclaimer after the statements; statementsEl(false) does not', ()=>{
+  const a=P8.J('Array.from(statementsEl(true).querySelectorAll("[data-statement]")).map(function(p){return p.dataset.statement;})'); const b=P8.J('Array.from(statementsEl(false).querySelectorAll("[data-statement]")).map(function(p){return p.dataset.statement;})');
+  return (JSON.stringify(a)===JSON.stringify(['dcsa','perjury','adopted','disclaimer'])&&JSON.stringify(b)===JSON.stringify(['dcsa','perjury','adopted']))||{a,b}; });
+t('disclaimerEl() and the DISCLAIMER constant are verbatim', ()=>P8.E('DISCLAIMER')===DISCLAIMER_TEXT&&P8.E('disclaimerEl().textContent')===DISCLAIMER_TEXT||P8.E('DISCLAIMER'));
+t('statement text is set as text: markup in it would not become elements', ()=>P8.E('statementsEl(true).querySelectorAll("*").length')===4||P8.E('statementsEl(true).querySelectorAll("*").length'));
+t('dashboard: the disclaimer banner shows the disclaimer verbatim', ()=>P8.byId('disclaimer').textContent===DISCLAIMER_TEXT||P8.byId('disclaimer').textContent);
+await ta('About card (settings view): the three statements and the disclaimer appear verbatim', async()=>{
+  P8.byId('navSettings').click(); await waitFor(()=>P8.D.getElementById('aboutStatements')&&P8.D.querySelector('#aboutStatements [data-statement]'),'the About card');
+  const got={}; P8.D.querySelectorAll('#aboutStatements [data-statement]').forEach(p=>{ got[p.dataset.statement]=p.textContent; });
+  const want=Object.assign({},STATEMENT_TEXT,{disclaimer:DISCLAIMER_TEXT}); return JSON.stringify(got)===JSON.stringify(want)||got; });
+/* TODO(S3): baseline evaluation page must show statementsEl(true) verbatim.
+   TODO(S8): every scenario result page, the comparison view and the print view must show it.
+   TODO(S10): the adoption dialog, the export dialog and evaluation.statements in the exported JSON (DESIGN.md section 9, "Where"). */
+P8.close();
+
+/* ═══════════════ Entity profile through the UI (S2) ═══════════════ */
+H('Entity profile: fields persist through the UI');
+const IDE=newIdb();
+const E1=await openPage(IDE); let idEnt;
+const setCheck=(S,id,v)=>{ const el=S.byId(id); el.checked=v; S.fire(el,'input'); S.fire(el,'change'); };
+await ta('every entity field has a control with the documented DOM id', async()=>{
+  idEnt=await createEntityViaUi(E1,'Fixture Profile Corp');
+  const fields=E1.J('ENTITY_FIELDS.map(function(f){return f.path;})'); const miss=fields.filter(p=>!E1.D.getElementById('f-'+p.replace(/\./g,'-'))); return (fields.length>=15&&!miss.length)||miss; });
+await ta('a new entity with a name only shows ENT-02 and ENT-03 in the findings panel and not ENT-01', async()=>{
+  const ids=[...E1.D.querySelectorAll('#findPanel .find')].map(e=>e.dataset.rule); return (ids.includes('ENT-02')&&ids.includes('ENT-03')&&!ids.includes('ENT-01'))||ids; });
+await ta('setting fields through their DOM ids with real input and change events updates the record', async()=>{
+  E1.typeIn('f-entity-operatingName','Harbor Test'); E1.typeIn('f-entity-address','1 Sample Road, Testville');
+  E1.typeIn('f-entity-cage','1ABC2'); E1.typeIn('f-entity-natureOfBusiness','Fictional testing services'); E1.typeIn('f-entity-fyEnd','December 31');
+  E1.typeIn('f-entity-orgType','Corporation'); E1.typeIn('f-entity-publiclyTraded','No'); E1.typeIn('f-entity-clearance','cleared');
+  setCheck(E1,'f-entity-highestCleared',true); setCheck(E1,'f-entity-isSubcontractor',true); setCheck(E1,'f-entity-proscribedAccess',true);
+  E1.typeIn('f-entity-existingMitigation','Board resolution'); E1.typeIn('f-entity-lastSf328Date','2025-06-30');
+  const e=E1.J('CUR.entity'); return (e.operatingName==='Harbor Test'&&e.orgType==='Corporation'&&e.clearance==='cleared'&&e.highestCleared===true&&e.lastSf328Date==='2025-06-30'&&e.cage==='1ABC2')||e; });
+await ta('the findings panel follows the entity: ENT-02 and ENT-03 clear once chosen', async()=>{
+  const ids=[...E1.D.querySelectorAll('#findPanel .find')].map(e=>e.dataset.rule); return (!ids.includes('ENT-02')&&!ids.includes('ENT-03'))||ids; });
+await ta('the conditional check boxes follow the clearance status', async()=>{
+  const hid=id=>E1.byId('w-'+id).classList.contains('hidden');
+  const a=!hid('f-entity-highestCleared')&&hid('f-entity-inProcess'); E1.typeIn('f-entity-clearance','uncleared'); const b=hid('f-entity-highestCleared')&&!hid('f-entity-inProcess');
+  E1.typeIn('f-entity-clearance','cleared'); return (a&&b)||{a,b}; });
+await ta('an invalid date typed into the last-SF-328 field is flagged by DATA-02 only when it is not an ISO date', async()=>{
+  E1.byId('f-entity-lastSf328Date').value='2025-06-30'; E1.fire(E1.byId('f-entity-lastSf328Date'),'change'); const ok=!E1.J('validate(CUR)').some(f=>f.rule==='DATA-02');
+  E1.E('CUR.entity.lastSf328Date="2025-99-99"; refreshFindings();'); const bad=E1.J('validate(CUR)').some(f=>f.rule==='DATA-02'); E1.typeIn('f-entity-lastSf328Date','2025-06-30'); return (ok&&bad)||{ok,bad}; });
+await ta('flushSave writes the edits; no pending save remains', async()=>{ await E1.E('flushSave()'); return E1.E('SAVE_T')===null||'save still pending'; });
+E1.close();
+const E2=await openPage(IDE);
+await ta('after reload the profile fields hold what was typed', async()=>{
+  E2.cards().find(c=>c.dataset.id===idEnt).querySelector('[data-act="open"]').click();
+  await waitFor(()=>E2.E('CUR')&&E2.E('CUR.id')===idEnt&&E2.D.getElementById('f-entity-legalName'),'the record to open');
+  const v=id=>E2.byId('f-entity-'+id).value; const c=id=>E2.byId('f-entity-'+id).checked;
+  const got={legalName:v('legalName'),operatingName:v('operatingName'),address:v('address'),cage:v('cage'),natureOfBusiness:v('natureOfBusiness'),fyEnd:v('fyEnd'),orgType:v('orgType'),publiclyTraded:v('publiclyTraded'),clearance:v('clearance'),
+    highestCleared:c('highestCleared'),isSubcontractor:c('isSubcontractor'),proscribedAccess:c('proscribedAccess'),existingMitigation:v('existingMitigation'),lastSf328Date:v('lastSf328Date')};
+  const want={legalName:'Fixture Profile Corp',operatingName:'Harbor Test',address:'1 Sample Road, Testville',cage:'1ABC2',natureOfBusiness:'Fictional testing services',fyEnd:'December 31',orgType:'Corporation',publiclyTraded:'No',clearance:'cleared',
+    highestCleared:true,isSubcontractor:true,proscribedAccess:true,existingMitigation:'Board resolution',lastSf328Date:'2025-06-30'};
+  return JSON.stringify(got)===JSON.stringify(want)||got; });
+await ta('the reloaded record validates with no Error finding', async()=>{ const f=E2.J('validate(CUR)').filter(x=>x.sev==='error'); return !f.length||f.map(x=>x.rule); });
+await ta('Mark reviewed through the findings panel stores the note and survives reload', async()=>{
+  E2.typeIn('f-entity-orgType',''); await waitFor(()=>E2.D.querySelector('#findPanel [data-act="review"]'),'a Mark reviewed button');
+  E2.E('window.uiPrompt=async function(){return "Fictional review note.";}'); E2.D.querySelector('#findPanel [data-act="review"]').click();
+  await waitFor(()=>E2.D.querySelector('#findPanel [data-act="unreview"]'),'the warning to show as reviewed'); await E2.E('flushSave()');
+  const n=E2.J('CUR.dismissed["ENT-03|"].note'); E2.close();
+  const E3=await openPage(IDE); E3.cards().find(c=>c.dataset.id===idEnt).querySelector('[data-act="open"]').click(); await waitFor(()=>E3.E('CUR')&&E3.E('CUR.id')===idEnt,'reopen');
+  const kept=E3.J('CUR.dismissed["ENT-03|"]&&CUR.dismissed["ENT-03|"].note'); const rev=E3.J('tally(validate(CUR))'); E3.close();
+  return (n==='Fictional review note.'&&kept===n&&rev.reviewed===1&&rev.warnings===0)||{n,kept,rev}; });
+
 /* ═══════════════ T12. Storage round trip (backup and restore: see TODO) ═══════════════ */
 H('T12. Storage: IndexedDB round trip and reload');
 const IDB=newIdb();   // one fake IndexedDB shared by every window below = "the same browser profile"
