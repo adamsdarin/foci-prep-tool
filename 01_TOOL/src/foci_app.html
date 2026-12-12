@@ -79,6 +79,16 @@ table.sum th,table.sum td{border-bottom:1px solid var(--line);padding:5px 6px;te
 .field.check>label{font-weight:400;color:var(--ink);font-size:13.5px}
 .statements{border:1px solid var(--line);border-left:3px solid var(--info);background:var(--info-bg);border-radius:0 6px 6px 0;padding:8px 12px;margin-bottom:12px;font-size:13px}
 .statements p{margin:4px 0}
+/* steps, lever tables, evaluation */
+.stepbar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.stepbar .btn.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.lrow{position:relative;border:1px solid var(--line);border-radius:6px;padding:8px 36px 0 10px;margin:8px 0;background:var(--bg);display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0 12px}
+.lrow .rm{position:absolute;top:6px;right:6px}
+.cbf{display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:10px}
+.sect{margin:10px 0}
+table.eval{border-collapse:collapse;width:100%;font-size:13px}
+table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text-align:left;vertical-align:top}
+.chip.na{color:var(--muted);background:var(--bg);border-color:var(--line)}
 /* modal + toast */
 .modal-back{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:100}
 .modal{background:var(--card);color:var(--ink);border-radius:8px;max-width:580px;width:calc(100% - 32px);padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.35)}
@@ -113,7 +123,12 @@ table.sum th,table.sum td{border-bottom:1px solid var(--line);padding:5px 6px;te
       <div class="sp"></div>
       <button class="btn" type="button" id="btnEntBack">Back to dashboard</button>
     </div>
-    <div class="card" id="entForm"></div>
+    <div class="stepbar" id="stepBar" role="tablist" aria-label="Baseline steps"></div>
+    <div class="hint" id="stepHint"></div>
+    <div class="card" id="entForm" data-stepcard="profile"></div>
+    <div class="card hidden" id="leverL1" data-stepcard="L1"></div>
+    <div class="card hidden" id="leverL5" data-stepcard="L5"></div>
+    <div class="card hidden" id="evalView" data-stepcard="eval"></div>
     <div class="card" id="findPanel"></div>
   </section>
 
@@ -124,7 +139,7 @@ table.sum th,table.sum td{border-bottom:1px solid var(--line);padding:5px 6px;te
 <script>
 'use strict';
 /* ============================================================
-   FOCI Prep Tool: application (slice S1, skeleton)
+   FOCI Prep Tool: application (slice S3: L1 and L5 tables, Q1 and Q2 derivations, baseline evaluation)
    Helpers, record shape, storage, dialogs, settings and the
    dashboard are adapted from the SF 328 tool (sf328-ref v1.0.0,
    019e17d, MIT, same author). Comments say why, not what.
@@ -409,12 +424,241 @@ rule('DATA-05','error',A_DATA,'Citizenship or country recorded where an answer d
     rows(r,l[0]).forEach(function(x){ if(!txt(x[l[1]])) out.push({msg:l[3]+' "'+rowLabel(x,l[2])+'" has no '+l[4]+' recorded, so the answer that depends on it is undetermined.',key:l[0]+':'+x.id}); }); });
   return out; });
 
+/* ── lever tables L1 and L5 (DESIGN.md 2.3) ─────────────────────────
+   One spec per list: the field names are the whitelist for updates and
+   follow the SF 328 tool where the design says so (country, pctEquity,
+   pctVoting, kind, indirect, ...). t: cb checkbox, select, num percentage. */
+const OWNER_KINDS=['','Individual','Company','Fund','Trust','Government','Other'];
+const FC_FIELDS=[{k:'foreignControlled',l:'Controlled by a foreign person',t:'cb'},{k:'controlledBy',l:'Controlled by (name)'},{k:'controllerCountry',l:'Country of the controller'}];
+const LISTS={
+  owners:{lever:'L1',title:'Foreign owners and investors',add:'Add foreign owner',hint:'List each foreign person with any ownership, beneficial ownership or subscribed capital, direct or indirect. Enter every percentage you know: the highest of equity, voting, largest single class and share of total capital commitment is the figure compared with 5%.',fields:[
+    {k:'name',l:'Name'},{k:'kind',l:'Type',t:'select',o:OWNER_KINDS},{k:'country',l:'Citizenship or country of registration'}].concat(FC_FIELDS,[
+    {k:'govt',l:'Foreign government owner or controller',t:'cb'},
+    {k:'pctEquity',l:'% equity',t:'num'},{k:'pctVoting',l:'% voting',t:'num'},{k:'pctClassMax',l:'% of the largest single class',t:'num'},{k:'pctCommitment',l:'% of total capital commitment (including subscribed)',t:'num'},
+    {k:'indirect',l:'Held indirectly',t:'cb'},{k:'via',l:'Held through (intermediate holder)'},{k:'affiliateGroup',l:'Affiliated group label (holders with the same label are added together)'},
+    {k:'nominee',l:'Held as nominee or proxy',t:'cb'},{k:'beneficialOwner',l:'Beneficial owner'},
+    {k:'investorsIdentified',l:'Fund or trust: 5% investors or beneficiaries identified',t:'select',o:['','Yes','No','Not applicable']},
+    {k:'contingent',l:'Option, warrant, conversion or buy-back right (describe)'},{k:'pctOnExercise',l:'% if the right is exercised',t:'num'}])},
+  parents:{lever:'L5',title:'Parents',add:'Add parent',hint:'A parent owns at least a majority of the voting securities of the entity, directly or indirectly.',fields:[
+    {k:'name',l:'Name'},{k:'level',l:'Level',t:'select',o:['','Immediate','Intermediate','Ultimate']},{k:'country',l:'Citizenship or country of registration'}].concat(FC_FIELDS,[
+    {k:'govt',l:'Foreign government owner or controller',t:'cb'},{k:'pctOfEntity',l:'% of the vote in the entity (direct or indirect)',t:'num'},
+    {k:'clearance',l:'Clearance status of the parent',t:'select',o:['','Cleared','Excluded','Not cleared']},{k:'managesEntity',l:'Controls or manages the entity',t:'cb'}])},
+  affiliates:{lever:'L5',title:'Subsidiaries, affiliates and joint ventures',add:'Add subsidiary or affiliate',hint:'Question 2 counts a foreign interest the organization owns 10% or more of, directly or through subsidiaries or affiliates.',fields:[
+    {k:'name',l:'Name'},{k:'relation',l:'Relationship',t:'select',o:['','Subsidiary','Affiliate','Joint venture']},{k:'country',l:'Country of registration'},{k:'address',l:'Address'}].concat(FC_FIELDS,[
+    {k:'owner',l:'Held by (which family member)'},{k:'pctOwned',l:'% owned by the organization',t:'num'},{k:'cleared',l:'Cleared',t:'cb'},{k:'cage',l:'CAGE code'},
+    {k:'purpose',l:'Purpose of the venture'},{k:'controlling',l:'Controlling partner'},{k:'techShare',l:'Technology or IP sharing with a partner',t:'cb'}])}
+};
+const LEVERS={
+  L1:{title:'L1 Foreign ownership percentage and chain',lists:['owners'],confirm:'I have recorded every foreign owner, investor and subscriber in this area'},
+  L5:{title:'L5 Corporate structure',lists:['parents','affiliates'],confirm:'I have recorded every parent, subsidiary, affiliate and joint venture in this area'}
+};
+function leverRows(r,list){ return LISTS[list]?rows(r,'baseline.'+list):[]; }
+function blankLeverRow(list){ const o={id:uid('row')}; LISTS[list].fields.forEach(function(f){ o[f.k]=f.t==='cb'?false:''; }); return o; }
+/* Add, update and remove return the row (or true/false); the whitelist is the spec, and prototype keys are refused. */
+function addLeverRow(r,list,fields){
+  if(!LISTS[list]||!r||!r.baseline) return null;
+  if(!Array.isArray(r.baseline[list])) r.baseline[list]=[];
+  const row=blankLeverRow(list); r.baseline[list].push(row);
+  if(fields) updateLeverRow(r,list,row.id,fields);
+  r.updated=nowIso(); return row;
+}
+function updateLeverRow(r,list,id,fields){
+  const sp=LISTS[list]; if(!sp||!r||!r.baseline||!fields||typeof fields!=='object') return false;
+  const row=rows(r,'baseline.'+list).find(function(x){ return x.id===id; }); if(!row) return false;
+  Object.keys(fields).forEach(function(k){
+    if(BAD_KEYS[k]) return; const f=sp.fields.find(function(x){ return x.k===k; }); if(!f) return;
+    row[k]=f.t==='cb'?fields[k]===true:(fields[k]==null?'':String(fields[k]));
+  });
+  r.updated=nowIso(); return true;
+}
+function removeLeverRow(r,list,id){
+  if(!LISTS[list]||!r||!r.baseline||!Array.isArray(r.baseline[list])) return false;
+  const i=r.baseline[list].findIndex(function(x){ return x.id===id; }); if(i<0) return false;
+  r.baseline[list].splice(i,1); r.updated=nowIso(); return true;
+}
+/* Completeness confirmations (DESIGN.md 2.5). Only a boolean true confirms. */
+const COMPLETE_KEYS=['L1','L2','L3','L5','L7','L8','L9','OTHER'];
+function isComplete(complete,lever){ return !!complete&&complete[lever]===true; }
+function setComplete(r,lever,on){
+  if(COMPLETE_KEYS.indexOf(lever)<0||!r||!r.baseline) return false;
+  if(!r.baseline.complete||typeof r.baseline.complete!=='object') r.baseline.complete={};
+  const v=on===true; if(r.baseline.complete[lever]===v) return true;
+  r.baseline.complete[lever]=v; addAudit(r,v?'Area confirmed complete':'Area confirmation withdrawn',lever); return true;
+}
+
+/* Foreign and effective country (DESIGN.md 2.4). A blank country is
+   unknown, never U.S., so a row in a foreign-only table with a blank
+   country is still treated as foreign. */
+function isForeignRow(x){ return x.foreignControlled===true||!isUS(x.country); }
+function effCountry(x){ return txt(x.foreignControlled===true?x.controllerCountry:x.country); }
+function r6(v){ return Math.round(v*1e6)/1e6; }
+function ownerFigures(o){ return ['pctEquity','pctVoting','pctClassMax','pctCommitment'].map(function(k){ return num(o[k]); }).filter(function(n){ return !isNaN(n); }); }
+function ownerMax(o){ const f=ownerFigures(o); return f.length?Math.max.apply(null,f):NaN; }
+function foreignOwners(r){ return rows(r,'baseline.owners').filter(isForeignRow); }
+function pct(n){ return pctOf(n)+'%'; }
+/* Q1-D3 and Q4-D4 share this: a foreign parent that is not already an owner row. */
+function parentsAsOwners(r){
+  const names={}; rows(r,'baseline.owners').forEach(function(o){ const n=normName(o.name); if(n) names[n]=1; });
+  return rows(r,'baseline.parents').filter(function(p){ if(!foreignParent(p)) return false; const n=normName(p.name); return !(n&&names[n]); });
+}
+/* Groups of foreign owners that are added together: by effective country, and by affiliate label. */
+function ownerGroups(r){
+  const g={}; const add=function(kind,key,label,o){ const k=kind+':'+key; if(!g[k]) g[k]={kind:kind,key:key,label:label,rows:[]}; g[k].rows.push(o); };
+  foreignOwners(r).forEach(function(o){
+    const c=normCountry(effCountry(o)); if(c) add('country',c,effCountry(o),o);
+    const a=normName(o.affiliateGroup); if(a) add('group',a,txt(o.affiliateGroup),o); });
+  return Object.keys(g).map(function(k){ return g[k]; }).filter(function(x){ return x.rows.length>=2; });
+}
+function groupSum(g,k){ return r6(g.rows.reduce(function(s,o){ const n=num(o[k]); return s+(isNaN(n)?0:n); },0)); }
+
+const A_Q1='Question 1: foreign ownership', A_Q2='Question 2: foreign interests the organization owns', A_Q4='Question 4: power to control', A_STR='Organization and structure';
+
+rule('Q1-D1','info',A_Q1,'A foreign owner at 5% or more makes Question 1 Yes','Q1 is Yes when a foreign person directly or indirectly owns, beneficially owns or subscribes to 5% or more of any class of stock, participation interest, units or total capital commitment.','S01 Q1 [sf328.md §3]',function(r){
+  return foreignOwners(r).filter(function(o){ return ownerMax(o)>=5; }).map(function(o){
+    return {msg:rowLabel(o,'name')+' holds '+pct(ownerMax(o))+' (the highest of its equity, voting, largest-class and capital-commitment figures), which is 5% or more, so Question 1 is Yes.',go:'l-'+o.id+'-name',key:o.id}; }); },'1');
+rule('Q1-D2','info',A_Q1,'Same-country or affiliated holdings that reach 5% together make Question 1 Yes','The Q1 instructions ask for each interest and the overall percentage where 5% or more is held in aggregate by foreign persons from the same country or within affiliated entities (I-1).','S01 Instructions Q1 item (5) [sf328.md §4]',function(r){
+  const out=[];
+  ownerGroups(r).forEach(function(g){
+    if(g.rows.some(function(o){ return ownerMax(o)>=5; })) return;
+    const e=groupSum(g,'pctEquity'), v=groupSum(g,'pctVoting');
+    if(e>=5||v>=5) out.push({msg:plural(g.rows.length,'foreign owner')+' '+(g.kind==='country'?'from '+g.label:'in the affiliated group "'+g.label+'"')+' hold '+pct(Math.max(e,v))+' together ('+(e>=v?'equity':'voting')+'), which is 5% or more, so Question 1 is Yes.',go:'l-'+g.rows[0].id+'-name',key:g.kind+':'+g.key}); });
+  return out; },'1');
+rule('Q1-D3','info',A_Q1,'A foreign or foreign-controlled parent counts as a foreign owner','A parent owns at least a majority of voting securities; an entity controlled by a foreign person is a foreign person; Q1 counts indirect ownership.','S03 §117.3(b) "Parent"; S12 §800.224(b); S01 Q1 [reg_117_foci.md §6, §9]',function(r){
+  return parentsAsOwners(r).map(function(p){
+    return {msg:'Parent '+rowLabel(p,'name')+' is '+(p.foreignControlled===true?'controlled by a foreign person':'organized abroad ('+txt(p.country)+')')+' and is not recorded as an owner, so it counts as a foreign owner and Question 1 is Yes.',go:'l-'+p.id+'-name',key:p.id}; }); },'1');
+rule('Q1-01','warn',A_Q1,'A fund\'s or trust\'s 5% investors or beneficiaries are identified','Where a 5% foreign owner or voting interest cannot be ascertained, DSS may find the company not eligible; a private fund may send its information directly to the CSA; the instructions ask for trust beneficiaries, trustees and settlors.','S05 Encl. 3 para 3.c(5); S01 Instructions Q1 NOTE and item (6) [reg_117_foci.md §2; sf328.md §4]',function(r){
+  return rows(r,'baseline.owners').filter(function(o){ return (o.kind==='Fund'||o.kind==='Trust')&&o.investorsIdentified==='No'; }).map(function(o){
+    return {msg:rowLabel(o,'name')+' is a '+o.kind.toLowerCase()+' whose 5% investors or beneficiaries are recorded as not identified.',go:'l-'+o.id+'-investorsIdentified',key:o.id}; }); });
+rule('Q1-02','warn',A_Q1,'A nominee or proxy holding names its beneficial owner','Q1 covers beneficial ownership: the true owner with power to vote or direct the vote or disposition.','S01 Q1; S01 Definitions "Beneficial Owner", "Nominee Share", "Proxy" [sf328.md §5]',function(r){
+  return rows(r,'baseline.owners').filter(function(o){ return o.nominee===true&&!txt(o.beneficialOwner); }).map(function(o){
+    return {msg:rowLabel(o,'name')+' is recorded as held as nominee or proxy and no beneficial owner is named.',go:'l-'+o.id+'-beneficialOwner',key:o.id}; }); });
+rule('Q1-03','warn',A_Q1,'A contingent right that would reach 5% is recorded with its resulting percentage','Q1 includes subscription; the Q6 instructions ask the ownership percentage a convertible debenture would give.','S01 Q1; S01 Instructions Q6 [sf328.md §3, §4]',function(r){
+  const out=[];
+  rows(r,'baseline.owners').forEach(function(o){
+    if(!txt(o.contingent)) return;
+    const ex=num(o.pctOnExercise), cur=ownerMax(o);
+    if(isNaN(ex)) out.push({msg:rowLabel(o,'name')+' has a contingent right recorded ("'+txt(o.contingent)+'") and no percentage on exercise.',go:'l-'+o.id+'-pctOnExercise',key:o.id});
+    else if(ex>=5&&!(cur>=5)) out.push({msg:rowLabel(o,'name')+' has a contingent right that would bring it to '+pct(ex)+', and its current holding is '+(isNaN(cur)?'not recorded':'under 5%')+'.',go:'l-'+o.id+'-pctOnExercise',key:o.id}); });
+  rows(r,'baseline.debts').forEach(function(d){ const c=num(d.conversionPct);
+    if(c>=5) out.push({msg:'Debt to '+rowLabel(d,'creditor')+' converts to '+pct(c)+' ownership, which is 5% or more.',key:'debt:'+d.id}); });
+  return out; });
+rule('Q1-04','info',A_Q1,'Foreign government ownership or control is a separate FOCI factor','It is listed on its own among the factors DCSA considers.','S03 §117.11(b)(7) [reg_117_foci.md §2]',function(r){
+  return rows(r,'baseline.owners').concat(rows(r,'baseline.parents')).filter(function(x){ return x.govt===true; }).map(function(x){
+    return {msg:rowLabel(x,'name')+' is recorded as a foreign government owner or controller.',go:'l-'+x.id+'-govt',key:x.id}; }); });
+
+/* Q2 counts a foreign interest only when organized abroad (country has no U.S. token); a U.S.-organized, foreign-controlled affiliate does not count (DESIGN.md 2.4). */
+function foreignAffiliates(r){ return rows(r,'baseline.affiliates').filter(function(a){ return txt(a.country)!==''&&!isUS(a.country)&&num(a.pctOwned)>=10; }); }
+rule('Q2-D1','info',A_Q2,'Owning 10% or more of a foreign interest makes Question 2 Yes','Q2 asks whether the organization, directly or through subsidiaries or affiliates, owns 10% or more of any foreign interest. "Foreign interest" is the 117.3(b) term (an entity organized under foreign law), so a U.S.-organized affiliate does not count here even if foreign-controlled.','S01 Q2; S01 Definitions (Foreign Interest, per 117.3(b)); S03 §117.3(b) [sf328.md §3, §5; reg_117_foci.md §9]',function(r){
+  return foreignAffiliates(r).map(function(a){
+    return {msg:'The organization owns '+pct(num(a.pctOwned))+' of '+rowLabel(a,'name')+', organized in '+txt(a.country)+'. That is 10% or more of a foreign interest, so Question 2 is Yes.',go:'l-'+a.id+'-pctOwned',key:a.id}; }); },'2');
+rule('Q2-01','warn',A_Q2,'A 10% foreign interest is within Question 5\'s coverage','The Q5 coverage list includes subsidiaries and interests in which the organization owns 10% or more.','S01 Instructions Q5 [sf328.md §4]',function(r){
+  const named={}; rows(r,'baseline.arrangements').forEach(function(x){ const n=normName(x.party); if(n) named[n]=1; });
+  return foreignAffiliates(r).filter(function(a){ return !named[normName(a.name)]; }).map(function(a){
+    return {msg:rowLabel(a,'name')+' is a 10% or greater foreign interest and no arrangement names it.',go:'l-'+a.id+'-name',key:a.id}; }); });
+
+/* Q4-D4: more than 50% of the vote (strictly above), the 117.3(b) parent definition (I-2). */
+rule('Q4-D4','info',A_Q4,'A foreign voting majority, a foreign parent, or foreign rights to appoint a board majority make Question 4 Yes','A holder of a majority of voting securities is a parent and can control the election of the governing body (I-2).','S01 Q4; S03 §117.3(b) "Parent"; S05 Encl. 3 para 3.a [reg_117_foci.md §1, §6]',function(r){
+  const out=[];
+  foreignOwners(r).forEach(function(o){ const v=num(o.pctVoting);
+    if(v>50) out.push({msg:rowLabel(o,'name')+' holds '+pct(v)+' of the vote, which is more than 50%, so Question 4 is Yes.',go:'l-'+o.id+'-pctVoting',key:o.id}); });
+  ownerGroups(r).filter(function(g){ return g.kind==='group'; }).forEach(function(g){ const v=groupSum(g,'pctVoting');
+    if(v>50&&!g.rows.some(function(o){ return num(o.pctVoting)>50; })) out.push({msg:'The affiliated group "'+g.label+'" holds '+pct(v)+' of the vote together, which is more than 50%, so Question 4 is Yes.',go:'l-'+g.rows[0].id+'-pctVoting',key:'group:'+g.key}); });
+  parentsAsOwners(r).forEach(function(p){
+    out.push({msg:'Parent '+rowLabel(p,'name')+' is '+(p.foreignControlled===true?'controlled by a foreign person':'organized abroad')+'. A parent holds a majority of the voting securities, so Question 4 is Yes.',go:'l-'+p.id+'-name',key:'parent:'+p.id}); });
+  const seats=num(r.baseline.board&&r.baseline.board.votingSeats);
+  if(seats>0){ const held=r6(rows(r,'baseline.rights').filter(function(x){ return x.kind==='Elect or appoint directors'&&isForeignRow(x); }).reduce(function(s,x){ const n=num(x.seats); return s+(isNaN(n)?0:n); },0));
+    if(held>seats/2) out.push({msg:'Foreign rights to elect or appoint directors cover '+held+' of '+seats+' voting seats, which is more than half, so Question 4 is Yes.',key:'seats'}); }
+  return out; },'4');
+
+rule('STR-01','warn',A_STR,'A parent holds a majority of the voting securities','117.3(b) defines a parent that way; a minority holder belongs under owners.','S03 §117.3(b) "Parent" [reg_117_foci.md §6]',function(r){
+  return rows(r,'baseline.parents').filter(function(p){ const v=num(p.pctOfEntity); return !isNaN(v)&&v<=50; }).map(function(p){
+    return {msg:'Parent '+rowLabel(p,'name')+' is recorded with '+pct(num(p.pctOfEntity))+' of the vote, which is 50% or less.',go:'l-'+p.id+'-pctOfEntity',key:p.id}; }); });
+rule('STR-02','warn',A_STR,'An uncleared parent of a cleared entity: exclusion or processing','DoDM V1 has parents that do not need an FCL formally excluded by board action and completing an SF 328; DCSA decides whether the parent can be excluded or must be processed.','S15 para 4.10.b; S09 pp. 36-37 [reg_117_foci.md §6]',function(r){
+  if(r.entity.clearance!=='cleared') return [];
+  return rows(r,'baseline.parents').filter(function(p){ return p.clearance==='Not cleared'||p.clearance==='Excluded'; }).map(function(p){
+    return {msg:'Parent '+rowLabel(p,'name')+' is recorded as '+p.clearance.toLowerCase()+' and this entity is cleared.',go:'l-'+p.id+'-clearance',key:p.id}; }); });
+rule('STR-03','warn',A_STR,'A parent that controls or manages the entity may have to be processed rather than excluded','If the parent controls or manages the facility so that an exclusion resolution cannot be accepted, the parent must be processed for an FCL.','S09 p. 36 [reg_117_foci.md §6]',function(r){
+  return rows(r,'baseline.parents').filter(function(p){ return p.managesEntity===true&&p.clearance==='Excluded'; }).map(function(p){
+    return {msg:'Parent '+rowLabel(p,'name')+' is recorded as controlling or managing the entity and as excluded.',go:'l-'+p.id+'-managesEntity',key:p.id}; }); });
+rule('STR-04','info',A_STR,'A foreign ultimate parent does not provide the ultimate excluded parent package','The Handbook asks it only of the ultimate U.S. parent ("NOT required for Ultimate Parents who are foreign").','S09 p. 37; foci_sources.md OQ-16 [reg_117_foci.md §6]',function(r){
+  return rows(r,'baseline.parents').filter(function(p){ return p.level==='Ultimate'&&txt(p.country)!==''&&!isUS(p.country); }).map(function(p){
+    return {msg:'Ultimate parent '+rowLabel(p,'name')+' is organized abroad ('+txt(p.country)+').',go:'l-'+p.id+'-level',key:p.id}; }); });
+/* STR-05 needs a scenario (slice S6). Without ctx.scenario it cannot fire. */
+rule('STR-05','warn',A_STR,'A new parent: excluded-parent SF 328 and exclusion resolutions','A change of ownership creating a new excluded parent requires that parent\'s SF 328; exclusion resolutions are needed when ownership or KMP changes create new excluded parents or KMP.','S07 Implementation Guidance c; S09b page:21 [reg_117_foci.md §6]',function(r,ctx){
+  if(r.entity.clearance!=='cleared'||!ctx||!ctx.scenario||!Array.isArray(ctx.scenario.ops)) return [];
+  return ctx.scenario.ops.filter(function(o){ return o&&o.list==='parents'&&o.op==='add'; }).map(function(o,i){
+    return {msg:'The scenario adds a parent'+(o.row&&txt(o.row.name)?' ('+txt(o.row.name)+')':'')+'.',key:String(o.id||i)}; }); });
+
+/* ── SF 328 items and the evaluation (DESIGN.md 3.2) ─────────────
+   Pure functions, no DOM. Only items 1 and 2, and item 4's voting-majority,
+   foreign-parent and board-seat derivation (Q4-D4), are live in this
+   slice; every other item reports 'notEvaluated', which is never a No. */
+const FORM_ITEMS=[
+  {key:'1',label:'Q1',wording:'Does any foreign person(s), directly or indirectly, own, beneficially own, or subscribe to 5 percent or more of the outstanding shares of any class of stock, participation interest, units, or total capital commitment for your organization?'},
+  {key:'2',label:'Q2',wording:'Does your organization directly or indirectly through your subsidiaries and/or affiliates, own 10 percent or more of any foreign interest(s)?'},
+  {key:'3',label:'Q3',wording:'Do any foreign persons serve as a member of your organization\'s governing body, or hold a management position?'},
+  {key:'4',label:'Q4',wording:'Does any foreign person(s) have binding authority or the power, direct or indirect, whether or not exercised, to control the election, appointment, or tenure of members of your organization\'s governing body or other management positions of your organization, or have the power to control or direct any decisions or activities of your organization?'},
+  {key:'5',label:'Q5',wording:'Does your organization have any contracts, agreements, understandings, grants, side letters, or arrangements with a foreign person(s)?'},
+  {key:'6',label:'Q6',wording:'Does your organization, whether as borrower, surety, guarantor, or other, have any indebtedness, liabilities, or obligations to a foreign person(s)?'},
+  {key:'7a',label:'Q7a',wording:'During your organization\'s last fiscal year, did it derive: a. 5 percent or more of its total revenue, net income, tuition, gifts, or endowments from any single foreign person?'},
+  {key:'7b',label:'Q7b',wording:'b. In the aggregate, 15 percent or more of its revenue, net income, gifts, tuition, or endowments from foreign persons?'},
+  {key:'8',label:'Q8',wording:'Does any individual(s) holding management positions within your organization hold positions with, or serve as consultants or representatives for any foreign person(s)?'},
+  {key:'9',label:'Q9',wording:'Is there any information, not provided in response to previous questions on this form, indicating that a foreign person(s) could control or influence the operations or management of your organization in a manner that allows unauthorized access to U.S. government information or that may adversely affect performance of U.S. government contracts?'}
+];
+const ITEM_KEYS=FORM_ITEMS.map(function(i){ return i.key; });
+/* Areas each item depends on (DESIGN.md 2.5). */
+const ITEM_DEPS={'1':['L1','L5'],'2':['L5'],'3':['L2','L3'],'4':['L1','L2','L3','L5','L7'],'5':['L2','L5','L7','L8','L9'],'6':['L7'],'7a':['L8'],'7b':['L8'],'8':['L3'],'9':['OTHER']};
+/* Items whose answer this build can fully decide. */
+const LIVE_ITEMS={'1':true,'2':true};
+const AREA_NAMES={L1:'L1 Foreign ownership',L2:'L2 Board seats and rights',L3:'L3 Key management personnel',L5:'L5 Corporate structure',L7:'L7 Foreign debt',L8:'L8 Foreign revenue share',L9:'L9 Contracts and agreements',OTHER:'Other factors'};
+/* Blank inputs that leave an item undetermined (DESIGN.md 3.2). */
+function blankCauses(r,key){
+  const out=[];
+  if(key==='1'){
+    foreignOwners(r).forEach(function(o){ if(!ownerFigures(o).length) out.push({kind:'blank',msg:'Owner '+rowLabel(o,'name')+' has no percentage entered.',go:'l-'+o.id+'-pctEquity'}); });
+    rows(r,'baseline.parents').forEach(function(p){ if(!txt(p.country)||isNaN(num(p.pctOfEntity))) out.push({kind:'blank',msg:'Parent '+rowLabel(p,'name')+' has no country or no percentage of the vote entered.',go:'l-'+p.id+'-name'}); });
+  }
+  if(key==='2') rows(r,'baseline.affiliates').forEach(function(a){ if(!txt(a.country)||isNaN(num(a.pctOwned))) out.push({kind:'blank',msg:'Affiliate '+rowLabel(a,'name')+' has no country or no percentage owned entered.',go:'l-'+a.id+'-name'}); });
+  return out;
+}
+function baselineState(r){ const s=clone(r.baseline); delete s.complete; s.entity=clone(r.entity); return s; }
+/* evaluate(state, complete) -> {items, facts, tier, factors, findings}.
+   items[key] = {key, label, wording, live, answer, reasons[{rule,msg,go}], causes[{kind,msg,lever?,go?}]}
+   answer is 'yes', 'no', 'undetermined' or 'notEvaluated'. Yes wins over
+   Undetermined; an unconfirmed area or a blank input gives Undetermined,
+   never No. tier and factors arrive with a later slice. */
+function evaluate(state,complete){
+  state=state||{}; complete=complete||{};
+  const base=Object.assign({},state); delete base.entity; base.complete=complete;
+  const rec={entity:state.entity||{},baseline:base,scenarios:[],dismissed:{}};
+  const items={};
+  FORM_ITEMS.forEach(function(it){
+    const k=it.key, live=LIVE_ITEMS[k]===true;
+    const reasons=[];
+    RULES.filter(function(ru){ return ru.item===k; }).forEach(function(ru){
+      let res=[]; try{ res=ru.check(rec)||[]; }catch(e){ res=[]; }
+      res.forEach(function(f){ reasons.push({rule:ru.id,msg:f.msg,go:f.go||''}); });
+    });
+    const o={key:k,label:it.label,wording:it.wording,live:live,answer:'notEvaluated',reasons:reasons,causes:[]};
+    if(reasons.length) o.answer='yes';
+    else if(live){
+      (ITEM_DEPS[k]||[]).forEach(function(l){ if(!isComplete(complete,l)) o.causes.push({kind:'unconfirmed',lever:l,msg:AREA_NAMES[l]+' is not confirmed complete.'}); });
+      blankCauses(rec,k).forEach(function(c){ o.causes.push(c); });
+      o.answer=o.causes.length?'undetermined':'no';
+    }
+    items[k]=o;
+  });
+  const findings=validate(rec).filter(function(f){ return !f.item; });
+  return {items:items,facts:{},tier:null,factors:[],findings:findings};
+}
+function evaluateBaseline(r){ return evaluate(baselineState(r),r.baseline.complete); }
+
 /* ── running the checks ──────────────────────────────────────── */
-function validate(r){
+function validate(r,ctx){
   const out=[];
   RULES.forEach(function(ru){
     let res;
-    try{ res=ru.check(r)||[]; }catch(e){ res=[{msg:'This check could not run: '+e.message,key:'exception'}]; }
+    try{ res=ru.check(r,ctx)||[]; }catch(e){ res=[{msg:'This check could not run: '+e.message,key:'exception'}]; }
     res.forEach(function(f){
       const key=ru.id+'|'+(f.key==null?'':f.key);
       out.push({rule:ru.id,sev:ru.sev,area:ru.area,title:ru.title,ref:ru.ref,item:ru.item,msg:f.msg,go:f.go||'',key:key,reviewed:ru.sev==='warn'&&!!(r.dismissed&&r.dismissed[key])});
@@ -470,7 +714,7 @@ async function newRecord(){ const r=blankRecord(); await storePut(r); await open
 async function openRecord(id){
   await flushSave();
   const r=await storeGet(id); if(!r){ toast('That record no longer exists.'); return null; }
-  CUR=r; showView('entityView'); renderEntity(); return r;
+  CUR=r; STEP='profile'; showView('entityView'); renderEntity(); return r;
 }
 async function deleteRecord(id){
   const r=await storeGet(id); if(!r) return false;
@@ -508,11 +752,95 @@ function fieldHtml(f){
   else ctl='<input type="'+(f.type==='date'?'date':'text')+'" id="'+id+'" data-path="'+esc(f.path)+'" value="'+esc(v)+'">';
   return '<div class="field" id="w-'+id+'">'+lab+(f.hint?'<div class="hint">'+esc(f.hint)+'</div>':'')+ctl+'</div>';
 }
+/* Steps of the baseline screen. L2, L3, L4 and L6 to L9 arrive in later slices. */
+const STEPS=[['profile','Entity profile'],['L1','L1 Foreign ownership'],['L5','L5 Corporate structure'],['eval','Baseline evaluation']];
+let STEP='profile';
+const STEP_HINT='The nine levers are this project\'s own grouping of the places foreign influence can sit, not a source\'s.';
+function setStep(id){
+  if(!STEPS.some(function(x){ return x[0]===id; })) return;
+  STEP=id;
+  if(id==='eval') renderEval();
+  applyStep();
+}
+function applyStep(){
+  Array.prototype.forEach.call(document.querySelectorAll('[data-stepcard]'),function(c){ c.classList.toggle('hidden',c.dataset.stepcard!==STEP); });
+  Array.prototype.forEach.call(document.querySelectorAll('#stepBar [data-step]'),function(b){ b.classList.toggle('on',b.dataset.step===STEP); b.setAttribute('aria-selected',b.dataset.step===STEP?'true':'false'); });
+}
+function renderSteps(){
+  document.getElementById('stepBar').innerHTML=STEPS.map(function(x){ return '<button class="btn small" type="button" role="tab" id="step-'+esc(x[0])+'" data-step="'+esc(x[0])+'">'+esc(x[1])+'</button>'; }).join('');
+  document.getElementById('stepHint').textContent=STEP_HINT;
+}
+function rowFieldHtml(list,row,f){
+  const id='l-'+row.id+'-'+f.k, v=row[f.k], data=' data-list="'+esc(list)+'" data-row="'+esc(row.id)+'" data-field="'+esc(f.k)+'"';
+  if(f.t==='cb') return '<label class="cbf"><input type="checkbox" id="'+esc(id)+'"'+data+(v===true?' checked':'')+'> '+esc(f.l)+'</label>';
+  let ctl;
+  if(f.t==='select') ctl='<select id="'+esc(id)+'"'+data+'>'+f.o.map(function(op){ return '<option value="'+esc(op)+'"'+(String(v||'')===op?' selected':'')+'>'+esc(op||'Not set')+'</option>'; }).join('')+'</select>';
+  else ctl='<input type="text" id="'+esc(id)+'"'+data+' value="'+esc(v)+'"'+(f.t==='num'?' inputmode="decimal"':'')+'>';
+  return '<div class="field"><label for="'+esc(id)+'">'+esc(f.l)+'</label>'+ctl+'</div>';
+}
+function listHtml(list){
+  const sp=LISTS[list], rs=leverRows(CUR,list);
+  return '<div class="sect list" id="list-'+esc(list)+'"><h3>'+esc(sp.title)+'</h3><div class="hint">'+esc(sp.hint)+'</div>'
+    +rs.map(function(row){
+      return '<div class="lrow" id="row-'+esc(row.id)+'">'+sp.fields.map(function(f){ return rowFieldHtml(list,row,f); }).join('')
+        +'<button class="btn small danger rm" type="button" data-act="rmrow" data-list="'+esc(list)+'" data-row="'+esc(row.id)+'" title="Remove this row" aria-label="Remove this row">\u2715</button></div>';
+    }).join('')
+    +'<button class="btn small" type="button" data-act="addrow" data-list="'+esc(list)+'">+ '+esc(sp.add)+'</button></div>';
+}
+function renderLevers(){
+  if(!CUR) return;
+  Object.keys(LEVERS).forEach(function(l){
+    const lv=LEVERS[l];
+    document.getElementById('lever'+l).innerHTML='<h2>'+esc(lv.title)+'</h2>'+lv.lists.map(listHtml).join('')
+      +'<div class="field check"><input type="checkbox" id="complete-'+esc(l)+'" data-complete="'+esc(l)+'"'+(isComplete(CUR.baseline.complete,l)?' checked':'')+'><label for="complete-'+esc(l)+'">'+esc(lv.confirm)+'</label></div>'
+      +'<div class="hint">An empty table cannot show that nothing exists: until this is confirmed, an answer this area decides that would otherwise be No is Undetermined.</div>';
+  });
+}
+/* Baseline evaluation page (DESIGN.md section 12, item 3). */
+const ANSWER_LABEL={yes:['Yes','warn'],no:['No','ok'],undetermined:['Undetermined','warn'],notEvaluated:['Not yet evaluated','na']};
+function renderEval(){
+  const box=document.getElementById('evalView'); if(!box) return;
+  if(!CUR){ box.innerHTML=''; return; }
+  const ev=evaluateBaseline(CUR);
+  const body=FORM_ITEMS.map(function(it){
+    const o=ev.items[it.key], lab=ANSWER_LABEL[o.answer];
+    const detail=o.reasons.map(function(x){ return '<div class="small"><b>'+esc(x.rule)+'</b> '+esc(x.msg)+'</div>'; }).join('')
+      +o.causes.map(function(x){ return '<div class="small muted">'+esc(x.msg)+'</div>'; }).join('')
+      +(o.answer==='notEvaluated'?'<div class="small muted">'+(it.key==='4'?'Only the voting-majority, foreign-parent and board-seat part of this item is evaluated so far; it is not Yes on that part.':'This item is not evaluated yet. This is not an answer of No.')+'</div>':'');
+    return '<tr data-item="'+esc(it.key)+'"><td>'+esc(it.label)+'</td><td>'+esc(it.wording)+'</td><td class="ans" data-answer="'+esc(o.answer)+'"><span class="chip '+lab[1]+'">'+esc(lab[0])+'</span></td><td>'+detail+'</td></tr>';
+  }).join('');
+  const fnd=ev.findings.filter(function(f){ return !f.reviewed; });
+  box.innerHTML='<h2>Baseline evaluation</h2>'
+    +'<p class="small">Form edition: <b id="evalEdition">'+esc(FORM_EDITION)+'</b>. This page shows the ten Yes/No items of the form for the baseline recorded so far. Questions 1 and 2, and the voting-majority, foreign-parent and board-seat part of Question 4, are evaluated; the other items are shown as not yet evaluated, which is not an answer of No. There is no outcome class until a scenario exists.</p>'
+    +'<div id="evalStatements"></div>'
+    +'<table class="eval" id="evalTable"><thead><tr><th>Item</th><th>Form wording</th><th>Answer</th><th>Reasons</th></tr></thead><tbody>'+body+'</tbody></table>'
+    +(fnd.length?'<h3 style="margin-top:12px">Findings</h3>'+fnd.map(function(f){ return '<div class="find '+esc(f.sev)+'" data-rule="'+esc(f.rule)+'"><div class="fh">'+esc(f.title)+'</div><div>'+esc(f.msg)+'</div><div class="fr">'+esc(f.rule)+' \u00b7 '+esc(f.ref)+'</div></div>'; }).join(''):'');
+  document.getElementById('evalStatements').appendChild(statementsEl(true));
+}
 function renderEntity(){
   if(!CUR) return;
   document.getElementById('entTitle').textContent=txt(CUR.entity.legalName)||'(unnamed entity)';
   document.getElementById('entForm').innerHTML='<h2>Entity profile</h2><div class="grid2">'+ENTITY_FIELDS.map(fieldHtml).join('')+'</div>';
+  renderSteps(); renderLevers(); if(STEP==='eval') renderEval(); applyStep();
   refreshFindings();
+}
+/* Lever table edits: input and change events carry data-list, data-row and
+   data-field; a completeness checkbox carries data-complete. */
+function onRowInput(e){
+  const el=e.target, d=el&&el.dataset; if(!d||!CUR) return;
+  if(d.complete){ if(setComplete(CUR,d.complete,el.checked)){ touch(); refreshFindings(); } return; }
+  if(!d.list||!d.row||!d.field) return;
+  const o={}; o[d.field]=el.type==='checkbox'?el.checked:el.value;
+  if(updateLeverRow(CUR,d.list,d.row,o)){ touch(); refreshFindings(); }
+}
+function onEntityClick(e){
+  const b=e.target.closest('button'); if(!b||!CUR) return;
+  if(b.dataset.step){ setStep(b.dataset.step); return; }
+  if(b.dataset.act==='addrow'&&LISTS[b.dataset.list]){
+    const row=addLeverRow(CUR,b.dataset.list); touch(); renderLevers(); refreshFindings();
+    const n=document.getElementById('l-'+row.id+'-name'); if(n) n.focus(); return; }
+  if(b.dataset.act==='rmrow'&&LISTS[b.dataset.list]){
+    if(removeLeverRow(CUR,b.dataset.list,b.dataset.row)){ touch(); renderLevers(); refreshFindings(); } }
 }
 function onFieldInput(e){
   const el=e.target; const p=el&&el.dataset&&el.dataset.path; if(!p||!CUR) return;
@@ -540,7 +868,7 @@ function refreshFindings(){
 }
 async function onFindingClick(e){
   const b=e.target.closest('button'); if(!b||!CUR) return;
-  if(b.dataset.go){ const el=document.getElementById(b.dataset.go); if(el){ if(el.scrollIntoView) try{ el.scrollIntoView({block:'center'}); }catch(x){} el.focus(); } return; }
+  if(b.dataset.go){ const el=document.getElementById(b.dataset.go); if(el){ const card=el.closest('[data-stepcard]'); if(card&&card.classList.contains('hidden')) setStep(card.dataset.stepcard); if(el.scrollIntoView) try{ el.scrollIntoView({block:'center'}); }catch(x){} el.focus(); } return; }
   if(b.dataset.act==='review'){
     const note=await window.uiPrompt('Why is this warning acceptable? The note is kept with the record.',{ok:'Mark reviewed',multiline:true}); if(note==null) return;
     if(reviewWarning(CUR,b.dataset.key,note)){ touch(); refreshFindings(); } return; }
@@ -577,6 +905,9 @@ function bindGlobal(){
   const ev=document.getElementById('entityView');
   ev.addEventListener('input',onFieldInput);
   ev.addEventListener('change',onFieldInput);
+  ev.addEventListener('input',onRowInput);
+  ev.addEventListener('change',onRowInput);
+  ev.addEventListener('click',onEntityClick);
   document.getElementById('findPanel').addEventListener('click',onFindingClick);
   document.getElementById('settingsView').addEventListener('click',function(e){ const b=e.target.closest('[data-set]'); if(b){ const p=b.dataset.set.split(':'); settingsSet(p[0],p[1]); showSettings(); return; } if(e.target.id==='setBack') showDashboard(); });
   document.addEventListener('visibilitychange',function(){ if(document.visibilityState==='hidden') flushSave(); });

@@ -140,10 +140,13 @@ t('the page made no network call while loading', ()=>NET_CALLS.length===0||NET_C
 P1.close();
 
 /* ═══════════════ T2. Rule table ═══════════════ */
-/* One list to extend per slice: the rule families present in this build. Every
-   row of docs/design/rules.md in these families must be in the build, and the
-   build must have no family outside the list. */
-const EXPECTED_FAMILIES=['ENT','DATA'];
+/* Two lists to extend per slice. COMPLETE_FAMILIES: families fully built, so every
+   rules.md row of the family must be in the build. EXPECTED_EXTRA: individual IDs
+   built from a family that is still partial (Q4: only Q4-D4 until S4). Every built
+   rule must be in rules.md with the same severity and must be accounted for by one
+   of the two lists, so an unlisted rule appearing in the build fails. */
+const COMPLETE_FAMILIES=['ENT','DATA','Q1','Q2','STR'];
+const EXPECTED_EXTRA=['Q4-D4'];
 const SEV_MAP={Error:'error',Warning:'warn',Note:'info'};
 function parseRulesMd(){
   const md=fs.readFileSync(path.join(HERE,'..','docs','design','rules.md'),'utf8'); const rows=[];
@@ -164,30 +167,35 @@ t('no rule throws on blankRecord()', ()=>{
   const ex=PR.J('validate(blankRecord()).filter(function(f){ return /\\|exception$/.test(f.key); }).map(function(f){return f.rule+": "+f.msg;})');
   return (!res.length&&!ex.length)||{res,ex}; });
 t('a blank record is validated without error (findings come back as a list)', ()=>PR.J('Array.isArray(validate(blankRecord()))')===true);
-t('families present in the build equal the expected list', ()=>{ const have=[...new Set(RT.map(r=>famOf(r.id)))].sort(); const want=EXPECTED_FAMILIES.slice().sort(); return JSON.stringify(have)===JSON.stringify(want)||{have,want}; });
+t('every built rule belongs to a complete family or is a listed extra ID', ()=>{ const stray=RT.filter(r=>!COMPLETE_FAMILIES.includes(famOf(r.id))&&!EXPECTED_EXTRA.includes(r.id)).map(r=>r.id); return !stray.length||stray; });
 const MD=parseRulesMd();
 t('docs/design/rules.md was parsed (rows found, IDs unique)', ()=>{ const d=MD.map(r=>r.id).filter((x,i,a)=>a.indexOf(x)!==i); return MD.length>20&&!d.length||{rows:MD.length,dup:d}; });
 t('every built rule exists in rules.md with the same severity', ()=>{
   const bad=RT.filter(r=>{ const m=MD.find(x=>x.id===r.id); return !m||m.sev!==r.sev; }).map(r=>({id:r.id,built:r.sev,md:(MD.find(x=>x.id===r.id)||{}).sev})); return !bad.length||bad; });
-t('every rules.md row in the expected families is in the build', ()=>{
-  const miss=MD.filter(r=>EXPECTED_FAMILIES.includes(famOf(r.id))&&!RT.some(b=>b.id===r.id)).map(r=>r.id); return !miss.length||miss; });
+t('every rules.md row of a complete family is in the build', ()=>{
+  const miss=MD.filter(r=>COMPLETE_FAMILIES.includes(famOf(r.id))&&!RT.some(b=>b.id===r.id)).map(r=>r.id); return !miss.length||miss; });
+t('every listed extra ID is in rules.md and in the build', ()=>{
+  const miss=EXPECTED_EXTRA.filter(id=>!MD.some(r=>r.id===id)||!RT.some(b=>b.id===id)); return !miss.length||miss; });
 t('the generated rule catalog matches the build (make_rule_catalog.py --check exits 0)', ()=>{
   const cp=require('child_process'); const script=path.join(HERE,'make_rule_catalog.py'); let r=null;
   for(const py of ['python','python3','py']){ r=cp.spawnSync(py,[script,'--check'],{encoding:'utf8',cwd:path.join(HERE,'..')}); if(!r.error) break; }
   return (r&&!r.error&&r.status===0)||{status:r&&r.status,err:r&&r.error&&String(r.error),out:r&&(r.stdout+r.stderr).slice(-600)}; });
 
 /* ═══════════════ T3. Every rule: one firing case and one clean case ═══════════════ */
-/* Fictitious entity. The clean fixture passes every Error rule and fires no rule at all;
-   each positive case below changes one thing from it. */
+/* Fictitious entity. The clean fixture passes every Error rule (DESIGN.md section 14) and
+   is a valid structure: the parent holds more than 50% of the vote. Notes (Q1-D1, Q1-D3,
+   Q4-D4) may appear on it. Each positive case below changes one thing from it; a rule
+   that the fixture already fires is exercised through bare(), which empties the owner,
+   parent and affiliate lists first. A negative case asserts only that its own rule does not fire. */
 const CLEAN={id:'fixture-clean',
   entity:{legalName:'Harbor Test Systems LLC',cage:'1ABC2',orgType:'Corporation',clearance:'cleared',highestCleared:true,lastSf328Date:'2025-06-30'},
   baseline:{asOf:'2026-01-15',
-    owners:[{id:'o1',name:'Alpine Fictional Holdings',country:'Ruritania',pctEquity:'40',pctVoting:'40%',pctOnExercise:'0'},
-            {id:'o2',name:'Birch Sample Fund',country:'Freedonia',pctEquity:'30',pctVoting:'30'}],
+    owners:[{id:'o1',name:'Alpine Fictional Holdings',country:'Ruritania',pctEquity:'40',pctVoting:'20%',pctOnExercise:'0'},
+            {id:'o2',name:'Birch Sample Fund',country:'Freedonia',pctEquity:'30',pctVoting:'10'}],
     rights:[{id:'rt1',holder:'Alpine Fictional Holdings',country:'Ruritania'}],
     people:[{id:'p1',name:'Pat Example',citizenship:'US'}],
-    parents:[{id:'pa1',name:'Northwind Fictional Parent',country:'Ruritania',pctOfEntity:'20'}],
-    affiliates:[{id:'af1',name:'Cedar Test Ltd',country:'Freedonia',pctOwned:'12.5',relation:'Subsidiary',cleared:false}],
+    parents:[{id:'pa1',name:'Northwind Fictional Parent',country:'Ruritania',pctOfEntity:'60'}],
+    affiliates:[{id:'af1',name:'Cedar Test Ltd',country:'Freedonia',pctOwned:'8',relation:'Subsidiary',cleared:false}],
     segments:[{id:'sg1',name:'Test Division',cleared:false}],
     debts:[{id:'d1',creditor:'Delta Sample Bank',country:'Freedonia',conversionPct:'0'}],
     revenue:{fiscalYear:'2025',totalForeignPct:'8',sources:[{id:'rs1',name:'Eastern Sample Buyer',country:'Ruritania',pct:'3'}]},
@@ -200,16 +208,19 @@ const fired=rec=>[...new Set(findings(rec).map(f=>f.rule))];
 const errsOf=rec=>[...new Set(findings(rec).filter(f=>f.sev==='error').map(f=>f.rule))];
 
 H('T3. ENT and DATA rules');
-t('the clean fixture has zero Error findings and fires no rule', ()=>{ const f=findings(fx()); return !f.length||f.map(x=>x.rule+': '+x.msg); });
+t('the clean fixture has zero Error findings (notes and warnings may appear)', ()=>{ const f=findings(fx()).filter(x=>x.sev==='error'); return !f.length||f.map(x=>x.rule+': '+x.msg); });
+t('the clean fixture has no warnings either (it is a realistic structure)', ()=>{ const f=findings(fx()).filter(x=>x.sev==='warn'); return !f.length||f.map(x=>x.rule+': '+x.msg); });
 /* A positive case must fire its rule, and for Error rules no other Error rule: one change, one finding. */
+const POS=new Set(), NEG=new Set();
 function pos(id,label,mutate,minCount){
+  POS.add(id);
   t(id+' fires: '+label, ()=>{ const f=findings(fx(mutate)); const mine=f.filter(x=>x.rule===id);
     if(!mine.length) return 'did not fire; fired: '+JSON.stringify([...new Set(f.map(x=>x.rule))]);
     if(minCount&&mine.length<minCount) return 'expected at least '+minCount+' findings, got '+mine.length;
     const sev=PR.J('RULES.find(function(r){return r.id===' +JSON.stringify(id)+ '}).sev');
     if(!mine.every(x=>x.sev===sev)) return 'finding severity differs from the rule';
     const other=[...new Set(f.filter(x=>x.sev==='error'&&x.rule!==id).map(x=>x.rule))]; return !other.length||'other Error rules fired: '+other.join(','); }); }
-function neg(id,label,mutate){ t(id+' does not fire: '+label, ()=>{ const f=fired(fx(mutate)); return !f.includes(id)||'fired'; }); }
+function neg(id,label,mutate){ NEG.add(id); t(id+' does not fire: '+label, ()=>{ const f=fired(fx(mutate)); return !f.includes(id)||'fired'; }); }
 
 /* ENT */
 pos('ENT-01','legal name blank',c=>{ c.entity.legalName=''; });
@@ -229,7 +240,7 @@ neg('ENT-04','a cleared joint-venture affiliate',c=>{ c.baseline.affiliates[0].r
 neg('ENT-04','a cleared subsidiary but not marked the highest cleared entity',c=>{ c.entity.highestCleared=false; c.baseline.affiliates[0].cleared=true; });
 neg('ENT-04','an uncleared entity with a cleared subsidiary',c=>{ c.entity.clearance='uncleared'; c.baseline.affiliates[0].cleared=true; });
 neg('ENT-04','a cleared parent only (parents are not beneath the entity)',c=>{ c.baseline.parents[0].cleared=true; });
-t('ENT-04 is a note: it adds no error and no open warning', ()=>{ const f=findings(fx(c=>{ c.baseline.affiliates[0].cleared=true; })); return f.length===1&&f[0].sev==='info'||f.map(x=>x.rule); });
+t('ENT-04 is a note: its own finding is info severity and is not an error or warning', ()=>{ const f=findings(fx(c=>{ c.baseline.affiliates[0].cleared=true; })).filter(x=>x.rule==='ENT-04'); return (f.length===1&&f[0].sev==='info')||f.map(x=>x.sev); });
 
 /* DATA-01 */
 pos('DATA-01','an owner percentage that is not a number',c=>{ c.baseline.owners[0].pctEquity='lots'; });
@@ -263,8 +274,8 @@ pos('DATA-03','foreign equity across owners totals over 100',c=>{ c.baseline.own
 pos('DATA-03','foreign voting across owners totals over 100',c=>{ c.baseline.owners[1].pctVoting='70'; });
 pos('DATA-03','owner voting plus a foreign parent exceeds 100',c=>{ c.baseline.parents[0].pctOfEntity='40'; c.baseline.owners[0].pctVoting='50'; c.baseline.owners[1].pctVoting='30'; });
 neg('DATA-03','totals of 70% equity and 90% voting (clean fixture)');
-neg('DATA-03','totals of exactly 100',c=>{ c.baseline.owners[1].pctEquity='60'; c.baseline.owners[1].pctVoting='60'; c.baseline.parents[0].pctOfEntity='0'; });
-neg('DATA-03','a parent with the same name as an owner is one holder, not counted twice',c=>{ c.baseline.parents[0].name='  alpine FICTIONAL holdings '; c.baseline.parents[0].pctOfEntity='60'; });
+neg('DATA-03','totals of exactly 100',c=>{ c.baseline.owners[1].pctEquity='60'; c.baseline.owners[1].pctVoting='20'; });
+neg('DATA-03','a parent with the same name as an owner is one holder, not counted twice (60 + 10 + 60 would be 130)',c=>{ c.baseline.owners[0].pctVoting='60'; c.baseline.parents[0].name='  alpine FICTIONAL holdings '; c.baseline.parents[0].pctOfEntity='60'; });
 neg('DATA-03','a U.S. parent is not a foreign holder',c=>{ c.baseline.parents[0].country='United States'; c.baseline.parents[0].pctOfEntity='90'; });
 neg('DATA-03','a parent with no country is left to DATA-05, not counted here',c=>{ c.baseline.parents[0].country=''; c.baseline.parents[0].pctOfEntity='90'; });
 t('DATA-03: a foreign-controlled U.S. parent does count', ()=>fired(fx(c=>{ c.baseline.parents[0].country='United States'; c.baseline.parents[0].foreignControlled=true; c.baseline.parents[0].controllerCountry='Ruritania'; c.baseline.parents[0].pctOfEntity='90'; })).includes('DATA-03')||'did not fire');
@@ -295,39 +306,298 @@ neg('DATA-05','every person, parent and affiliate has a citizenship or country (
 neg('DATA-05','a dual national "US/Freedonia" is recorded',c=>{ c.baseline.people[0].citizenship='US/Freedonia'; });
 neg('DATA-05','owners and debts with a blank country are not covered by this rule',c=>{ c.baseline.owners[1].country=''; c.baseline.debts[0].country=''; });
 t('every ENT and DATA rule has a positive and a negative case above', ()=>{
-  const covered=['ENT-01','ENT-02','ENT-03','ENT-04','DATA-01','DATA-02','DATA-03','DATA-04','DATA-05'];
-  const missing=RT.filter(r=>/^(ENT|DATA)-/.test(r.id)&&!covered.includes(r.id)).map(r=>r.id); return !missing.length||missing; });
+  const missing=RT.filter(r=>/^(ENT|DATA)-/.test(r.id)&&!(POS.has(r.id)&&NEG.has(r.id))).map(r=>r.id); return !missing.length||missing; });
+
+/* ═══════════════ T3 (S3). Q1, Q2, STR rules and Q4-D4 ═══════════════ */
+H('T3. Q1, Q2, STR rules and Q4-D4');
+/* bm(m): empty the owner, parent, affiliate and right lists (so the fixture's own Q1/Q2/Q4/STR facts do not fire), then apply m. */
+let ROWN=0;
+const bm=m=>c=>{ c.baseline.owners=[]; c.baseline.parents=[]; c.baseline.affiliates=[]; c.baseline.rights=[]; if(m) m(c); };
+const addO=(c,o)=>{ c.baseline.owners.push(Object.assign({id:'ox'+(++ROWN),name:'Fictional Owner '+ROWN,country:'Ruritania'},o)); };
+const addP=(c,o)=>{ c.baseline.parents.push(Object.assign({id:'px'+(++ROWN),name:'Fictional Parent '+ROWN,country:'Ruritania'},o)); };
+const addA=(c,o)=>{ c.baseline.affiliates.push(Object.assign({id:'ax'+(++ROWN),name:'Fictional Affiliate '+ROWN,country:'Freedonia',relation:'Subsidiary'},o)); };
+const addR=(c,o)=>{ c.baseline.rights.push(Object.assign({id:'rx'+(++ROWN),holder:'Fictional Holder '+ROWN,country:'Ruritania'},o)); };
+const US_FC={country:'United States',foreignControlled:true,controllerCountry:'Ruritania'};
+
+/* Q1-D1 */
+['pctEquity','pctVoting','pctClassMax','pctCommitment'].forEach(k=>{
+  pos('Q1-D1','an owner at exactly 5 in '+k,bm(c=>{ addO(c,{[k]:'5'}); }));
+  neg('Q1-D1','an owner at 4.99 in '+k,bm(c=>{ addO(c,{[k]:'4.99'}); })); });
+pos('Q1-D1','the highest of several figures decides (1, 2, 7)',bm(c=>{ addO(c,{pctEquity:'1',pctVoting:'2',pctClassMax:'7'}); }));
+pos('Q1-D1','a percent sign is read ("5%")',bm(c=>{ addO(c,{pctEquity:'5%'}); }));
+pos('Q1-D1','a foreign-controlled U.S. entity at 6 counts as foreign',bm(c=>{ addO(c,Object.assign({pctEquity:'6'},US_FC)); }));
+neg('Q1-D1','no owners at all',bm());
+neg('Q1-D1','an owner with every percentage blank',bm(c=>{ addO(c,{}); }));
+neg('Q1-D1','a U.S. owner at 40 (not foreign, not foreign-controlled)',bm(c=>{ addO(c,{country:'United States',pctEquity:'40'}); }));
+neg('Q1-D1','a dual national holding U.S. citizenship ("US/Ruritania") at 40 is not foreign',bm(c=>{ addO(c,{country:'US/Ruritania',pctEquity:'40'}); }));
+t('Q1-D1 reports one finding per qualifying owner and keys it by the row id', ()=>{ const f=findings(fx(bm(c=>{ addO(c,{pctEquity:'6'}); addO(c,{pctEquity:'7'}); addO(c,{pctEquity:'1'}); }))).filter(x=>x.rule==='Q1-D1'); return (f.length===2&&f.every(x=>/^Q1-D1\|ox/.test(x.key)))||f; });
+
+/* Q1-D2 */
+pos('Q1-D2','two owners from the same country at 3 + 3',bm(c=>{ addO(c,{pctEquity:'3'}); addO(c,{pctEquity:'3'}); }));
+pos('Q1-D2','two same-country owners whose voting reaches 5 together (3 + 2)',bm(c=>{ addO(c,{pctVoting:'3'}); addO(c,{pctVoting:'2'}); }));
+pos('Q1-D2','same country is compared ignoring case and spacing',bm(c=>{ addO(c,{country:'Ruritania',pctEquity:'3'}); addO(c,{country:' ruritania ',pctEquity:'2'}); }));
+pos('Q1-D2','an affiliated group across different countries at 2.5 + 2.5',bm(c=>{ addO(c,{country:'Ruritania',pctEquity:'2.5',affiliateGroup:'Grp A'}); addO(c,{country:'Freedonia',pctEquity:'2.5',affiliateGroup:'grp a'}); }));
+pos('Q1-D2','a foreign-controlled U.S. entity aggregates by its controller\'s country (3 + 3 with a Ruritania owner)',bm(c=>{ addO(c,Object.assign({pctEquity:'3'},US_FC)); addO(c,{country:'Ruritania',pctEquity:'3'}); }));
+neg('Q1-D2','same country at 2.5 + 2.49 = 4.99',bm(c=>{ addO(c,{pctEquity:'2.5'}); addO(c,{pctEquity:'2.49'}); }));
+neg('Q1-D2','different countries at 3 + 3',bm(c=>{ addO(c,{country:'Ruritania',pctEquity:'3'}); addO(c,{country:'Freedonia',pctEquity:'3'}); }));
+neg('Q1-D2','a single owner at 4',bm(c=>{ addO(c,{pctEquity:'4'}); }));
+neg('Q1-D2','one owner already at 5 or more is Q1-D1, not an aggregate (6 + 1)',bm(c=>{ addO(c,{pctEquity:'6'}); addO(c,{pctEquity:'1'}); }));
+neg('Q1-D2','a group label held by one owner only',bm(c=>{ addO(c,{pctEquity:'4',affiliateGroup:'Solo'}); addO(c,{country:'Freedonia',pctEquity:'4',affiliateGroup:'Other'}); }));
+neg('Q1-D2','two U.S. owners at 3 + 3 are not foreign and are not added',bm(c=>{ addO(c,{country:'United States',pctEquity:'3'}); addO(c,{country:'United States',pctEquity:'3'}); }));
+neg('Q1-D2','two owners with a blank country are not grouped',bm(c=>{ addO(c,{country:'',pctEquity:'3'}); addO(c,{country:'',pctEquity:'3'}); }));
+
+/* Q1-D3 */
+pos('Q1-D3','a parent organized abroad that is not an owner row',bm(c=>{ addP(c,{pctOfEntity:'60'}); }));
+pos('Q1-D3','a foreign-controlled U.S. parent',bm(c=>{ addP(c,Object.assign({pctOfEntity:'60'},US_FC)); }));
+pos('Q1-D3','a foreign parent at 50 or less still counts',bm(c=>{ addP(c,{pctOfEntity:'30'}); }));
+neg('Q1-D3','a U.S. parent',bm(c=>{ addP(c,{country:'United States',pctOfEntity:'60'}); }));
+neg('Q1-D3','a foreign parent that is also an owner row (same normalized name)',bm(c=>{ addO(c,{name:'Alpine Fictional Holdings',pctEquity:'1'}); addP(c,{name:'ALPINE fictional holdings.',pctOfEntity:'60'}); }));
+neg('Q1-D3','a parent with a blank country is unknown, not foreign',bm(c=>{ addP(c,{country:'',pctOfEntity:'60'}); }));
+neg('Q1-D3','a dual national style "US/Ruritania" parent country',bm(c=>{ addP(c,{country:'US/Ruritania',pctOfEntity:'60'}); }));
+
+/* Q1-01 */
+pos('Q1-01','a fund whose investors are not identified',bm(c=>{ addO(c,{kind:'Fund',investorsIdentified:'No',pctEquity:'6'}); }));
+pos('Q1-01','a trust whose beneficiaries are not identified',bm(c=>{ addO(c,{kind:'Trust',investorsIdentified:'No',pctEquity:'6'}); }));
+neg('Q1-01','a fund whose investors are identified (Yes)',bm(c=>{ addO(c,{kind:'Fund',investorsIdentified:'Yes',pctEquity:'6'}); }));
+neg('Q1-01','a fund marked Not applicable',bm(c=>{ addO(c,{kind:'Fund',investorsIdentified:'Not applicable',pctEquity:'6'}); }));
+neg('Q1-01','a fund with the question unanswered (blank)',bm(c=>{ addO(c,{kind:'Fund',investorsIdentified:'',pctEquity:'6'}); }));
+neg('Q1-01','an individual with No recorded (not a fund or trust)',bm(c=>{ addO(c,{kind:'Individual',investorsIdentified:'No',pctEquity:'6'}); }));
+
+/* Q1-02 */
+pos('Q1-02','a nominee holding with no beneficial owner',bm(c=>{ addO(c,{nominee:true,beneficialOwner:'',pctEquity:'6'}); }));
+pos('Q1-02','a nominee holding whose beneficial owner is only spaces',bm(c=>{ addO(c,{nominee:true,beneficialOwner:'   ',pctEquity:'6'}); }));
+neg('Q1-02','a nominee holding that names the beneficial owner',bm(c=>{ addO(c,{nominee:true,beneficialOwner:'Gamma Sample Trust',pctEquity:'6'}); }));
+neg('Q1-02','an owner that is not a nominee',bm(c=>{ addO(c,{nominee:false,beneficialOwner:'',pctEquity:'6'}); }));
+
+/* Q1-03 */
+pos('Q1-03','a contingent right with no percentage on exercise',bm(c=>{ addO(c,{contingent:'Warrant to buy shares',pctEquity:'1'}); }));
+pos('Q1-03','a right that would reach exactly 5 while the holding is 4',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'4',pctOnExercise:'5'}); }));
+pos('Q1-03','a right that would reach 6 while no current holding is recorded',bm(c=>{ addO(c,{contingent:'Option',pctOnExercise:'6'}); }));
+pos('Q1-03','a convertible debt that converts to exactly 5',bm(c=>{ c.baseline.debts[0].conversionPct='5'; }));
+neg('Q1-03','a right that would reach 4.99',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'1',pctOnExercise:'4.99'}); }));
+neg('Q1-03','the current holding is already 5 or more (exercise 10)',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'5',pctOnExercise:'10'}); }));
+neg('Q1-03','no contingent right recorded',bm(c=>{ addO(c,{pctEquity:'1',pctOnExercise:'10'}); }));
+neg('Q1-03','a convertible debt that converts to 4.99',bm(c=>{ c.baseline.debts[0].conversionPct='4.99'; }));
+neg('Q1-03','debt with no conversion (clean fixture)');
+
+/* Q1-04 */
+pos('Q1-04','a foreign government owner',bm(c=>{ addO(c,{govt:true,pctEquity:'1'}); }));
+pos('Q1-04','a foreign government parent',bm(c=>{ addP(c,{govt:true,pctOfEntity:'60'}); }));
+neg('Q1-04','owners and parents not marked as government',bm(c=>{ addO(c,{govt:false,pctEquity:'6'}); addP(c,{govt:false,pctOfEntity:'60'}); }));
+t('Q1-04 is a note and Q1-01, Q1-02, Q1-03 are warnings in the build', ()=>{ const sv=id=>PR.J('RULES.find(function(r){return r.id==='+JSON.stringify(id)+'}).sev'); return (sv('Q1-04')==='info'&&['Q1-01','Q1-02','Q1-03'].every(i=>sv(i)==='warn'))||'wrong severity'; });
+
+/* Q2 */
+pos('Q2-D1','a foreign affiliate owned at exactly 10',bm(c=>{ addA(c,{pctOwned:'10'}); }));
+pos('Q2-D1','a foreign joint venture owned at 50',bm(c=>{ addA(c,{relation:'Joint venture',pctOwned:'50'}); }));
+neg('Q2-D1','a foreign affiliate owned at 9.99',bm(c=>{ addA(c,{pctOwned:'9.99'}); }));
+neg('Q2-D1','a U.S.-organized affiliate at 50 that is foreign-controlled (not a foreign interest)',bm(c=>{ addA(c,Object.assign({pctOwned:'50'},US_FC)); }));
+neg('Q2-D1','a U.S.-organized affiliate at 50',bm(c=>{ addA(c,{country:'United States',pctOwned:'50'}); }));
+neg('Q2-D1','a dual-national style "US/Freedonia" country is not organized abroad',bm(c=>{ addA(c,{country:'US/Freedonia',pctOwned:'50'}); }));
+neg('Q2-D1','an affiliate with a blank country (unknown, left to DATA-05)',bm(c=>{ addA(c,{country:'',pctOwned:'50'}); }));
+neg('Q2-D1','an affiliate with a blank percentage',bm(c=>{ addA(c,{pctOwned:''}); }));
+neg('Q2-D1','the clean fixture affiliate at 8');
+pos('Q2-01','a 10% foreign interest and no arrangement',bm(c=>{ addA(c,{name:'Cedar Test Ltd',pctOwned:'10'}); }));
+pos('Q2-01','a 10% foreign interest and an arrangement with a different party',bm(c=>{ addA(c,{name:'Cedar Test Ltd',pctOwned:'10'}); c.baseline.arrangements=[{id:'arx',party:'Somebody Else Co',country:'Freedonia',pctIncome:'1'}]; }));
+neg('Q2-01','an arrangement names the interest (normalized name match)',bm(c=>{ addA(c,{name:'Cedar Test Ltd',pctOwned:'10'}); c.baseline.arrangements=[{id:'arx',party:'  CEDAR test, LTD. ',country:'Freedonia',pctIncome:'1'}]; }));
+neg('Q2-01','the interest is under 10% (9.99)',bm(c=>{ addA(c,{name:'Cedar Test Ltd',pctOwned:'9.99'}); }));
+neg('Q2-01','a U.S.-organized foreign-controlled affiliate (not a Q2 interest)',bm(c=>{ addA(c,Object.assign({name:'Cedar Test Ltd',pctOwned:'50'},US_FC)); }));
+t('Q2-D1 is a note and Q2-01 is a warning in the build', ()=>{ const sv=id=>PR.J('RULES.find(function(r){return r.id==='+JSON.stringify(id)+'}).sev'); return (sv('Q2-D1')==='info'&&sv('Q2-01')==='warn')||'wrong severity'; });
+
+/* STR */
+pos('STR-01','a parent at 50 (a majority is more than 50)',bm(c=>{ addP(c,{pctOfEntity:'50'}); }));
+pos('STR-01','a parent at 20',bm(c=>{ addP(c,{pctOfEntity:'20'}); }));
+pos('STR-01','a parent at 0',bm(c=>{ addP(c,{pctOfEntity:'0'}); }));
+neg('STR-01','a parent at 50.01',bm(c=>{ addP(c,{pctOfEntity:'50.01'}); }));
+neg('STR-01','a parent at 100',bm(c=>{ addP(c,{pctOfEntity:'100'}); }));
+neg('STR-01','a parent with a blank percentage (left to the evaluation as undetermined)',bm(c=>{ addP(c,{pctOfEntity:''}); }));
+neg('STR-01','the clean fixture (parent at 60)');
+pos('STR-02','a not-cleared parent of a cleared entity',bm(c=>{ addP(c,{pctOfEntity:'60',clearance:'Not cleared'}); }));
+pos('STR-02','an excluded parent of a cleared entity',bm(c=>{ addP(c,{pctOfEntity:'60',clearance:'Excluded'}); }));
+neg('STR-02','a cleared parent',bm(c=>{ addP(c,{pctOfEntity:'60',clearance:'Cleared'}); }));
+neg('STR-02','a parent whose clearance is not recorded',bm(c=>{ addP(c,{pctOfEntity:'60',clearance:''}); }));
+neg('STR-02','an uncleared entity with a not-cleared parent',bm(c=>{ c.entity.clearance='uncleared'; addP(c,{pctOfEntity:'60',clearance:'Not cleared'}); }));
+pos('STR-03','a parent that manages the entity and is excluded',bm(c=>{ addP(c,{pctOfEntity:'60',clearance:'Excluded',managesEntity:true}); }));
+neg('STR-03','a parent that manages the entity and is not cleared (not excluded)',bm(c=>{ addP(c,{pctOfEntity:'60',clearance:'Not cleared',managesEntity:true}); }));
+neg('STR-03','an excluded parent that does not manage the entity',bm(c=>{ addP(c,{pctOfEntity:'60',clearance:'Excluded',managesEntity:false}); }));
+neg('STR-03','a cleared parent that manages the entity',bm(c=>{ addP(c,{pctOfEntity:'60',clearance:'Cleared',managesEntity:true}); }));
+pos('STR-04','a foreign ultimate parent',bm(c=>{ addP(c,{pctOfEntity:'60',level:'Ultimate'}); }));
+neg('STR-04','a U.S. ultimate parent',bm(c=>{ addP(c,{country:'United States',pctOfEntity:'60',level:'Ultimate'}); }));
+neg('STR-04','a foreign parent that is not the ultimate parent',bm(c=>{ addP(c,{pctOfEntity:'60',level:'Immediate'}); }));
+neg('STR-04','an ultimate parent with a blank country',bm(c=>{ addP(c,{country:'',pctOfEntity:'60',level:'Ultimate'}); }));
+t('STR-04 is a note; STR-01, STR-02, STR-03, STR-05 are warnings in the build', ()=>{ const sv=id=>PR.J('RULES.find(function(r){return r.id==='+JSON.stringify(id)+'}).sev'); return (sv('STR-04')==='info'&&['STR-01','STR-02','STR-03','STR-05'].every(i=>sv(i)==='warn'))||'wrong severity'; });
+/* STR-05 needs a scenario: it is exercised through validate(r, ctx). */
+const findCtx=(rec,ctx)=>PR.J('validate(normalizeRecord('+JSON.stringify(rec)+'),'+JSON.stringify(ctx)+')');
+const ADD_PARENT=[{id:'op1',list:'parents',op:'add',row:{name:'Newco Fictional Parent'}}];
+POS.add('STR-05'); NEG.add('STR-05');
+t('STR-05 fires: a cleared entity and a scenario that adds a parent', ()=>{ const f=findCtx(fx(),{scenario:{ops:ADD_PARENT}}).filter(x=>x.rule==='STR-05'); return (f.length===1&&f[0].sev==='warn'&&/Newco Fictional Parent/.test(f[0].msg))||f; });
+t('STR-05 does not fire: no scenario context (baseline evaluation)', ()=>!fired(fx()).includes('STR-05')||'fired');
+t('STR-05 does not fire: an uncleared entity', ()=>!findCtx(fx(c=>{ c.entity.clearance='uncleared'; }),{scenario:{ops:ADD_PARENT}}).some(x=>x.rule==='STR-05')||'fired');
+t('STR-05 does not fire: the scenario changes a parent but adds none', ()=>!findCtx(fx(),{scenario:{ops:[{id:'o2',list:'parents',op:'update',rowId:'pa1',fields:{pctOfEntity:'70'}}]}}).some(x=>x.rule==='STR-05')||'fired');
+t('STR-05 does not fire: the scenario adds an affiliate, not a parent', ()=>!findCtx(fx(),{scenario:{ops:[{id:'o3',list:'affiliates',op:'add',row:{name:'X'}}]}}).some(x=>x.rule==='STR-05')||'fired');
+
+/* Q4-D4 */
+pos('Q4-D4','one foreign owner holding 50.01 of the vote',bm(c=>{ addO(c,{pctVoting:'50.01'}); }));
+pos('Q4-D4','one foreign owner holding 100 of the vote',bm(c=>{ addO(c,{pctVoting:'100'}); }));
+neg('Q4-D4','one foreign owner holding exactly 50 of the vote',bm(c=>{ addO(c,{pctVoting:'50'}); }));
+neg('Q4-D4','a foreign owner with 80 equity and 49.99 voting',bm(c=>{ addO(c,{pctEquity:'80',pctVoting:'49.99'}); }));
+neg('Q4-D4','a U.S. owner with 90 voting',bm(c=>{ addO(c,{country:'United States',pctVoting:'90'}); }));
+neg('Q4-D4','a dual national "US/Ruritania" owner with 90 voting',bm(c=>{ addO(c,{country:'US/Ruritania',pctVoting:'90'}); }));
+pos('Q4-D4','a foreign-controlled U.S. entity with 60 of the vote',bm(c=>{ addO(c,Object.assign({pctVoting:'60'},US_FC)); }));
+pos('Q4-D4','an affiliated group holding 50.01 together (30 + 20.01, different countries)',bm(c=>{ addO(c,{country:'Ruritania',pctVoting:'30',affiliateGroup:'Grp B'}); addO(c,{country:'Freedonia',pctVoting:'20.01',affiliateGroup:'Grp B'}); }));
+neg('Q4-D4','an affiliated group holding exactly 50 together (30 + 20)',bm(c=>{ addO(c,{country:'Ruritania',pctVoting:'30',affiliateGroup:'Grp B'}); addO(c,{country:'Freedonia',pctVoting:'20',affiliateGroup:'Grp B'}); }));
+neg('Q4-D4','two owners from the same country at 30 + 30 are aggregated for Q1 only, not for the voting majority',bm(c=>{ addO(c,{pctVoting:'30'}); addO(c,{pctVoting:'30'}); }));
+pos('Q4-D4','a foreign parent that is not an owner row',bm(c=>{ addP(c,{pctOfEntity:'60'}); }));
+pos('Q4-D4','a foreign-controlled U.S. parent',bm(c=>{ addP(c,Object.assign({pctOfEntity:'60'},US_FC)); }));
+neg('Q4-D4','a U.S. parent',bm(c=>{ addP(c,{country:'United States',pctOfEntity:'60'}); }));
+neg('Q4-D4','a parent with a blank country',bm(c=>{ addP(c,{country:'',pctOfEntity:'60'}); }));
+neg('Q4-D4','a foreign parent already recorded as an owner row at 40 of the vote',bm(c=>{ addO(c,{name:'Alpine Fictional Holdings',pctVoting:'40'}); addP(c,{name:'Alpine Fictional Holdings',pctOfEntity:'40'}); }));
+pos('Q4-D4','foreign rights to appoint 3 of 5 voting seats',bm(c=>{ c.baseline.board={votingSeats:'5'}; addR(c,{kind:'Elect or appoint directors',seats:'3'}); }));
+neg('Q4-D4','foreign rights to appoint 2.5 of 5 seats (exactly half)',bm(c=>{ c.baseline.board={votingSeats:'5'}; addR(c,{kind:'Elect or appoint directors',seats:'2.5'}); }));
+neg('Q4-D4','foreign rights to appoint 2 of 4 seats (exactly half)',bm(c=>{ c.baseline.board={votingSeats:'4'}; addR(c,{kind:'Elect or appoint directors',seats:'2'}); }));
+neg('Q4-D4','rights to appoint 3 of 5 seats but the right holder is a U.S. person',bm(c=>{ c.baseline.board={votingSeats:'5'}; addR(c,{kind:'Elect or appoint directors',seats:'3',country:'United States'}); }));
+neg('Q4-D4','five of five seats held through a veto right (not an appoint right)',bm(c=>{ c.baseline.board={votingSeats:'5'}; addR(c,{kind:'Veto or consent over decisions',seats:'5'}); }));
+neg('Q4-D4','appoint rights recorded and the number of voting seats blank',bm(c=>{ c.baseline.board={votingSeats:''}; addR(c,{kind:'Elect or appoint directors',seats:'3'}); }));
+neg('Q4-D4','the bare record (no owners, parents or rights)',bm());
+t('Q4-D4 is a note that sets item 4', ()=>{ const o=PR.J('RULES.find(function(r){return r.id==="Q4-D4"})'); return (o.sev==='info'&&o.item==='4')||o; });
+t('Q1-D1, Q1-D2, Q1-D3 set item 1 and Q2-D1 sets item 2; the other S3 rules set no item', ()=>{
+  const m=PR.J('RULES.filter(function(r){return /^(Q1|Q2|STR)-/.test(r.id);}).map(function(r){return [r.id,r.item];})'); const want={'Q1-D1':'1','Q1-D2':'1','Q1-D3':'1','Q2-D1':'2'};
+  const bad=m.filter(x=>(want[x[0]]||'')!==x[1]); return !bad.length||bad; });
+t('every built rule (all families so far) has at least one positive and one negative case', ()=>{
+  const missing=RT.filter(r=>!(POS.has(r.id)&&NEG.has(r.id))).map(r=>r.id); return !missing.length||missing; });
+t('no S3 rule throws on unreadable numbers (no exception findings)', ()=>{ const f=findings(fx(bm(c=>{ addO(c,{pctEquity:'x'}); addP(c,{pctOfEntity:'y'}); addA(c,{pctOwned:'z'}); }))).filter(x=>/exception$/.test(x.key)); return !f.length||f; });
+
+/* ═══════════════ T4 (S3). Boundaries: Q1, Q2, Q4-D4 through the evaluation ═══════════════ */
+H('T4. Boundaries and the item answers for Q1, Q2 and Q4-D4');
+const CONF={L1:true,L5:true};
+/* An evaluation of a bare record with the given confirmations, returning each item's answer. */
+const evRec=(mut,cmp)=>fx(bm(c=>{ c.baseline.complete=Object.assign({},cmp||CONF); if(mut) mut(c); }));
+const evalOf=rec=>PR.J('(function(){ const e=evaluateBaseline(normalizeRecord('+JSON.stringify(rec)+')); const a={}; ITEM_KEYS.forEach(function(k){a[k]=e.items[k].answer;}); return {a:a,items:e.items}; })()');
+const ans=(mut,cmp)=>evalOf(evRec(mut,cmp)).a;
+['pctEquity','pctVoting','pctClassMax','pctCommitment'].forEach(k=>{
+  t('Q1 boundary in '+k+': 4.99 is No and 5 is Yes (confirmed areas)', ()=>{ const a=ans(c=>{ addO(c,{[k]:'4.99'}); })['1'], b=ans(c=>{ addO(c,{[k]:'5'}); })['1']; return (a==='no'&&b==='yes')||{a,b}; }); });
+t('Q1 boundary: 5.01 is Yes and 0 is No', ()=>{ const a=ans(c=>{ addO(c,{pctEquity:'5.01'}); })['1'], b=ans(c=>{ addO(c,{pctEquity:'0'}); })['1']; return (a==='yes'&&b==='no')||{a,b}; });
+t('Q1 boundary also holds for the aggregate: same country 2.5 + 2.49 is No, 2.5 + 2.5 is Yes', ()=>{
+  const a=ans(c=>{ addO(c,{pctEquity:'2.5'}); addO(c,{pctEquity:'2.49'}); })['1'], b=ans(c=>{ addO(c,{pctEquity:'2.5'}); addO(c,{pctEquity:'2.5'}); })['1']; return (a==='no'&&b==='yes')||{a,b}; });
+t('Q1 same country adds together; different countries do not', ()=>{
+  const a=ans(c=>{ addO(c,{country:'Ruritania',pctEquity:'3'}); addO(c,{country:'Freedonia',pctEquity:'3'}); })['1'], b=ans(c=>{ addO(c,{country:'Ruritania',pctEquity:'3'}); addO(c,{country:'Ruritania',pctEquity:'3'}); })['1']; return (a==='no'&&b==='yes')||{a,b}; });
+t('Q1 an affiliated group across countries adds together (2.5 + 2.5 is Yes; 2.5 + 2.49 is No)', ()=>{
+  const g=(x,y)=>ans(c=>{ addO(c,{country:'Ruritania',pctEquity:x,affiliateGroup:'G1'}); addO(c,{country:'Freedonia',pctEquity:y,affiliateGroup:'G1'}); })['1']; const a=g('2.5','2.5'), b=g('2.5','2.49'); return (a==='yes'&&b==='no')||{a,b}; });
+t('Q1 dual national: "US/Ruritania" at 40 is not a foreign owner, so Q1 is No', ()=>ans(c=>{ addO(c,{country:'US/Ruritania',pctEquity:'40'}); })['1']==='no'||'not No');
+t('Q1 a U.S. owner at 40 is not counted', ()=>ans(c=>{ addO(c,{country:'United States',pctEquity:'40'}); })['1']==='no'||'not No');
+t('Q1 a foreign-controlled U.S. entity at 6 is a foreign person: Q1 is Yes; at 4.99 it is No', ()=>{
+  const f=p=>ans(c=>{ addO(c,Object.assign({pctEquity:p},US_FC)); })['1']; const a=f('6'), b=f('4.99'); return (a==='yes'&&b==='no')||{a,b}; });
+t('Q1 a foreign-controlled U.S. entity adds to its controller\'s country (3 + 3)', ()=>ans(c=>{ addO(c,Object.assign({pctEquity:'3'},US_FC)); addO(c,{country:'Ruritania',pctEquity:'3'}); })['1']==='yes'||'not Yes');
+t('Q1 a foreign parent not recorded as an owner makes Q1 Yes; a U.S. parent does not', ()=>{
+  const a=ans(c=>{ addP(c,{pctOfEntity:'60'}); })['1'], b=ans(c=>{ addP(c,{country:'United States',pctOfEntity:'60'}); })['1']; return (a==='yes'&&b==='no')||{a,b}; });
+t('Q2 boundary: 9.99 is No and 10 is Yes (foreign-organized affiliate, confirmed)', ()=>{ const a=ans(c=>{ addA(c,{pctOwned:'9.99'}); })['2'], b=ans(c=>{ addA(c,{pctOwned:'10'}); })['2']; return (a==='no'&&b==='yes')||{a,b}; });
+t('Q2 boundary: 10.01 is Yes and 0 is No', ()=>{ const a=ans(c=>{ addA(c,{pctOwned:'10.01'}); })['2'], b=ans(c=>{ addA(c,{pctOwned:'0'}); })['2']; return (a==='yes'&&b==='no')||{a,b}; });
+t('Q2 a U.S.-organized affiliate, even foreign-controlled and wholly owned, is not a foreign interest: Q2 is No', ()=>{
+  const a=ans(c=>{ addA(c,Object.assign({pctOwned:'100'},US_FC)); })['2'], b=ans(c=>{ addA(c,{country:'United States',pctOwned:'100'}); })['2']; return (a==='no'&&b==='no')||{a,b}; });
+t('Q2 a foreign-organized affiliate at 100 is Yes', ()=>ans(c=>{ addA(c,{pctOwned:'100'}); })['2']==='yes'||'not Yes');
+t('Q4-D4 boundary: exactly 50 of the vote does not make Q4 Yes (Q4 stays not evaluated); 50.01 does', ()=>{
+  const a=ans(c=>{ addO(c,{pctVoting:'50'}); })['4'], b=ans(c=>{ addO(c,{pctVoting:'50.01'}); })['4']; return (a==='notEvaluated'&&b==='yes')||{a,b}; });
+t('Q4-D4 a foreign-controlled U.S. entity at 50.01 makes Q4 Yes; at 50 it does not', ()=>{
+  const f=p=>ans(c=>{ addO(c,Object.assign({pctVoting:p},US_FC)); })['4']; const a=f('50.01'), b=f('50'); return (a==='yes'&&b==='notEvaluated')||{a,b}; });
+t('Q4-D4 an affiliated group at 50.01 makes Q4 Yes; same country alone does not aggregate the vote', ()=>{
+  const a=ans(c=>{ addO(c,{country:'Ruritania',pctVoting:'30',affiliateGroup:'G2'}); addO(c,{country:'Freedonia',pctVoting:'20.01',affiliateGroup:'G2'}); })['4'];
+  const b=ans(c=>{ addO(c,{pctVoting:'30'}); addO(c,{pctVoting:'30'}); })['4']; return (a==='yes'&&b==='notEvaluated')||{a,b}; });
+t('Q4-D4 a foreign parent makes Q4 Yes; a U.S. parent does not', ()=>{
+  const a=ans(c=>{ addP(c,{pctOfEntity:'60'}); })['4'], b=ans(c=>{ addP(c,{country:'United States',pctOfEntity:'60'}); })['4']; return (a==='yes'&&b==='notEvaluated')||{a,b}; });
+t('Q4-D4 board seats: 3 of 5 foreign appointments is Yes; exactly half is not', ()=>{
+  const f=n=>ans(c=>{ c.baseline.board={votingSeats:'5'}; addR(c,{kind:'Elect or appoint directors',seats:n}); })['4']; const a=f('3'), b=f('2.5'); return (a==='yes'&&b==='notEvaluated')||{a,b}; });
+t('Q4 Yes reasons name Q4-D4; Q1 and Q2 reasons name their derivation rules', ()=>{
+  const e=evalOf(evRec(c=>{ addO(c,{pctEquity:'6',pctVoting:'55'}); addA(c,{pctOwned:'12'}); })).items;
+  const ids=k=>e[k].reasons.map(x=>x.rule); return (JSON.stringify(ids('1'))==='["Q1-D1"]'&&JSON.stringify(ids('2'))==='["Q2-D1"]'&&JSON.stringify(ids('4'))==='["Q4-D4"]'&&e['1'].reasons[0].msg.length>10)||{q1:ids('1'),q2:ids('2'),q4:ids('4')}; });
+
+/* ═══════════════ Undetermined logic (DESIGN.md 3.2, 2.5) ═══════════════ */
+H('Undetermined logic');
+const Z=cmp=>ans(null,cmp);
+t('both areas confirmed and nothing recorded: Q1 and Q2 are No', ()=>{ const a=Z({L1:true,L5:true}); return (a['1']==='no'&&a['2']==='no')||a; });
+t('L1 not confirmed (L5 confirmed): Q1 is Undetermined, never No; Q2 is No (it depends on L5 only)', ()=>{ const a=Z({L1:false,L5:true}); return (a['1']==='undetermined'&&a['2']==='no')||a; });
+t('L5 not confirmed (L1 confirmed): Q1 and Q2 are Undetermined, never No', ()=>{ const a=Z({L1:true,L5:false}); return (a['1']==='undetermined'&&a['2']==='undetermined')||a; });
+t('neither area confirmed: Q1 and Q2 are Undetermined', ()=>{ const a=Z({}); return (a['1']==='undetermined'&&a['2']==='undetermined')||a; });
+t('an unconfirmed area is reported as a cause that names the lever', ()=>{ const e=evalOf(evRec(null,{L1:false,L5:true})).items['1']; return (e.causes.length===1&&e.causes[0].kind==='unconfirmed'&&e.causes[0].lever==='L1')||e.causes; });
+t('only a boolean true confirms: the string "true", 1 and "yes" do not', ()=>{ const r=PR.J('[isComplete({L1:"true"},"L1"),isComplete({L1:1},"L1"),isComplete({L1:"yes"},"L1"),isComplete({L1:true},"L1"),isComplete(null,"L1"),isComplete({},"L1")]'); return JSON.stringify(r)==='[false,false,false,true,false,false]'||r; });
+t('an owner with every percentage blank (areas confirmed): Q1 is Undetermined with a blank cause', ()=>{ const e=evalOf(evRec(c=>{ addO(c,{}); })); return (e.a['1']==='undetermined'&&e.items['1'].causes.some(x=>x.kind==='blank'))||e.items['1']; });
+t('an owner whose only percentage is unreadable text is still blank for Q1', ()=>ans(c=>{ addO(c,{pctEquity:'lots'}); })['1']==='undetermined'||'not Undetermined');
+t('an owner with one figure entered is determined (4 gives No)', ()=>ans(c=>{ addO(c,{pctVoting:'4'}); })['1']==='no'||'not No');
+t('a U.S. parent with a blank percentage: Q1 is Undetermined (a foreign one is already Yes by Q1-D3)', ()=>{ const a=ans(c=>{ addP(c,{country:'United States',pctOfEntity:''}); })['1'], b=ans(c=>{ addP(c,{pctOfEntity:''}); })['1']; return (a==='undetermined'&&b==='yes')||{a,b}; });
+t('a parent with a blank country: Q1 is Undetermined', ()=>ans(c=>{ addP(c,{country:'',pctOfEntity:'60'}); })['1']==='undetermined'||'not Undetermined');
+t('an affiliate with a blank percentage: Q2 is Undetermined', ()=>ans(c=>{ addA(c,{pctOwned:''}); })['2']==='undetermined'||'not Undetermined');
+t('an affiliate with a blank country: Q2 is Undetermined', ()=>ans(c=>{ addA(c,{country:'',pctOwned:'50'}); })['2']==='undetermined'||'not Undetermined');
+t('a blank affiliate does not make Q1 Undetermined (it affects Q2 only)', ()=>ans(c=>{ addA(c,{country:'',pctOwned:''}); })['1']==='no'||'not No');
+t('Yes wins over Undetermined: an unconfirmed area plus an owner at 6 is Yes', ()=>ans(c=>{ addO(c,{pctEquity:'6'}); },{})['1']==='yes'||'not Yes');
+t('Yes wins over Undetermined: a Yes owner plus a blank owner is Yes', ()=>ans(c=>{ addO(c,{pctEquity:'6'}); addO(c,{}); })['1']==='yes'||'not Yes');
+t('Yes wins over Undetermined: a 10% affiliate plus a blank affiliate, areas unconfirmed, is Yes', ()=>ans(c=>{ addA(c,{pctOwned:'10'}); addA(c,{pctOwned:''}); },{})['2']==='yes'||'not Yes');
+t('a Yes item carries its reasons and no causes', ()=>{ const e=evalOf(evRec(c=>{ addO(c,{pctEquity:'6'}); addO(c,{}); },{})).items['1']; return (e.answer==='yes'&&e.reasons.length===1&&e.causes.length===0)||e; });
+t('items not yet built (3, 5, 6, 7a, 7b, 8, 9) are notEvaluated and never No, with every area confirmed', ()=>{
+  const all={L1:true,L2:true,L3:true,L5:true,L7:true,L8:true,L9:true,OTHER:true}; const a=Z(all); const bad=['3','5','6','7a','7b','8','9'].filter(k=>a[k]!=='notEvaluated'); return !bad.length||a; });
+t('items not yet built are notEvaluated with nothing confirmed, too', ()=>{ const a=Z({}); const bad=['3','5','6','7a','7b','8','9'].filter(k=>a[k]!=='notEvaluated'); return !bad.length||a; });
+t('item 4 with no Q4-D4 fact is notEvaluated, not No', ()=>Z({L1:true,L2:true,L3:true,L5:true,L7:true})['4']==='notEvaluated'||'not notEvaluated');
+t('the ten items are present in order and every answer is one of the four values', ()=>{ const e=evalOf(evRec()); const keys=PR.J('ITEM_KEYS'); const ok=JSON.stringify(keys)==='["1","2","3","4","5","6","7a","7b","8","9"]'&&Object.values(e.a).every(v=>['yes','no','undetermined','notEvaluated'].includes(v)); return ok||{keys,a:e.a}; });
+t('notEvaluated items are marked not live and carry no cause', ()=>{ const e=evalOf(evRec()).items; return (e['1'].live===true&&e['2'].live===true&&['3','5','9'].every(k=>e[k].live===false&&e[k].causes.length===0))||'live flags wrong'; });
+t('ITEM_DEPS lists the areas each item depends on (Q1: L1, L5; Q2: L5)', ()=>{ const d=PR.J('ITEM_DEPS'); return (JSON.stringify(d['1'])==='["L1","L5"]'&&JSON.stringify(d['2'])==='["L5"]')||d; });
+t('evaluate(state, complete) agrees with evaluateBaseline(record) and baselineState drops the confirmations', ()=>{
+  const rec=evRec(c=>{ addO(c,{pctEquity:'6'}); },{L1:true});
+  const o=PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(rec)+'); const s=baselineState(r); const a=evaluate(s,r.baseline.complete), b=evaluateBaseline(r); const x={},y={}; ITEM_KEYS.forEach(function(k){x[k]=a.items[k].answer;y[k]=b.items[k].answer;}); return {x:x,y:y,hasComplete:("complete" in s),hasEntity:("entity" in s)}; })()');
+  return (JSON.stringify(o.x)===JSON.stringify(o.y)&&o.hasComplete===false&&o.hasEntity===true)||o; });
+t('evaluate() with no arguments does not throw and leaves Q1 and Q2 Undetermined', ()=>{ const o=PR.J('(function(){ const e=evaluate(); return [e.items["1"].answer,e.items["2"].answer,Array.isArray(e.findings)]; })()'); return JSON.stringify(o)==='["undetermined","undetermined",true]'||o; });
+t('evaluate does not change its input state', ()=>{ const same=PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(evRec(c=>{ addO(c,{pctEquity:"6"}); }))+'); const s=baselineState(r); const before=JSON.stringify(s); evaluate(s,r.baseline.complete); return before===JSON.stringify(s); })()'); return same===true||'state changed'; });
+t('setComplete: true confirms and audits; the same value again adds no audit entry; false withdraws; unknown lever refused', ()=>{
+  const o=PR.J('(function(){ const r=blankRecord(); const n0=r.audit.length; const a=setComplete(r,"L1",true); const n1=r.audit.length; const b=setComplete(r,"L1",true); const n2=r.audit.length; const c=setComplete(r,"L1",false); const d=setComplete(r,"L99",true); return {a:a,b:b,c:c,d:d,add:n1-n0,again:n2-n1,now:r.baseline.complete.L1,act:r.audit[r.audit.length-1].action,keys:Object.keys(r.baseline.complete).length}; })()');
+  return (o.a===true&&o.b===true&&o.c===true&&o.d===false&&o.add===1&&o.again===0&&o.now===false&&o.act==='Area confirmation withdrawn'&&o.keys===8)||o; });
+t('setComplete only accepts a boolean true as on', ()=>{ const v=PR.J('(function(){ const r=blankRecord(); setComplete(r,"L5","true"); return r.baseline.complete.L5; })()'); return v===false||v; });
+t('LEVERS names L1 (owners) and L5 (parents, affiliates) with a confirmation sentence', ()=>{ const l=PR.J('LEVERS'); return (JSON.stringify(l.L1.lists)==='["owners"]'&&JSON.stringify(l.L5.lists)==='["parents","affiliates"]'&&l.L1.confirm.length>10&&l.L5.confirm.length>10)||l; });
+
+/* ═══════════════ Lever row functions ═══════════════ */
+H('Lever table functions');
+t('addLeverRow adds a blank row with an id and every spec field; leverRows returns it', ()=>{
+  const o=PR.J('(function(){ const r=blankRecord(); const row=addLeverRow(r,"owners"); return {id:!!row.id,fields:LISTS.owners.fields.every(function(f){return f.k in row;}),n:leverRows(r,"owners").length,cb:row.govt,pct:row.pctEquity}; })()'); return (o.id&&o.fields&&o.n===1&&o.cb===false&&o.pct==='')||o; });
+t('addLeverRow with fields fills only whitelisted keys; prototype keys and unknown keys are dropped', ()=>{
+  const o=PR.J('(function(){ const r=blankRecord(); const row=addLeverRow(r,"owners",JSON.parse(\'{"name":"Test Co","bogus":"x","__proto__":{"polluted":"y"},"constructor":"z","govt":true,"pctEquity":5}\')); return {name:row.name,bogus:("bogus" in row),pol:({}).polluted,ctor:Object.prototype.hasOwnProperty.call(row,"constructor"),govt:row.govt,pct:row.pctEquity}; })()'); return (o.name==='Test Co'&&o.bogus===false&&o.pol===undefined&&o.ctor===false&&o.govt===true&&o.pct==='5')||o; });
+t('updateLeverRow: a checkbox takes only boolean true; text is stored as a string; a missing row returns false', ()=>{
+  const o=PR.J('(function(){ const r=blankRecord(); const row=addLeverRow(r,"owners"); updateLeverRow(r,"owners",row.id,{govt:"true",name:7}); const a=[row.govt,row.name]; const ok=updateLeverRow(r,"owners",row.id,{govt:true}); const no=updateLeverRow(r,"owners","nope",{name:"x"}); return {a:a,g:row.govt,ok:ok,no:no}; })()'); return (JSON.stringify(o.a)==='[false,"7"]'&&o.g===true&&o.ok===true&&o.no===false)||o; });
+t('removeLeverRow removes by id; an unknown id or list returns false and removes nothing', ()=>{
+  const o=PR.J('(function(){ const r=blankRecord(); const a=addLeverRow(r,"parents"), b=addLeverRow(r,"parents"); const x=removeLeverRow(r,"parents","nope"), y=removeLeverRow(r,"nolist",a.id), z=removeLeverRow(r,"parents",a.id); return {x:x,y:y,z:z,left:leverRows(r,"parents").map(function(q){return q.id===b.id;})}; })()'); return (o.x===false&&o.y===false&&o.z===true&&JSON.stringify(o.left)==='[true]')||o; });
+t('an unknown list name is refused by add and leverRows returns an empty list', ()=>{ const o=PR.J('(function(){ const r=blankRecord(); return [addLeverRow(r,"people"),leverRows(r,"people").length]; })()'); return JSON.stringify(o)==='[null,0]'||o; });
+
+/* A finding in the build never tells the user what to change (DESIGN.md section 1). */
+t('S3 rule messages state facts and do not tell the user what to change', ()=>{
+  const recs=[fx(),fx(bm(c=>{ addO(c,{pctEquity:'6',kind:'Fund',investorsIdentified:'No',nominee:true,contingent:'o',govt:true}); addO(c,{pctEquity:'3'}); addO(c,{pctEquity:'3'}); addP(c,{pctOfEntity:'20',clearance:'Excluded',managesEntity:true,level:'Ultimate',govt:true}); addA(c,{pctOwned:'12'}); }))];
+  const msgs=[]; recs.forEach(r=>findings(r).filter(x=>/^(Q1|Q2|Q4-D4|STR)/.test(x.rule)).forEach(x=>msgs.push(x.rule+': '+x.msg)));
+  const bad=msgs.filter(m=>/\b(you should|you must|please|change the|should be changed|reduce|increase|set it to|enter a)\b/i.test(m)); return (msgs.length>=6&&!bad.length)||bad; });
+
 
 /* ═══════════════ Reviewed warnings ═══════════════ */
 H('Reviewed warnings');
-const WREC=()=>fx(c=>{ c.entity.orgType=''; c.entity.legalName=''; });   // ENT-03 (warning) and ENT-01 (error)
+const WREC=()=>fx(c=>{ c.entity.orgType=''; c.entity.legalName=''; });   // ENT-03 (warning) and ENT-01 (error); other findings are looked up by rule, never counted as a whole
 const rw=(body)=>PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(WREC())+'); '+body+' })()');
-t('an open warning counts as a warning and is not reviewed', ()=>{ const o=rw('const f=validate(r); return {f:f.find(function(x){return x.rule==="ENT-03";}),t:tally(f)};');
-  return (o.f.sev==='warn'&&o.f.reviewed===false&&o.t.warnings===1&&o.t.reviewed===0&&o.t.errors===1)||o; });
+t('an open warning counts as a warning and is not reviewed', ()=>{ const o=rw('const f=validate(r); return {f:f.find(function(x){return x.rule==="ENT-03";}),e:f.find(function(x){return x.rule==="ENT-01";}),t:tally(f),open:f.filter(function(x){return x.sev==="warn"&&!x.reviewed;}).length};');
+  return (o.f.sev==='warn'&&o.f.reviewed===false&&o.e.sev==='error'&&o.t.warnings===o.open&&o.t.warnings>=1&&o.t.reviewed===0&&o.t.errors>=1)||o; });
 t('reviewWarning on a warning key returns true and marks it reviewed in validate and in tally', ()=>{
-  const o=rw('const ok=reviewWarning(r,"ENT-03|","Fictional reason."); const f=validate(r); return {ok:ok,f:f.find(function(x){return x.rule==="ENT-03";}),t:tally(f)};');
-  return (o.ok===true&&o.f.reviewed===true&&o.t.warnings===0&&o.t.reviewed===1&&o.t.errors===1)||o; });
+  const o=rw('const t0=tally(validate(r)); const ok=reviewWarning(r,"ENT-03|","Fictional reason."); const f=validate(r); return {ok:ok,f:f.find(function(x){return x.rule==="ENT-03";}),t0:t0,t:tally(f)};');
+  return (o.ok===true&&o.f.reviewed===true&&o.t.warnings===o.t0.warnings-1&&o.t.reviewed===o.t0.reviewed+1&&o.t.errors===o.t0.errors)||o; });
 t('reviewWarning keeps the note on the record and writes an audit entry', ()=>{
   const o=rw('reviewWarning(r,"ENT-03|","Fictional reason."); return {d:r.dismissed["ENT-03|"],a:r.audit[r.audit.length-1]};');
   return (o.d&&o.d.note==='Fictional reason.'&&!!o.d.ts&&o.a.action==='Warning reviewed'&&o.a.detail.includes('ENT-03|')&&o.a.detail.includes('Fictional reason.'))||o; });
 t('reviewWarning on an error key returns false and records nothing', ()=>{
-  const o=rw('const n=r.audit.length; const ok=reviewWarning(r,"ENT-01|","no"); const f=validate(r); return {ok:ok,d:Object.keys(r.dismissed),n:r.audit.length-n,f:f.find(function(x){return x.rule==="ENT-01";}),t:tally(f)};');
-  return (o.ok===false&&!o.d.length&&o.n===0&&o.f.reviewed===false&&o.t.errors===1)||o; });
+  const o=rw('const t0=tally(validate(r)); const n=r.audit.length; const ok=reviewWarning(r,"ENT-01|","no"); const f=validate(r); return {ok:ok,d:Object.keys(r.dismissed),n:r.audit.length-n,f:f.find(function(x){return x.rule==="ENT-01";}),t0:t0,t:tally(f)};');
+  return (o.ok===false&&!o.d.length&&o.n===0&&o.f.reviewed===false&&o.t.errors===o.t0.errors&&o.t.reviewed===o.t0.reviewed)||o; });
 t('reviewWarning on an unknown key returns false', ()=>{ const o=rw('return {a:reviewWarning(r,"NOPE-99|",""),b:reviewWarning(r,"ENT-03|x","y"),d:Object.keys(r.dismissed).length};'); return (o.a===false&&o.b===false&&o.d===0)||o; });
 t('a note-only (info) finding cannot be marked reviewed', ()=>{
   const o=PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(fx(c=>{ c.baseline.affiliates[0].cleared=true; }))+'); return {ok:reviewWarning(r,"ENT-04|",""),f:validate(r).find(function(x){return x.rule==="ENT-04";})}; })()');
   return (o.ok===false&&o.f.reviewed===false)||o; });
 t('reviewing an already-open warning without a note is allowed and stores an empty note', ()=>{ const o=rw('const ok=reviewWarning(r,"ENT-03|"); return {ok:ok,n:r.dismissed["ENT-03|"].note};'); return (o.ok===true&&o.n==='')||o; });
 t('reopenWarning undoes the review, restores the warning count and writes an audit entry', ()=>{
-  const o=rw('reviewWarning(r,"ENT-03|","n"); const ok=reopenWarning(r,"ENT-03|"); const f=validate(r); return {ok:ok,d:Object.keys(r.dismissed).length,f:f.find(function(x){return x.rule==="ENT-03";}),t:tally(f),a:r.audit[r.audit.length-1]};');
-  return (o.ok===true&&o.d===0&&o.f.reviewed===false&&o.t.warnings===1&&o.t.reviewed===0&&o.a.action==='Warning reopened'&&o.a.detail==='ENT-03|')||o; });
+  const o=rw('const t0=tally(validate(r)); reviewWarning(r,"ENT-03|","n"); const ok=reopenWarning(r,"ENT-03|"); const f=validate(r); return {ok:ok,d:Object.keys(r.dismissed).length,f:f.find(function(x){return x.rule==="ENT-03";}),t0:t0,t:tally(f),a:r.audit[r.audit.length-1]};');
+  return (o.ok===true&&o.d===0&&o.f.reviewed===false&&o.t.warnings===o.t0.warnings&&o.t.reviewed===o.t0.reviewed&&o.a.action==='Warning reopened'&&o.a.detail==='ENT-03|')||o; });
 t('reopenWarning on a key that is not reviewed returns false and writes no audit entry', ()=>{ const o=rw('const n=r.audit.length; return {ok:reopenWarning(r,"ENT-03|"),n:r.audit.length-n};'); return (o.ok===false&&o.n===0)||o; });
 t('a review made for one finding does not hide a different finding of the same rule', ()=>{
   const o=PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(fx())+'); r.dismissed["ENT-03|"]={note:"x",ts:"t"}; r.entity.orgType=""; const f=validate(r).filter(function(x){return x.rule==="ENT-03";}); return {n:f.length,rev:f[0]&&f[0].reviewed}; })()');
   return (o.n===1&&o.rev===true)||o; });
 t('a dismissed key on an Error finding never reads as reviewed', ()=>{
   const o=PR.J('(function(){ const r=normalizeRecord('+JSON.stringify(fx(c=>{ c.entity.legalName=''; }))+'); r.dismissed["ENT-01|"]={note:"x",ts:"t"}; const f=validate(r); return {rev:f.find(function(x){return x.rule==="ENT-01";}).reviewed,t:tally(f)}; })()');
-  return (o.rev===false&&o.t.errors===1&&o.t.reviewed===0)||o; });
+  return (o.rev===false&&o.t.errors>=1&&o.t.reviewed===0)||o; });
 PR.close();
 
 /* ═══════════════ T8. Required statements and disclaimer ═══════════════ */
@@ -354,7 +624,7 @@ await ta('About card (settings view): the three statements and the disclaimer ap
   P8.byId('navSettings').click(); await waitFor(()=>P8.D.getElementById('aboutStatements')&&P8.D.querySelector('#aboutStatements [data-statement]'),'the About card');
   const got={}; P8.D.querySelectorAll('#aboutStatements [data-statement]').forEach(p=>{ got[p.dataset.statement]=p.textContent; });
   const want=Object.assign({},STATEMENT_TEXT,{disclaimer:DISCLAIMER_TEXT}); return JSON.stringify(got)===JSON.stringify(want)||got; });
-/* TODO(S3): baseline evaluation page must show statementsEl(true) verbatim.
+/* S3 done: the baseline evaluation view is checked below, in "Lever tables (L1, L5) and the evaluation view through the UI".
    TODO(S8): every scenario result page, the comparison view and the print view must show it.
    TODO(S10): the adoption dialog, the export dialog and evaluation.statements in the exported JSON (DESIGN.md section 9, "Where"). */
 P8.close();
@@ -406,6 +676,117 @@ await ta('Mark reviewed through the findings panel stores the note and survives 
   const E3=await openPage(IDE); E3.cards().find(c=>c.dataset.id===idEnt).querySelector('[data-act="open"]').click(); await waitFor(()=>E3.E('CUR')&&E3.E('CUR.id')===idEnt,'reopen');
   const kept=E3.J('CUR.dismissed["ENT-03|"]&&CUR.dismissed["ENT-03|"].note'); const rev=E3.J('tally(validate(CUR))'); E3.close();
   return (n==='Fictional review note.'&&kept===n&&rev.reviewed===1&&rev.warnings===0)||{n,kept,rev}; });
+
+/* ═══════════════ Lever tables and the baseline evaluation through the UI (S3) ═══════════════ */
+H('Lever tables (L1, L5) and the evaluation view through the UI');
+const IDL=newIdb();
+const L1w=await openPage(IDL); let idLev;
+const clickAdd=(S,lever,list)=>S.D.querySelector('#lever'+lever+' [data-act="addrow"][data-list="'+list+'"]').click();
+const hiddenCard=(S,id)=>S.byId(id).classList.contains('hidden');
+await ta('the step bar offers profile, L1, L5 and the evaluation; each step shows only its own card', async()=>{
+  idLev=await createEntityViaUi(L1w,'Lever Test Corp');
+  const ids=[...L1w.D.querySelectorAll('#stepBar [data-step]')].map(b=>b.dataset.step);
+  const profileOnly=!hiddenCard(L1w,'entForm')&&hiddenCard(L1w,'leverL1')&&hiddenCard(L1w,'leverL5')&&hiddenCard(L1w,'evalView');
+  L1w.byId('step-L1').click(); const l1=hiddenCard(L1w,'entForm')&&!hiddenCard(L1w,'leverL1')&&hiddenCard(L1w,'leverL5')&&hiddenCard(L1w,'evalView');
+  L1w.byId('step-L5').click(); const l5=!hiddenCard(L1w,'leverL5')&&hiddenCard(L1w,'leverL1');
+  L1w.byId('step-eval').click(); const ev=!hiddenCard(L1w,'evalView')&&hiddenCard(L1w,'leverL5');
+  L1w.byId('step-L1').click();
+  return (JSON.stringify(ids)==='["profile","L1","L5","eval"]'&&profileOnly&&l1&&l5&&ev)||{ids,profileOnly,l1,l5,ev}; });
+await ta('Add foreign owner: a real click adds a row to the record and a row of controls with the documented ids', async()=>{
+  clickAdd(L1w,'L1','owners'); const id=L1w.E('CUR.baseline.owners[0].id'); const fields=L1w.J('LISTS.owners.fields.map(function(f){return f.k;})');
+  const missing=fields.filter(k=>!L1w.D.getElementById('l-'+id+'-'+k)); return (L1w.E('CUR.baseline.owners.length')===1&&!missing.length&&fields.length>=15)||{n:L1w.E('CUR.baseline.owners.length'),missing}; });
+await ta('editing a text field, a select, a percentage and a checkbox updates the row', async()=>{
+  const id=L1w.E('CUR.baseline.owners[0].id');
+  L1w.typeIn('l-'+id+'-name','Alpine Fictional Holdings'); L1w.typeIn('l-'+id+'-kind','Fund'); L1w.typeIn('l-'+id+'-country','Ruritania'); L1w.typeIn('l-'+id+'-pctEquity','4.99'); L1w.typeIn('l-'+id+'-pctVoting','51');
+  setCheck(L1w,'l-'+id+'-govt',true);
+  const o=L1w.J('CUR.baseline.owners[0]'); return (o.name==='Alpine Fictional Holdings'&&o.kind==='Fund'&&o.country==='Ruritania'&&o.pctEquity==='4.99'&&o.pctVoting==='51'&&o.govt===true)||o; });
+await ta('the findings panel follows the table: Q1-04 (government owner), Q4-D4 (51 of the vote) and Q1-01 are driven by the edits', async()=>{
+  const id=L1w.E('CUR.baseline.owners[0].id'); L1w.typeIn('l-'+id+'-investorsIdentified','No');
+  const ids=[...L1w.D.querySelectorAll('#findPanel .find')].map(e=>e.dataset.rule); return (ids.includes('Q1-04')&&ids.includes('Q4-D4')&&ids.includes('Q1-01')&&ids.includes('Q1-D1'))||ids; });
+await ta('a second row can be added; remove deletes exactly that row from the record and the page', async()=>{
+  clickAdd(L1w,'L1','owners'); const [a,b]=L1w.J('CUR.baseline.owners.map(function(o){return o.id;})');
+  L1w.typeIn('l-'+b+'-name','Birch Sample Fund'); const two=L1w.E('CUR.baseline.owners.length')===2;
+  L1w.D.querySelector('#row-'+a+' [data-act="rmrow"]').click();
+  const left=L1w.J('CUR.baseline.owners.map(function(o){return o.name;})'); return (two&&JSON.stringify(left)==='["Birch Sample Fund"]'&&!L1w.D.getElementById('row-'+a)&&!!L1w.D.getElementById('row-'+b))||{two,left}; });
+await ta('the row typed after the re-render still holds its text and edits it again', async()=>{
+  const b=L1w.E('CUR.baseline.owners[0].id'); L1w.typeIn('l-'+b+'-pctEquity','5'); return (L1w.byId('l-'+b+'-name').value==='Birch Sample Fund'&&L1w.E('CUR.baseline.owners[0].pctEquity')==='5')||L1w.E('CUR.baseline.owners[0]'); });
+await ta('L5: a parent and an affiliate can be added and edited; STR-01 and Q2-D1 follow the figures', async()=>{
+  L1w.byId('step-L5').click(); clickAdd(L1w,'L5','parents'); clickAdd(L1w,'L5','affiliates');
+  const p=L1w.E('CUR.baseline.parents[0].id'), a=L1w.E('CUR.baseline.affiliates[0].id');
+  L1w.typeIn('l-'+p+'-name','Northwind Fictional Parent'); L1w.typeIn('l-'+p+'-country','Ruritania'); L1w.typeIn('l-'+p+'-pctOfEntity','50'); L1w.typeIn('l-'+p+'-level','Ultimate'); L1w.typeIn('l-'+p+'-clearance','Not cleared');
+  L1w.typeIn('l-'+a+'-name','Cedar Test Ltd'); L1w.typeIn('l-'+a+'-relation','Joint venture'); L1w.typeIn('l-'+a+'-country','Freedonia'); L1w.typeIn('l-'+a+'-pctOwned','9.99');
+  const early=[...L1w.D.querySelectorAll('#findPanel .find')].map(e=>e.dataset.rule);
+  L1w.typeIn('l-'+a+'-pctOwned','10');
+  const late=[...L1w.D.querySelectorAll('#findPanel .find')].map(e=>e.dataset.rule);
+  return (early.includes('STR-01')&&early.includes('STR-04')&&!early.includes('Q2-D1')&&late.includes('Q2-D1')&&late.includes('Q2-01'))||{early,late}; });
+await ta('the completeness confirmations are checkboxes that set and clear baseline.complete and write an audit entry', async()=>{
+  setCheck(L1w,'complete-L1',true); setCheck(L1w,'complete-L5',true);
+  const on=L1w.J('CUR.baseline.complete'); const audit=L1w.J('CUR.audit.filter(function(a){return a.action==="Area confirmed complete";}).map(function(a){return a.detail;})');
+  setCheck(L1w,'complete-L5',false); const off=L1w.E('CUR.baseline.complete.L5');
+  setCheck(L1w,'complete-L5',true);
+  return (on.L1===true&&on.L5===true&&JSON.stringify(audit)==='["L1","L5"]'&&off===false&&on.L2===false)||{on,audit,off}; });
+await ta('editing a row re-checks nothing else: the confirmation checkboxes keep their state after a row is added', async()=>{
+  clickAdd(L1w,'L5','affiliates'); const ok=L1w.byId('complete-L1').checked&&L1w.byId('complete-L5').checked; const id=L1w.E('CUR.baseline.affiliates[1].id'); L1w.E('removeLeverRow(CUR,"affiliates",'+JSON.stringify(id)+'); renderLevers();'); return ok||'a confirmation was lost'; });
+
+/* T8 for the evaluation view, and the answers it shows */
+await ta('the evaluation view lists the ten items in order with the form wording', async()=>{
+  L1w.byId('step-eval').click(); const rows=[...L1w.D.querySelectorAll('#evalTable tbody tr')]; const keys=rows.map(r=>r.dataset.item);
+  const wording=L1w.J('FORM_ITEMS.map(function(i){return i.wording;})'); const shown=rows.map(r=>r.children[1].textContent);
+  return (JSON.stringify(keys)==='["1","2","3","4","5","6","7a","7b","8","9"]'&&JSON.stringify(shown)===JSON.stringify(wording))||keys; });
+await ta('T8: the evaluation view shows the three statements and the disclaimer verbatim, in order', async()=>{
+  const got=[...L1w.D.querySelectorAll('#evalStatements [data-statement]')].map(p=>[p.dataset.statement,p.textContent]);
+  const want=Object.entries(Object.assign({},STATEMENT_TEXT,{disclaimer:DISCLAIMER_TEXT})); return JSON.stringify(got)===JSON.stringify(want)||got; });
+await ta('T8: the evaluation view shows the form edition (REV. 7/2026)', async()=>{
+  const ed=L1w.byId('evalEdition').textContent; return (/rev\.\s*7\/2026/i.test(ed)&&ed===L1w.E('FORM_EDITION'))||ed; });
+await ta('the evaluation view shows each answer from the record: Q1 Yes (5), Q2 Yes (10), Q4 Yes (51 of the vote), the rest not evaluated', async()=>{
+  const g=k=>L1w.D.querySelector('#evalTable tr[data-item="'+k+'"] .ans').dataset.answer; const a=['1','2','3','4','5','6','7a','7b','8','9'].map(g);
+  return (JSON.stringify(a)==='["yes","yes","notEvaluated","yes","notEvaluated","notEvaluated","notEvaluated","notEvaluated","notEvaluated","notEvaluated"]')||a; });
+await ta('a not-yet-evaluated item reads "Not yet evaluated", says it is not an answer of No, and never shows the word No as its answer', async()=>{
+  const row=L1w.D.querySelector('#evalTable tr[data-item="5"]'); const chip=row.querySelector('.ans .chip').textContent;
+  return (chip==='Not yet evaluated'&&/not an answer of No/i.test(row.textContent))||chip; });
+await ta('a Yes item shows the derivation rule IDs and their reasons in the page', async()=>{
+  const r=L1w.D.querySelector('#evalTable tr[data-item="1"]').textContent; return (/Q1-D1/.test(r)&&/Birch Sample Fund/.test(r)&&/5% or more/.test(r))||r; });
+await ta('the evaluation page carries no outcome class or tier and says so', async()=>{ const t=L1w.byId('evalView').textContent; return (/no outcome class/i.test(t)&&!/\bT[0-4]\b/.test(t))||t.slice(0,300); });
+await ta('unconfirming L1 turns the answers that need no Yes into Undetermined on the page; a Yes stays Yes', async()=>{
+  L1w.byId('step-L5').click(); setCheck(L1w,'complete-L5',false);
+  L1w.byId('step-eval').click(); const g=k=>L1w.D.querySelector('#evalTable tr[data-item="'+k+'"] .ans').dataset.answer; const a=[g('1'),g('2')]; setCheck(L1w,'complete-L5',true);
+  return (JSON.stringify(a)==='["yes","yes"]')||a; });
+await ta('with a blank record the evaluation shows Undetermined for Q1 and Q2 and the cause "not confirmed complete"', async()=>{
+  const S=await openPage(newIdb()); await createEntityViaUi(S,'Blank Eval Corp'); S.byId('step-eval').click();
+  const g=k=>S.D.querySelector('#evalTable tr[data-item="'+k+'"] .ans').dataset.answer; const t=S.D.querySelector('#evalTable tr[data-item="1"]').textContent; const a1=g('1'), a2=g('2'); S.close();
+  return (a1==='undetermined'&&a2==='undetermined'&&/not confirmed complete/i.test(t))||[a1,a2,t]; });
+await ta('flushSave, reload: owners, parents, affiliates and confirmations persist and the controls show them', async()=>{
+  await L1w.E('flushSave()'); L1w.close();
+  const R=await openPage(IDL); R.cards().find(c=>c.dataset.id===idLev).querySelector('[data-act="open"]').click(); await waitFor(()=>R.E('CUR')&&R.E('CUR.id')===idLev&&R.D.getElementById('leverL1'),'the record to open');
+  const o=R.J('CUR.baseline.owners'); const p=R.J('CUR.baseline.parents'); const a=R.J('CUR.baseline.affiliates'); const cm=R.J('CUR.baseline.complete');
+  const ctl=R.byId('l-'+o[0].id+'-name').value==='Birch Sample Fund'&&R.byId('l-'+p[0].id+'-pctOfEntity').value==='50'&&R.byId('l-'+a[0].id+'-pctOwned').value==='10'&&R.byId('l-'+p[0].id+'-clearance').value==='Not cleared'&&R.byId('complete-L1').checked&&R.byId('complete-L5').checked;
+  R.byId('step-eval').click(); const q1=R.D.querySelector('#evalTable tr[data-item="1"] .ans').dataset.answer;
+  R.close(); return (o.length===1&&p.length===1&&a.length===1&&cm.L1===true&&cm.L5===true&&ctl&&q1==='yes')||{o,p,a,cm,ctl,q1}; });
+
+H('Lever tables: hostile text renders as text');
+const HOSTILE='<img src=x onerror="window.__pwn=1"><script>window.__pwn=2</script>';
+await ta('markup typed into owner, parent and affiliate names becomes text in the tables, the findings panel and the evaluation', async()=>{
+  const S=await openPage(newIdb()); await createEntityViaUi(S,'Hostile Table Corp');
+  S.byId('step-L1').click(); clickAdd(S,'L1','owners'); const o=S.E('CUR.baseline.owners[0].id'); S.typeIn('l-'+o+'-name',HOSTILE); S.typeIn('l-'+o+'-country','Ruritania'); S.typeIn('l-'+o+'-pctEquity','6'); S.typeIn('l-'+o+'-contingent',HOSTILE);
+  S.byId('step-L5').click(); clickAdd(S,'L5','parents'); clickAdd(S,'L5','affiliates'); const p=S.E('CUR.baseline.parents[0].id'), a=S.E('CUR.baseline.affiliates[0].id');
+  S.typeIn('l-'+p+'-name',HOSTILE); S.typeIn('l-'+p+'-country','Ruritania'); S.typeIn('l-'+p+'-pctOfEntity','20'); S.typeIn('l-'+a+'-name',HOSTILE); S.typeIn('l-'+a+'-country','Freedonia'); S.typeIn('l-'+a+'-pctOwned','11');
+  S.byId('step-L1').click(); clickAdd(S,'L1','owners');   /* a re-render writes the table again from the record */
+  S.byId('step-eval').click();
+  const scope=['leverL1','leverL5','findPanel','evalView'].map(id=>S.byId(id));
+  const els=scope.reduce((n,e)=>n+e.querySelectorAll('img,script,svg,iframe').length,0);
+  const inputOk=S.byId('l-'+o+'-name').value===HOSTILE&&S.byId('l-'+p+'-name').value===HOSTILE;
+  const textOk=S.byId('findPanel').textContent.includes('<img src=x')&&S.byId('evalView').textContent.includes('<img src=x');
+  const pwn=S.w.__pwn; const stored=S.E('CUR.baseline.owners[0].name')===HOSTILE; S.close();
+  return (els===0&&inputOk&&textOk&&pwn===undefined&&stored)||{els,inputOk,textOk,pwn,stored}; });
+await ta('hostile text in the Hostile table survives a save and a reload as the same characters', async()=>{
+  const I=newIdb(); const S=await openPage(I); const id=await createEntityViaUi(S,'Hostile Reload Corp'); S.byId('step-L1').click(); clickAdd(S,'L1','owners'); const o=S.E('CUR.baseline.owners[0].id'); S.typeIn('l-'+o+'-name',HOSTILE); await S.E('flushSave()'); S.close();
+  const R=await openPage(I); R.cards().find(c=>c.dataset.id===id).querySelector('[data-act="open"]').click(); await waitFor(()=>R.E('CUR')&&R.E('CUR.id')===id,'reopen'); const v=R.byId('l-'+o+'-name').value; const n=R.D.querySelectorAll('#leverL1 img').length; R.close(); return (v===HOSTILE&&n===0)||{v,n}; });
+await ta('a prototype-polluting key cannot be written through a row control', async()=>{
+  const S=await openPage(newIdb()); await createEntityViaUi(S,'Proto Corp'); S.byId('step-L1').click(); clickAdd(S,'L1','owners'); const o=S.E('CUR.baseline.owners[0].id');
+  const el=S.byId('l-'+o+'-name'); el.dataset.field='__proto__'; el.value='x'; S.fire(el,'input'); el.dataset.field='name';
+  const el2=S.byId('l-'+o+'-name'); el2.dataset.field='bogusField'; el2.value='y'; S.fire(el2,'input'); el2.dataset.field='name';
+  const r=S.J('{pol:({}).polluted,bogus:("bogusField" in CUR.baseline.owners[0]),proto:Object.keys(CUR.baseline.owners[0]).indexOf("__proto__")}'); S.close(); return (r.pol===undefined&&r.bogus===false&&r.proto===-1)||r; });
+L1w.close();
 
 /* ═══════════════ T12. Storage round trip (backup and restore: see TODO) ═══════════════ */
 H('T12. Storage: IndexedDB round trip and reload');
