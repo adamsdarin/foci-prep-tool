@@ -212,7 +212,8 @@ function clone(o){ return JSON.parse(JSON.stringify(o)); }
    is never treated as U.S. Copied unchanged so both tools classify alike. */
 const US_TOKENS=['us','usa','unitedstates','unitedstatesofamerica','american','uscitizen','unitedstatescitizen','usperson'];
 function isUS(c){ const s=txt(c); if(!s) return false; return s.split(/[\/,;&+]|\band\b/i).some(function(p){ return US_TOKENS.indexOf(p.toLowerCase().replace(/[^a-z]/g,''))>=0; }); }
-function plural(n,w){ return n+' '+w+(n===1?'':'s'); }
+/* A word ending in a consonant and y takes ies (entry, entity, party); every other word takes s. */
+function plural(n,w){ return n+' '+(n===1?w:(/[^aeiou]y$/i.test(w)?w.slice(0,-1)+'ies':w+'s')); }
 /* Own-property lookups only: a key that comes from the page or from a file must never reach an object's prototype (DESIGN.md T5). */
 function hasOwn(o,k){ return o!=null&&typeof k==='string'&&Object.prototype.hasOwnProperty.call(o,k); }
 function getPath(o,p){ return String(p).split('.').reduce(function(a,k){ return (a==null||BAD_KEYS[k]||!hasOwn(a,k))?undefined:a[k]; },o); }
@@ -1272,6 +1273,111 @@ rule('LEV-02','error',A_DATA,'Every SF 328 item is determined','The form require
     const o=items[k], c=o.causes[0];
     return {msg:o.label+' is undetermined: '+c.msg+(o.causes.length>1?' ('+plural(o.causes.length-1,'more cause')+')':''),go:c.go||'',key:k}; }); });
 
+/* ── Reporting warnings (cleared) and eligibility notes (uncleared) (slice S9; DESIGN.md section 8) ──────────────────
+   REP rules fire only for a cleared entity and ELIG rules only for an uncleared one; the clearance status comes from the entity profile, which
+   a scenario cannot change. Every rule needs a scenario (ctx.scenario) and reads what the scenario changed from the engine's own list of applied
+   changes (ctx.applied.touched). The messages state a duty and its source; none proposes a change. The sources give no deadline in days, so no
+   message carries one (REP-08, DESIGN.md T9). OD-2 (a): any SF 328 answer change is a likely material change; any other change in FOCI facts says to
+   check guidance from DCSA. OD-12 (a): user text says DCSA; the Why column quotes the sources as written. */
+const A_REP='Reporting duties (cleared entities)', A_ELIG='Eligibility (uncleared entities)';
+const REP_OWN_LISTS=['owners','parents','rights'];
+const REP_FOREIGN_LISTS=['owners','rights','debts','revenue.sources','arrangements','otherFactors'];
+/* repCtx(r, ctx) -> null when there is no scenario or no baseline record; else everything the REP and ELIG rules read. */
+function repCtx(r,ctx){
+  const sc=ctx&&ctx.scenario; if(!sc||!Array.isArray(sc.ops)) return null;
+  const base=ctx.record; if(!base||!base.baseline||!base.entity) return null;
+  const ap=ctx.applied||applyScenario(base,sc), state=ctx.state||ap.state;
+  const items=ctx.items||itemsOf(r), bitems=(ctx.baselineEval&&ctx.baselineEval.items)||evaluateBaseline(base).items;
+  return {sc:sc,base:base,ap:ap,state:state,touched:ap.touched||[],items:items,bitems:bitems,tier:ctx.tier||null,btier:(ctx.baselineEval&&ctx.baselineEval.tier)||null,
+    cleared:!!(r&&r.entity&&r.entity.clearance==='cleared'),uncleared:!!(r&&r.entity&&r.entity.clearance==='uncleared'),ent:(r&&r.entity)||{}};
+}
+function repRowOf(c,list,rowId){ const cur=stateRows(c.state,list); const a=cur&&cur.find(function(x){ return x&&x.id===rowId; }); return a||leverRows(c.base,list).find(function(x){ return x&&x.id===rowId; })||null; }
+function repRowText(c,t){
+  const sp=listSpec(t.list), row=repRowOf(c,t.list,t.rowId), nm=row&&sp?scnRowLabel(sp,row):'(row no longer in the baseline)';
+  return 'The scenario '+(t.op==='add'?'adds a row to':(t.op==='remove'?'removes a row from':'changes a row in'))+' "'+(sp?sp.title:t.list)+'": '+nm+'.';
+}
+/* Items whose Yes or No answer differs from the baseline (an Undetermined side is not a known change). */
+function repAnswerChanges(c){
+  return ITEM_KEYS.filter(function(k){ const b=c.bitems[k].answer, s=c.items[k].answer; return b!=='undetermined'&&s!=='undetermined'&&b!==s; }).map(function(k){
+    return {key:k,label:c.items[k].label,from:c.bitems[k].answer,to:c.items[k].answer}; });
+}
+const REP_ANS={yes:'Yes',no:'No'};
+function repFlag(id,sev,area,title,why,ref,fn){
+  rule(id,sev,area,title,why,ref,function(r,ctx){ const c=repCtx(r,ctx); if(!c||!c.cleared) return []; return fn(c,r)||[]; }); }
+/* Checks REP-08, REP-09, REP-11, REP-12 and REP-13 depend on are the rules' own functions, kept here so a rule never reads another rule's output twice. */
+const REP_FN={};
+function repDef(id,sev,title,why,ref,fn){ REP_FN[id]=fn; repFlag(id,sev,A_REP,title,why,ref,fn); }
+repDef('REP-01','warn','Change of ownership or control','A changed condition: change of ownership or control, including stock transfers that affect control.','S03 §117.8(c)(7)(i) [reg_117_foci.md §7]',function(c){
+  return c.touched.filter(function(t){ return REP_OWN_LISTS.indexOf(t.list)>=0; }).map(function(t,i){
+    return {msg:repRowText(c,t)+' A change of ownership or control, including a stock transfer that affects control, is a changed condition under 32 CFR 117.8(c)(7)(i).',key:String(t.opId||i)}; }); });
+repDef('REP-02','warn','Change of operating name or address','A changed condition.','S03 §117.8(c)(7)(ii) [reg_117_foci.md §7]',function(c){
+  const bs=baselineState(c.base);
+  return c.touched.filter(function(t){ return t.op==='set'&&(t.path==='entity.operatingName'||t.path==='entity.address')&&txt(getPath(c.state,t.path))!==txt(getPath(bs,t.path)); }).map(function(t,i){
+    return {msg:'The scenario sets "'+SET_LABELS[t.path]+'" from "'+txt(getPath(bs,t.path))+'" to "'+txt(getPath(c.state,t.path))+'". A change of operating name or address is a changed condition under 32 CFR 117.8(c)(7)(ii).',key:String(t.opId||i)}; }); });
+repDef('REP-03','warn','Change to KMP information','Any change to information previously submitted for KMP is a changed condition; a full new KMP list is needed only at the contractor\'s discretion or on CSA request.','S03 §117.8(c)(7)(iii) [reg_117_foci.md §5, §7]',function(c){
+  return c.touched.filter(function(t){ if(t.list!=='people') return false; const p=repRowOf(c,'people',t.rowId); return !(p&&observerOnly(p)); }).map(function(t,i){
+    return {msg:repRowText(c,t)+' Any change to information previously submitted for key management personnel is a changed condition under 32 CFR 117.8(c)(7)(iii). A full new list of key management personnel is needed only at the contractor\'s discretion or when DCSA asks for one.',key:String(t.opId||i)}; }); });
+repDef('REP-04','warn','An SF 328 answer changes','A material change in FOCI information is reported by an updated SF 328 in accordance with CSA-provided guidance; unchanged answers need not be repeated; the explanation must say how FOCI changed. "Material" has no current definition (OD-2).','S03 §117.8(c)(7)(v); S01 Instructions "Material Change"; S08 "Updated SF-328" [reg_117_foci.md §7; sf328.md §4]',function(c){
+  return repAnswerChanges(c).map(function(x){
+    return {msg:x.label+' changes from '+REP_ANS[x.from]+' to '+REP_ANS[x.to]+' in this scenario. Any SF 328 answer change is treated here as a likely material change. A material change in FOCI information is reported by an updated SF 328 in accordance with guidance from DCSA; answers that have not changed need not be repeated, and the explanation must say how FOCI changed. No current definition of "material" was found.',key:x.key}; }); });
+repDef('REP-05','info','FOCI facts change without an answer changing','Whether this is material is for CSA guidance; DoDM V2 says DSS will publish a definition; no current one was found.','S05 Encl. 3 para 3.l(2); foci_sources.md G4 [reg_117_foci.md §7]',function(c){
+  if(repAnswerChanges(c).length) return [];
+  const seen=Object.create(null), names=[];
+  c.touched.forEach(function(t){
+    if(t.op==='set'||!t.list) return;
+    const row=repRowOf(c,t.list,t.rowId); if(!row) return;
+    const foreign=REP_FOREIGN_LISTS.indexOf(t.list)>=0||((t.list==='parents'||t.list==='affiliates')&&isForeignRow(row))||(t.list==='people'&&nonUS(row.citizenship)); if(!foreign) return;
+    const nm=scnRowLabel(listSpec(t.list),row); if(!seen[t.list+':'+nm]){ seen[t.list+':'+nm]=1; names.push(nm); } });
+  if(!names.length) return [];
+  return [{msg:'The scenario changes '+plural(names.length,'foreign row')+' ('+names.join(', ')+') and no SF 328 answer changes. Whether this is a material change is for guidance from DCSA; no current definition of a material change was found.',key:'facts'}]; });
+function repT4(c){ const s=c.tier, b=c.btier; return !!(s&&s.indicated&&s.lowN===4&&b&&b.indicated&&b.lowN!==null&&b.lowN<4); }
+function repDiscuss(c){
+  const out=[];
+  if(repT4(c)) out.push({what:'The lowest tier indicated for this scenario is T4 and the baseline\'s is below T4.',key:'tier'});
+  c.touched.filter(function(t){ return t.op==='add'&&t.list==='parents'; }).forEach(function(t,i){
+    const row=repRowOf(c,'parents',t.rowId); if(row&&stateRows(c.state,'parents').some(function(x){ return x.id===t.rowId; })&&foreignParent(row)) out.push({what:'The scenario adds a foreign or foreign-controlled parent ('+scnRowLabel(listSpec('parents'),row)+').',key:'parent:'+String(t.rowId||i)}); });
+  return out;
+}
+repDef('REP-06','warn','Discussions that may reasonably lead to effective foreign ownership or control','Such discussions, consultations or agreements must be reported in writing; negotiations for a merger, acquisition or takeover by a foreign interest require notice of their commencement, with a plan to negate or mitigate and copies of the agreements.','S03 §117.8(c)(7)(v); S03 §117.11(c)(2)(i)-(ii) [reg_117_foci.md §7]',function(c){
+  return repDiscuss(c).map(function(x){ return {msg:x.what+' Discussions, consultations or agreements that may reasonably lead to effective foreign ownership or control must be reported in writing under 32 CFR 117.8(c)(7)(v). Negotiations for a merger, acquisition or takeover by a foreign interest require notice of their commencement, with a plan to negate or mitigate and copies of the agreements (32 CFR 117.11(c)(2)).',key:x.key}; }); });
+repDef('REP-07','warn','Closing before mitigation','DSS invalidates the FCL until an acceptable FOCI action plan and interim measures exist; an invalidated contractor cannot receive new classified material or bid on new classified contracts.','S05 Encl. 3 para 3.b(4), 3.n(8) [reg_117_foci.md §7]',function(c){
+  return repDiscuss(c).map(function(x){ return {msg:x.what+' Closing before mitigation: DCSA invalidates the facility clearance until an acceptable FOCI action plan and interim measures exist; an invalidated contractor cannot receive new classified material or bid on new classified contracts.',key:x.key}; }); });
+repDef('REP-08','info','No deadline in days is stated','Part 117 states no number of days for these reports; DoDM V2 says timely, by designated means; follow CSA-provided guidance.','S03 §117.8(c)(7); S05 Encl. 3 para 3.l(1); foci_sources.md G5, OQ-1 [reg_117_foci.md §7]',function(c,r){
+  if(!['REP-01','REP-02','REP-03','REP-04','REP-05','REP-06','REP-07'].some(function(id){ return REP_FN[id](c,r).length>0; })) return [];
+  return [{msg:'Part 117 states no number of days for these reports. DoDM Volume 2 says reports are timely and by designated means; follow the guidance DCSA provides.',key:'deadline'}]; });
+repDef('REP-09','info','A subcontractor notifies its prime','Subcontractors notify primes of reports made under 117.8(c)(7) to (c)(10).','S03 §117.8(c)(14) [reg_117_foci.md §7]',function(c,r){
+  if(c.ent.isSubcontractor!==true||!['REP-01','REP-02','REP-03','REP-04'].some(function(id){ return REP_FN[id](c,r).length>0; })) return [];
+  return [{msg:'This entity is marked as a subcontractor. Subcontractors notify their prime contractors of reports made under 32 CFR 117.8(c)(7) to (c)(10).',key:'sub'}]; });
+repDef('REP-10','info','A mitigated entity reports changes under its instrument','Under VT, PA, SSA or SCA the annual implementation and compliance report covers changes or impending changes in KMP, organizational structure or ownership; a board resolution carries annual certification; changed conditions may justify adjusting the measure.','S03 §117.11(i)(2), (d)(2)(i)(B), (a)(6) [reg_117_foci.md §4, §7]',function(c){
+  const m=txt(c.ent.existingMitigation); if(!m||m==='None') return [];
+  const lists=[], seen=Object.create(null);
+  c.touched.forEach(function(t){ if(['people','parents','affiliates','segments','owners'].indexOf(t.list)>=0&&!seen[t.list]){ seen[t.list]=1; lists.push(listSpec(t.list).title); } });
+  if(!lists.length) return [];
+  return [{msg:'This entity has an existing FOCI instrument ('+m+') and the scenario changes: '+lists.join('; ')+'. Under a voting trust, proxy agreement, special security agreement or security control agreement, the annual implementation and compliance report covers changes or impending changes in key management personnel, organizational structure or ownership; a board resolution carries annual certification; changed conditions may justify adjusting the measure.',key:'mitigation'}]; });
+repDef('REP-11','info','The highest cleared entity reports for the chain','The highest cleared U.S. entity is responsible for timely reporting of changed conditions impacting the corporate chain.','S09 p. 46 [sf328.md §9]',function(c,r){
+  if(c.ent.highestCleared===true||!['REP-01','REP-02','REP-03','REP-04'].some(function(id){ return REP_FN[id](c,r).length>0; })) return [];
+  return [{msg:'This entity is not marked as the highest cleared entity in its chain. The highest cleared U.S. entity is responsible for timely reporting of changed conditions that affect the corporate chain.',key:'chain'}]; });
+repDef('REP-12','info','CFIUS review is separate','CFIUS and the CSA FOCI review run in parallel as separate processes; failure to meet FOCI reporting may lead the CSA to recommend a full CFIUS investigation.','S03 §117.11(j)(2)-(3) [reg_117_foci.md §8]',function(c,r){
+  if(!REP_FN['REP-06'](c,r).length) return [];
+  return [{msg:'CFIUS review and the DCSA FOCI review run in parallel as separate processes. Failure to meet FOCI reporting may lead DCSA to recommend a full CFIUS investigation.',key:'cfius'}]; });
+repDef('REP-13','info','Schedule 13D: the sources conflict','117.8(c)(7)(v) says to forward a Schedule 13D received from the investor; the October 2026 newsletter says Schedules 13D and 13G are no longer required for Q1.','S03 §117.8(c)(7)(v); S08; foci_sources.md OQ-7',function(c,r){
+  if(c.ent.publiclyTraded!=='Yes'||!REP_FN['REP-01'](c,r).length) return [];
+  return [{msg:'This entity is marked as publicly traded and the scenario changes ownership or control. 32 CFR 117.8(c)(7)(v) says to forward a Schedule 13D received from the investor; the October 2026 newsletter says Schedules 13D and 13G are no longer required for Q1. The two sources conflict.',key:'13d'}]; });
+function eligRule(id,title,why,ref,fn){
+  rule(id,'info',A_ELIG,title,why,ref,function(r,ctx){ const c=repCtx(r,ctx); if(!c||!c.uncleared||c.ent.inProcess!==true) return []; return fn(c)||[]; }); }
+eligRule('ELIG-01','An in-process entity under FOCI is ineligible until measures are in place','Ineligible unless and until effective measures negate or mitigate FOCI to the CSA\'s satisfaction; eligibility requires not being under FOCI to a degree inconsistent with the national interest.','S03 §117.11(a)(3); S03 §117.9(c)(6) [reg_117_foci.md §1]',function(c){
+  const yes=ITEM_KEYS.filter(function(k){ return c.items[k].answer==='yes'; }); if(!yes.length) return [];
+  return [{msg:'This entity is in the facility clearance process and '+itemLabels(yes)+(yes.length===1?' is':' are')+' Yes in this scenario. An entity is ineligible unless and until effective measures negate or mitigate FOCI to the satisfaction of DCSA; eligibility requires not being under FOCI to a degree inconsistent with the national interest.',key:'yes'}]; });
+eligRule('ELIG-02','How an in-process entity updates a submitted SF 328 is not stated','117.8(c)(7) duties are written for contractors; the sources found do not cover an in-process update (DQ-1).','S03 §117.8(c)(7); DESIGN.md DQ-1',function(c){
+  const ch=repAnswerChanges(c); if(!ch.length) return [];
+  return [{msg:'This entity is in the facility clearance process and this scenario changes '+itemLabels(ch.map(function(x){ return x.key; }))+'. The duties in 32 CFR 117.8(c)(7) are written for contractors, and the sources found do not cover how an in-process entity updates an SF 328 it has submitted.',key:'update'}]; });
+/* reportingOf(res) -> what the Reporting panel shows for a scenario result: the entity's clearance and the REP or ELIG findings. */
+function reportingOf(res){
+  const ev=res.evaluation.evaluation, cl=(res.evaluation.applied.state.entity||{}).clearance;
+  const all=ev.findings.filter(function(x){ return /^(REP|ELIG)-/.test(x.rule); });
+  return {clearance:cl==='cleared'?'cleared':(cl==='uncleared'?'uncleared':'unset'),rep:all.filter(function(x){ return /^REP-/.test(x.rule); }),elig:all.filter(function(x){ return /^ELIG-/.test(x.rule); })};
+}
+
 /* ── SF 328 items and the evaluation (DESIGN.md 3.2) ─────────────
    Pure functions, no DOM. All ten items are evaluated. An item is Yes when a
    derivation rule fires, Undetermined when an area is unconfirmed or an input
@@ -1354,7 +1460,7 @@ function evaluate(state,complete,ctx){
   const rec={entity:state.entity||{},baseline:base,scenarios:[],dismissed:(ctx&&plainObj(ctx.dismissed))?ctx.dismissed:{}};
   const items=itemsOf(rec), facts=tierFacts(rec,items), tier=deriveTier(items,facts);
   /* The tier reaches the rules (TIER family, KMP-04) only for a scenario: the baseline page shows no tier (S3 test). */
-  const vctx=(ctx&&ctx.scenario)?Object.assign({},ctx,{tier:tier,facts:facts}):ctx;
+  const vctx=(ctx&&ctx.scenario)?Object.assign({},ctx,{tier:tier,facts:facts,items:items}):ctx;
   const findings=validate(rec,vctx).filter(function(f){ return !f.item; });
   return {items:items,facts:facts,tier:tier,factors:remainingFactors(rec,items,facts,null),findings:findings};
 }
@@ -1697,7 +1803,7 @@ function renderEval(){
     +'<table class="eval" id="evalTable"><thead><tr><th>Item</th><th>Form wording</th><th>Answer</th><th>Reasons</th></tr></thead><tbody>'+body+'</tbody></table>'
     +'<h3 style="margin-top:12px">Instrument tier indication</h3><div id="evalTier"><p><b id="evalTierText">'+esc(ev.tier.text)+'</b>'+(ev.tier.indicated?' <span class="muted small">(basis '+esc(ev.tier.basis)+')</span>':'')+'</p>'
     +'<p class="small" id="evalTierNotice">'+esc(TIER_NOTICE)+'</p>'+(ev.tier.usesVote?'<p class="small" id="evalVoteNote">'+esc(TIER_VOTE_NOTE)+'</p>':'')
-    +'<div class="small" id="evalCost">'+esc(costSlot().message)+'</div></div>'
+    +costBlockHtml(costSlot(),'evalCost')+'</div>'
     +'<h3 style="margin-top:12px">Remaining 117.11(b) factors</h3><table class="eval" id="evalFactors"><thead><tr><th>Factor</th><th>Baseline</th></tr></thead><tbody>'
     +ev.factors.map(function(f){ return '<tr data-factor="'+f.n+'"><td><b>'+esc(f.ref)+'</b> '+esc(f.text)+'</td><td data-status="'+esc(f.status)+'">'+esc(f.status)+'. '+esc(f.detail)+'</td></tr>'; }).join('')+'</tbody></table>'
     +(fnd.length?'<h3 style="margin-top:12px">Findings</h3>'+fnd.map(function(f){ return '<div class="find '+esc(f.sev)+'" data-rule="'+esc(f.rule)+'"><div class="fh">'+esc(f.title)+'</div><div>'+esc(f.msg)+'</div><div class="fr">'+esc(f.rule)+' \u00b7 '+esc(f.ref)+'</div></div>'; }).join(''):'');
@@ -1893,11 +1999,12 @@ function factorsHtml(res,pre){
     +res.factors.scenario.map(function(f,i){ const b=res.factors.baseline[i];
       return '<tr data-factor="'+f.n+'"><td><b>'+esc(f.ref)+'</b> '+esc(f.text)+'</td><td data-status="'+esc(b.status)+'">'+esc(b.status)+'. '+esc(b.detail)+'</td><td data-status="'+esc(f.status)+'">'+esc(f.status)+'. '+esc(f.detail)+'</td></tr>'; }).join('')+'</tbody></table>';
 }
-function costHtml(res,pre){
-  const c=res.cost;
-  return '<div id="'+pre+'Cost" class="small">'+(c.entries.length?c.entries.map(function(e){ return '<div data-cost="1">'+esc(e.instrument)+': '+esc(e.figure)+' ('+esc(e.source.id)+', '+esc(e.source.title)+', '+esc(e.source.date)+', '+esc(e.source.pinpoint)+')</div>'; }).join(''):'<div data-rule="TIER-11">'+esc(c.message)+'</div>')
+/* The cost slot, shown the same way on the baseline evaluation page and the result page: cited entries when there are any, otherwise TIER-11's message. */
+function costBlockHtml(c,id){
+  return '<div id="'+id+'" class="small">'+(c.entries.length?c.entries.map(function(e){ return '<div data-cost="1">'+esc(e.instrument)+': '+esc(e.figure)+' ('+esc(e.source.id)+', '+esc(e.source.title)+', '+esc(e.source.date)+', '+esc(e.source.pinpoint)+')</div>'; }).join(''):'<div data-rule="TIER-11">'+esc(c.message)+'</div>')
     +(c.note?'<div>'+esc(c.note)+'</div>':'')+'</div>';
 }
+function costHtml(res,pre){ return costBlockHtml(res.cost,pre+'Cost'); }
 function tierHtml(res,pre){
   const b=res.tier.baseline, s=res.tier.scenario;
   const over=res.evaluation.evaluation.findings.filter(function(x){ return /^TIER-(06|07|08|09|10)$/.test(x.rule)&&!x.reviewed; });
@@ -1908,8 +2015,23 @@ function tierHtml(res,pre){
     +over.map(function(x){ return '<div class="find '+esc(x.sev)+'" data-rule="'+esc(x.rule)+'"><div class="fh">'+esc(x.title)+'</div><div>'+esc(x.msg)+'</div><div class="fr">'+esc(x.rule)+' · '+esc(x.ref)+'</div></div>'; }).join('')
     +costHtml(res,pre)+'</div>';
 }
+/* Agency names (OD-12 (a)): user text says DCSA; this line maps the names the sources use, from foci_sources.md OQ-9. It states no relationship between them. */
+const AGENCY_GLOSSARY='Names in the sources: 32 CFR Part 117 says "CSA" [S03]; DoDM 5220.22 Volume 2 says "DSS" [S05]; SF 328 REV. 7/2026 names the Department of War [S01]. This tool says "DCSA".';
+/* Reporting panel (DESIGN.md section 8): REP warnings for a cleared entity, ELIG notes for an uncleared one. It states duties and their sources; it proposes nothing. */
+function reportingHtml(res,pre){
+  const rp=reportingOf(res), list=rp.clearance==='cleared'?rp.rep:(rp.clearance==='uncleared'?rp.elig:[]);
+  const intro=rp.clearance==='cleared'?'This entity is cleared. The reporting duties below come from 32 CFR 117.8(c)(7) and the sources around it, for the changes entered in this scenario.'
+    :(rp.clearance==='uncleared'?'This entity is not cleared, so the changed-condition reporting duties of 32 CFR 117.8(c)(7) are not shown. Eligibility notes are shown instead.'
+    :'Clearance status is not set on the entity profile, so neither reporting warnings nor eligibility notes are shown.');
+  const none=rp.clearance==='unset'?'':'<p class="small" data-reporting-none="1">'+esc(rp.clearance==='cleared'?'None of this tool\'s reporting rules fires for the changes entered. That is not a statement that no report is due.':'None of this tool\'s eligibility notes applies to the changes entered.')+'</p>';
+  return '<div id="'+pre+'Reporting" class="reporting" data-clearance="'+esc(rp.clearance)+'"><p class="small" id="'+pre+'ReportingIntro">'+esc(intro)+'</p>'
+    +'<p class="small muted" id="'+pre+'ReportingGlossary">'+esc(AGENCY_GLOSSARY)+'</p>'
+    +(list.length?list.map(function(x){ return '<div class="find '+esc(x.sev)+'" data-rule="'+esc(x.rule)+'"><div class="fh">'+esc(x.title)+'</div><div>'+esc(x.msg)+'</div><div class="fr">'+esc(x.rule)+' \u00b7 '+esc(x.ref)+'</div></div>'; }).join(''):none)+'</div>';
+}
+/* The findings the result page lists and counts: the TIER, REP and ELIG findings have their own sections. The printed report counts the same ones. */
+function resCountedFindings(res){ return res.evaluation.evaluation.findings.filter(function(x){ return !/^(TIER|REP|ELIG)-/.test(x.rule); }); }
 function resFindingsHtml(res){
-  const all=res.evaluation.evaluation.findings.filter(function(x){ return !/^TIER-/.test(x.rule); }), f=all.filter(function(x){ return !x.reviewed; }), t=tally(all);
+  const all=resCountedFindings(res), f=all.filter(function(x){ return !x.reviewed; }), t=tally(all);
   return '<div class="counts">'+countChips(t)+(t.info?'<span class="chip info">'+esc(plural(t.info,'note'))+'</span>':'')+'</div>'
     +f.map(function(x){ return '<div class="find '+esc(x.sev)+'" data-rule="'+esc(x.rule)+'"><div class="fh">'+esc(x.title)+'</div><div>'+esc(x.msg)+'</div><div class="fr">'+esc(x.rule)+' · '+esc(x.ref)+'</div></div>'; }).join('');
 }
@@ -1922,6 +2044,7 @@ function resultHtml(s,res){
     +'<h3>The ten items: baseline and scenario</h3>'+diffTableHtml(res,'res')
     +'<h3>Remaining 117.11(b) factors</h3>'+factorsHtml(res,'res')
     +'<h3>Instrument tier indication</h3>'+tierHtml(res,'res')
+    +'<h3>Reporting</h3>'+reportingHtml(res,'res')
     +'<h3>Cross-checks for this scenario</h3>'+resFindingsHtml(res);
 }
 /* Comparison: the baseline and every scenario in creation order, side by side. */
@@ -1948,7 +2071,7 @@ function renderCompare(){
 function printHtml(r,s){
   const keep=CUR; CUR=r;
   try{
-    const res=scenarioResult(r,s), t=tally(res.evaluation.evaluation.findings);
+    const res=scenarioResult(r,s), t=tally(resCountedFindings(res));
     const ops=s.ops.map(function(o,i){ return '<tr><td>'+(i+1)+'</td><td>'+esc(describeOp(s,o))+'</td><td>'+esc(o.note)+'</td></tr>'; }).join('');
     return '<h1>FOCI Prep Tool scenario report: '+esc(txt(r.entity.legalName)||'untitled entity')+'</h1>'
       +'<p>Scenario: <b>'+esc(txt(s.name)||'(unnamed scenario)')+'</b> ('+esc(SCN_STATUS_LABEL[s.status]||s.status)+') · Form edition: <b id="printEdition">'+esc(res.edition)+'</b> · prepared with '+esc(PRODUCT)+' v'+esc(RELEASE_VERSION)+' on '+esc(todayIso())+'</p>'
@@ -1958,6 +2081,7 @@ function printHtml(r,s){
       +'<h2>The ten items</h2>'+diffTableHtml(res,'prt')
       +'<h2>Remaining 117.11(b) factors</h2>'+factorsHtml(res,'prt')
       +'<h2>Instrument tier indication</h2>'+tierHtml(res,'prt')
+      +'<h2>Reporting</h2>'+reportingHtml(res,'prt')
       +'<h2>Cross-checks</h2><p>'+esc(plural(t.errors,'open error')+', '+plural(t.warnings,'open warning')+', '+t.reviewed+' reviewed.')+'</p>'+resFindingsHtml(res);
   } finally { CUR=keep; }
 }
@@ -2134,6 +2258,7 @@ async function showSettings(){
     +'<button class="btn" type="button" id="setBack">Back to dashboard</button></div>'
     +'<div class="card"><h2>About this build</h2><table class="sum"><tr><td>Release</td><td>'+esc(PRODUCT)+' v'+esc(RELEASE_VERSION)+'</td></tr><tr><td>Form edition</td><td>'+esc(FORM_EDITION)+'</td></tr>'
     +'<tr><td>Storage</td><td>'+(DB.ls?'localStorage (IndexedDB unavailable)':'IndexedDB, this browser only')+'</td></tr></table></div>'
+    +'<div class="card"><p class="small" id="aboutGlossary">'+esc(AGENCY_GLOSSARY)+'</p></div>'
     +'<div class="card" id="aboutStatements"><h2>Required statements</h2></div>';
   document.getElementById('aboutStatements').appendChild(statementsEl(true));
 }

@@ -41,3 +41,7 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-13 | S8 fix: tier and 117.11(b) factors on the baseline evaluation page per DESIGN.md 12.3 (an older test had forbidden it) | implementer | sonnet | done (same agent, resumed) | none |
 | 2026-12-13 | S8 tests: T6 outcome, T7 tier, T8 on result/compare/print, compare order, T10 widened to every control in the document (1188 pass). Found: plural "entrys"; baseline cost list not rendered (fix in S9) | test-writer | sonnet | done, about 280k tokens | none |
 | 2026-12-13 | S8 verify and commit | mechanic | haiku | done | none |
+| 2026-12-13 | S9 reporting panel, REP and ELIG rules (OD-2 a, OD-6 a, OD-12 a), S8 fixes (plural, baseline cost rendering) | implementer | sonnet | done, about 140k tokens | none |
+| 2026-12-13 | S9 fixes: OD-12 agency glossary line added (it was missing); print open-findings count aligned with the screen | implementer | sonnet | done (same agent, resumed twice) | none |
+| 2026-12-13 | S9 tests: T9 reporting, OD-2/OD-12 cases, REP/ELIG coverage (1366 pass). A hook blocked its scratch cleanup (rm -rf); it stopped correctly and redid the sanity run in a new folder without deleting | test-writer | sonnet | done | none |
+| 2026-12-13 | S9 verify and commit | mechanic | haiku | done | none |

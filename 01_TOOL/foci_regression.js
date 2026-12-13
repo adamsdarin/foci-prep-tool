@@ -145,7 +145,7 @@ P1.close();
    built from a family that is still partial (ADP-03 only until S10 builds ADP-01, 02, 04, 05). Every built
    rule must be in rules.md with the same severity and must be accounted for by one
    of the two lists, so an unlisted rule appearing in the build fails. */
-const COMPLETE_FAMILIES=['ENT','DATA','Q1','Q2','STR','Q3','Q4','Q8','KMP','Q5','Q6','Q7','Q9','ORG','LEV','SC','TIER'];
+const COMPLETE_FAMILIES=['ENT','DATA','Q1','Q2','STR','Q3','Q4','Q8','KMP','Q5','Q6','Q7','Q9','ORG','LEV','SC','TIER','REP','ELIG'];
 const EXPECTED_EXTRA=['ADP-03'];
 const SEV_MAP={Error:'error',Warning:'warn',Note:'info'};
 function parseRulesMd(){
@@ -1015,6 +1015,187 @@ t('KMP-04 is silent when a record is validated with no scenario context, even wi
 t('a non-U.S. senior management official makes Q3 Yes, so the tier is already T1 and KMP-04 fires with no further change',()=>tierFind(BARE(NONUS_SMO),'').some(x=>x.rule==='KMP-04')||'did not fire');
 t('KMP-04 reads the tier of the scenario: it is silent at T0 and fires after a debt is added, for the same record',()=>{ const a=tierFind(BARE(NONRES),'').some(x=>x.rule==='KMP-04'), b=tierFind(BARE(NONRES),ADD_DEBT_OP).some(x=>x.rule==='KMP-04'); return (!a&&b)||{a,b}; });
 
+
+/* ═══════════════ T3 (S9). REP and ELIG rules ═══════════════ */
+H('T3. REP and ELIG rules (reporting for a cleared entity, eligibility notes for an uncleared one)');
+/* Both families read the scenario: they are silent on a plain validate. A case builds a scenario on BARE (no owners, parents, affiliates, rights; the two security
+   officials stay), applies its changes through scenarioAddOp, and reads the REP and ELIG findings of evaluateScenario. The entity is cleared (the fixture) unless the case says otherwise. */
+const repFind=(mut,pre)=>scx(mut,(pre||'')+'return evaluateScenario(R,S).findings.filter(function(f){return /^(REP|ELIG)-/.test(f.rule);}).map(function(f){return {rule:f.rule,sev:f.sev,msg:f.msg,key:f.key,title:f.title};});');
+function posRep(id,label,mut,pre,pred){ POS.add(id); t(id+' fires: '+label,()=>{ const f=repFind(mut,pre); const mine=f.filter(x=>x.rule===id);
+  if(!mine.length) return 'did not fire; fired: '+JSON.stringify([...new Set(f.map(x=>x.rule))]);
+  if(!mine.every(x=>x.sev===sevOf(id))) return 'finding severity differs from the rule';
+  return (!pred||pred(mine,f))||mine; }); }
+function negRep(id,label,mut,pre){ NEG.add(id); t(id+' does not fire: '+label,()=>{ const f=repFind(mut,pre); return !f.some(x=>x.rule===id)||'fired: '+JSON.stringify(f.filter(x=>x.rule===id)); }); }
+const FOR_OWN=(n,p)=>addOp('owners',{name:'Fictional Foreign '+n,country:'Ruritania',pctEquity:p||'1',pctVoting:p||'1'});
+const OWN1=FOR_OWN('A','1'), OWN6=FOR_OWN('A','6'), OWN51=FOR_OWN('A','51');
+const SET_OPNAME='AO({op:"set",path:"entity.operatingName",value:"Harbor Short"});';
+const SET_ADDR='AO({op:"set",path:"entity.address",value:"1 Test Way, Fictionville"});';
+const SET_SEATS='AO({op:"set",path:"board.votingSeats",value:"7"});';
+const ADD_PARENT_F=addOp('parents',{name:'Fictional Parent F',country:'Ruritania',pctOfEntity:'60'});
+const ADD_PARENT_US=addOp('parents',{name:'Fictional Parent U',country:'United States',pctOfEntity:'60'});
+const ADD_SMO=addOp('people',{name:'New Person',citizenship:'US',roles:{smo:true}});
+const ADD_OBS=addOp('people',{name:'Obs Person',citizenship:'US',roles:{observer:true}});
+const ADD_OBS_F=addOp('people',{name:'Foreign Observer',citizenship:'Freedonia',roles:{observer:true}});
+const ADD_AFF_BLANK=addOp('affiliates',{name:'Blank Ltd'});
+const ADD_AFF_US=addOp('affiliates',{name:'Fictional US Sub',country:'United States',relation:'Subsidiary',pctOwned:'50'});
+const ADD_RIGHT=addOp('rights',{holder:'Fictional Holder',country:'Ruritania',kind:'Information right',basis:'Governance documents'});
+const BASE_OWN6=c=>{ BARE()(c); c.baseline.owners=[{id:'ob1',name:'Fictional Base Owner',country:'Ruritania',pctEquity:'6',pctVoting:'6'}]; };
+const BASE_OWN51=c=>{ BARE()(c); c.baseline.owners=[{id:'ob1',name:'Fictional Base Owner',country:'Ruritania',pctEquity:'51',pctVoting:'51'}]; };
+const BASE_OBS=c=>{ BARE()(c); c.baseline.people.push({id:'p3',name:'Baseline Observer',citizenship:'US',residesUS:'Yes',roles:{observer:true}}); };
+const UNCL=c=>{ c.entity.clearance='uncleared'; c.entity.inProcess=true; };
+const wm=(b,m)=>c=>{ b(c); m(c); };
+
+t('REP and ELIG are silent when a record is validated with no scenario (cleared, and uncleared in process)',()=>{ const a=fired(fx(BARE())).filter(r=>/^(REP|ELIG)-/.test(r)), b=fired(fx(BARE(UNCL))).filter(r=>/^(REP|ELIG)-/.test(r)); return (!a.length&&!b.length)||{a,b}; });
+t('REP-01 to REP-04, REP-06 and REP-07 are warnings; REP-05, REP-08 to REP-13, ELIG-01 and ELIG-02 are notes (as rules.md)',()=>{ const bad=[]; for(let i=1;i<=13;i++){ const id='REP-'+String(i).padStart(2,'0'); if(sevOf(id)!==([1,2,3,4,6,7].includes(i)?'warn':'info')) bad.push(id); } ['ELIG-01','ELIG-02'].forEach(id=>{ if(sevOf(id)!=='info') bad.push(id); }); return !bad.length||bad; });
+
+/* REP-01 */
+posRep('REP-01','a foreign owner is added',BARE(),OWN1);
+posRep('REP-01','a U.S. parent is added (any change to the owner, parent or rights lists counts)',BARE(),ADD_PARENT_US);
+posRep('REP-01','a foreign right is added',BARE(),ADD_RIGHT);
+posRep('REP-01','a baseline owner is removed',BASE_OWN6,'AO({op:"remove",list:"owners",rowId:"ob1"});');
+posRep('REP-01','a baseline owner is changed',BASE_OWN6,'AO({op:"update",list:"owners",rowId:"ob1",fields:{pctEquity:"7"}});');
+posRep('REP-01','one finding per change (two owners added)',BARE(),OWN1+FOR_OWN('B','1'),m=>m.length===2||m.length);
+negRep('REP-01','no change at all',BARE(),'');
+negRep('REP-01','a debt is added (not an owner, parent or right)',BARE(),ADD_DEBT_OP);
+negRep('REP-01','a person is added',BARE(),ADD_SMO);
+negRep('REP-01','only a board and name change',BARE(),SET_SEATS+SET_OPNAME);
+negRep('REP-01','an uncleared entity adds an owner',BARE(UNCL),OWN51);
+negRep('REP-01','an entity with no clearance status adds an owner',BARE(c=>{ c.entity.clearance=''; }),OWN51);
+
+/* REP-02 */
+posRep('REP-02','the operating name is set to a new value',BARE(),SET_OPNAME,m=>/Operating name/.test(m[0].msg)&&/Harbor Short/.test(m[0].msg));
+posRep('REP-02','the address is set to a new value',BARE(),SET_ADDR,m=>/Address/.test(m[0].msg));
+posRep('REP-02','the operating name is changed from an existing one',BARE(c=>{ c.entity.operatingName='Old Fictional Name'; }),SET_OPNAME,m=>/Old Fictional Name/.test(m[0].msg));
+negRep('REP-02','the operating name is set to the baseline value (nothing differs)',BARE(c=>{ c.entity.operatingName='Harbor Short'; }),SET_OPNAME);
+negRep('REP-02','the address is set to the baseline value',BARE(c=>{ c.entity.address='1 Test Way, Fictionville'; }),SET_ADDR);
+negRep('REP-02','only the board seats are set',BARE(),SET_SEATS);
+negRep('REP-02','no change at all',BARE(),'');
+negRep('REP-02','an uncleared entity sets a new operating name',BARE(UNCL),SET_OPNAME);
+
+/* REP-03 */
+posRep('REP-03','a senior management official is added',BARE(),ADD_SMO);
+posRep('REP-03','a baseline person is changed',BARE(),'AO({op:"update",list:"people",rowId:"p1",fields:{title:"Chief"}});');
+posRep('REP-03','a baseline person is removed',BARE(),'AO({op:"remove",list:"people",rowId:"p2"});');
+negRep('REP-03','an observer-only person is added (observers are skipped)',BARE(),ADD_OBS);
+negRep('REP-03','a baseline observer-only person is changed',BASE_OBS,'AO({op:"update",list:"people",rowId:"p3",fields:{title:"Guest"}});');
+negRep('REP-03','an owner is added',BARE(),OWN1);
+negRep('REP-03','no change at all',BARE(),'');
+negRep('REP-03','an uncleared entity adds a person',BARE(UNCL),ADD_SMO);
+
+/* REP-04 */
+posRep('REP-04','Question 1 turns from No to Yes (a 6% owner)',BARE(),OWN6,m=>m.length===1&&/^Q1 changes from No to Yes/.test(m[0].msg));
+posRep('REP-04','Question 1 turns from Yes to No (the baseline owner is removed)',BASE_OWN6,'AO({op:"remove",list:"owners",rowId:"ob1"});',m=>/from Yes to No/.test(m[0].msg));
+posRep('REP-04','one finding per changed item (a debt turns Q5 and Q6)',BARE(),ADD_DEBT_OP,m=>m.length===2||m.length);
+negRep('REP-04','no change at all',BARE(),'');
+negRep('REP-04','only the board seats are set (no answer changes)',BARE(),SET_SEATS);
+negRep('REP-04','a 1% owner changes no answer',BARE(),OWN1);
+negRep('REP-04','an item that becomes Undetermined is not a known change (a blank affiliate)',BARE(),ADD_AFF_BLANK);
+negRep('REP-04','an item Undetermined on both sides is not a change (L3 unconfirmed, a 1% owner)',BARE(c=>{ c.baseline.complete.L3=false; }),OWN1);
+negRep('REP-04','an uncleared entity changes an answer',BARE(UNCL),OWN6);
+t('REP-04 names only the items that changed: with Q3 undetermined on both sides, a 6% owner gives one finding, for Q1',()=>{
+  const f=repFind(BARE(c=>{ c.baseline.complete.L3=false; }),OWN6).filter(x=>x.rule==='REP-04'); return (f.length===1&&f[0].key==='REP-04|1')||f; });
+
+/* REP-05 */
+posRep('REP-05','two 1% foreign owners are added (no answer changes): one finding naming both',BARE(),OWN1+FOR_OWN('B','1'),m=>m.length===1&&/Fictional Foreign A/.test(m[0].msg)&&/Fictional Foreign B/.test(m[0].msg)&&/2 foreign rows/.test(m[0].msg));
+posRep('REP-05','a foreign right is added',BARE(),ADD_RIGHT);
+posRep('REP-05','a non-U.S. observer is added (an observer changes no answer)',BARE(),ADD_OBS_F);
+posRep('REP-05','a blank affiliate is added: Q2 becomes Undetermined, which is not an answer change',BARE(),ADD_AFF_BLANK);
+negRep('REP-05','a 6% owner changes Q1 (REP-04 covers it)',BARE(),OWN6);
+negRep('REP-05','no change at all',BARE(),'');
+negRep('REP-05','only a set change (a name)',BARE(),SET_OPNAME);
+negRep('REP-05','a U.S. subsidiary is added (not a foreign row)',BARE(),ADD_AFF_US);
+negRep('REP-05','a U.S. person is changed',BARE(),'AO({op:"update",list:"people",rowId:"p1",fields:{title:"Chief"}});');
+negRep('REP-05','an uncleared entity adds a 1% foreign owner',BARE(UNCL),OWN1);
+
+/* REP-06 and REP-07 share their triggers */
+['REP-06','REP-07'].forEach(id=>{
+  posRep(id,'the scenario reaches T4 and the baseline is T0 (a 51% owner)',BARE(),OWN51,m=>m.some(x=>/\|tier$/.test(x.key)));
+  posRep(id,'a foreign parent is added',BARE(),ADD_PARENT_F,m=>m.some(x=>/\|parent:/.test(x.key)));
+  posRep(id,'the baseline is already T4 but a foreign parent is added: one finding, for the parent',BASE_OWN51,ADD_PARENT_F,m=>m.length===1&&/\|parent:/.test(m[0].key));
+  negRep(id,'a 6% owner (T2)',BARE(),OWN6);
+  negRep(id,'a U.S. parent is added',BARE(),ADD_PARENT_US);
+  negRep(id,'the baseline is already T4 and the scenario stays at T4',BASE_OWN51,ADD_DEBT_OP);
+  negRep(id,'the baseline tier is not indicated (an unconfirmed area leaves an item Undetermined)',BARE(c=>{ c.baseline.complete.L2=false; }),OWN51);
+  negRep(id,'no change at all',BARE(),'');
+  negRep(id,'an uncleared entity reaches T4',BARE(UNCL),OWN51);
+  negRep(id,'a foreign parent is added and removed in the same scenario',BARE(),ADD_PARENT_F+'AO({op:"remove",list:"parents",rowId:S.ops[S.ops.length-1].rowId});');
+});
+t('REP-06 and REP-07 messages are distinct: REP-06 says to report in writing, REP-07 says the facility clearance is invalidated',()=>{ const f=repFind(BARE(),OWN51); const a=f.find(x=>x.rule==='REP-06'), b=f.find(x=>x.rule==='REP-07'); return (a&&b&&/in writing/.test(a.msg)&&/invalidates/.test(b.msg)&&!/invalidates/.test(a.msg))||{a,b}; });
+
+/* REP-08 */
+['an owner is added','the operating name changes','a person is added','a 6% owner changes Q1','a 1% foreign owner changes no answer (REP-05)','the scenario reaches T4 (REP-06)'].forEach((lab,i)=>{
+  posRep('REP-08','present when '+lab,BARE(),[OWN1,SET_OPNAME,ADD_SMO,OWN6,OWN1,OWN51][i]); });
+negRep('REP-08','no change at all',BARE(),'');
+negRep('REP-08','only the board seats are set (no REP warning or note fires)',BARE(),SET_SEATS);
+negRep('REP-08','an uncleared entity changes everything',BARE(UNCL),OWN51+SET_OPNAME+ADD_SMO);
+posRep('REP-08','states that the sources give no number of days',BARE(),OWN1,m=>/no number of days/.test(m[0].msg)&&/DCSA/.test(m[0].msg));
+
+/* REP-09 */
+const SUBC=c=>{ c.entity.isSubcontractor=true; };
+posRep('REP-09','a subcontractor adds an owner (REP-01)',BARE(SUBC),OWN1);
+posRep('REP-09','a subcontractor changes the operating name (REP-02)',BARE(SUBC),SET_OPNAME);
+posRep('REP-09','a subcontractor adds a person (REP-03)',BARE(SUBC),ADD_SMO);
+posRep('REP-09','a subcontractor changes an answer (REP-04) through a debt',BARE(SUBC),ADD_DEBT_OP);
+negRep('REP-09','the entity is not marked a subcontractor',BARE(),OWN1);
+negRep('REP-09','a subcontractor with no REP-01 to REP-04 finding (only REP-05 fires)',BARE(SUBC),ADD_AFF_BLANK);
+negRep('REP-09','a subcontractor with no change',BARE(SUBC),'');
+negRep('REP-09','an uncleared subcontractor',BARE(wm(UNCL,SUBC)),OWN1);
+
+/* REP-10 */
+['Voting trust','Proxy agreement','Special security agreement','Security control agreement','Board resolution'].forEach(m=>posRep('REP-10','existing instrument "'+m+'" and a person is added',BARE(c=>{ c.entity.existingMitigation=m; }),ADD_SMO,x=>x[0].msg.includes(m)));
+posRep('REP-10','an instrument and an owner is added',BARE(c=>{ c.entity.existingMitigation='Voting trust'; }),OWN1);
+posRep('REP-10','an instrument and a parent, an affiliate and a segment are added',BARE(c=>{ c.entity.existingMitigation='Proxy agreement'; }),ADD_PARENT_US+ADD_AFF_US+addOp('segments',{name:'Fictional Segment'}),m=>m.length===1&&/Parents/.test(m[0].msg)&&/affiliates/.test(m[0].msg)&&/Divisions/.test(m[0].msg));
+negRep('REP-10','the instrument is "None"',BARE(c=>{ c.entity.existingMitigation='None'; }),ADD_SMO);
+negRep('REP-10','no instrument is recorded',BARE(),ADD_SMO);
+negRep('REP-10','an instrument and only a debt is added (not a structure list)',BARE(c=>{ c.entity.existingMitigation='Voting trust'; }),ADD_DEBT_OP);
+negRep('REP-10','an instrument and the operating name changes',BARE(c=>{ c.entity.existingMitigation='Voting trust'; }),SET_OPNAME);
+negRep('REP-10','an uncleared entity with an instrument',BARE(c=>{ UNCL(c); c.entity.existingMitigation='Voting trust'; }),ADD_SMO);
+
+/* REP-11 */
+const NOTHIGH=c=>{ c.entity.highestCleared=false; };
+posRep('REP-11','not the highest cleared entity and the operating name changes (REP-02)',BARE(NOTHIGH),SET_OPNAME);
+posRep('REP-11','not the highest cleared entity and an owner is added (REP-01)',BARE(NOTHIGH),OWN1);
+posRep('REP-11','not the highest cleared entity and a person is added (REP-03)',BARE(NOTHIGH),ADD_SMO);
+posRep('REP-11','not the highest cleared entity and an answer changes (REP-04)',BARE(NOTHIGH),ADD_DEBT_OP);
+negRep('REP-11','the highest cleared entity adds an owner (the fixture)',BARE(),OWN1);
+negRep('REP-11','not the highest cleared entity, only REP-05 fires',BARE(NOTHIGH),ADD_AFF_BLANK);
+negRep('REP-11','not the highest cleared entity, no change',BARE(NOTHIGH),'');
+negRep('REP-11','an uncleared entity that is not highest cleared',BARE(wm(UNCL,NOTHIGH)),OWN1);
+
+/* REP-12 */
+posRep('REP-12','REP-06 fires (a 51% owner)',BARE(),OWN51);
+posRep('REP-12','REP-06 fires (a foreign parent)',BARE(),ADD_PARENT_F);
+negRep('REP-12','a 6% owner (T2)',BARE(),OWN6);
+negRep('REP-12','REP-01 and REP-04 fire without REP-06 (a U.S. parent)',BARE(),ADD_PARENT_US+ADD_DEBT_OP);
+negRep('REP-12','no change',BARE(),'');
+negRep('REP-12','an uncleared entity reaches T4',BARE(UNCL),OWN51);
+
+/* REP-13 */
+const PUBLIC=c=>{ c.entity.publiclyTraded='Yes'; };
+posRep('REP-13','a publicly traded entity adds an owner (REP-01)',BARE(PUBLIC),OWN1,m=>/Schedule 13D/.test(m[0].msg)&&/conflict/.test(m[0].msg));
+posRep('REP-13','a publicly traded entity changes a parent',BARE(PUBLIC),ADD_PARENT_US);
+negRep('REP-13','the entity is not publicly traded ("No")',BARE(c=>{ c.entity.publiclyTraded='No'; }),OWN1);
+negRep('REP-13','publicly traded is not set',BARE(),OWN1);
+negRep('REP-13','publicly traded and only a debt is added (no REP-01)',BARE(PUBLIC),ADD_DEBT_OP);
+negRep('REP-13','publicly traded, no change',BARE(PUBLIC),'');
+negRep('REP-13','an uncleared publicly traded entity adds an owner',BARE(wm(UNCL,PUBLIC)),OWN1);
+
+/* ELIG-01 and ELIG-02: uncleared only, and only for an entity in process */
+posRep('ELIG-01','an in-process entity: a 6% owner makes Q1 Yes',BARE(UNCL),OWN6,m=>/Q1 is Yes/.test(m[0].msg)&&/ineligible/.test(m[0].msg));
+posRep('ELIG-01','an in-process entity: two items are Yes (a debt)',BARE(UNCL),ADD_DEBT_OP,m=>/are Yes/.test(m[0].msg));
+posRep('ELIG-01','an in-process entity: an item already Yes in the baseline stays Yes (no change entered)',wm(BASE_OWN6,UNCL),'');
+negRep('ELIG-01','an in-process entity: a 1% owner leaves every item No',BARE(UNCL),OWN1);
+negRep('ELIG-01','an in-process entity: no change and every item No',BARE(UNCL),'');
+negRep('ELIG-01','an uncleared entity not in process',BARE(c=>{ c.entity.clearance='uncleared'; c.entity.inProcess=false; }),OWN6);
+negRep('ELIG-01','a cleared entity that is marked in process',BARE(c=>{ c.entity.inProcess=true; }),OWN6);
+negRep('ELIG-01','an entity with no clearance status that is marked in process',BARE(c=>{ c.entity.clearance=''; c.entity.inProcess=true; }),OWN6);
+posRep('ELIG-02','an in-process entity: a 6% owner changes Q1',BARE(UNCL),OWN6,m=>/changes Q1\./.test(m[0].msg)&&/do not cover/.test(m[0].msg));
+negRep('ELIG-02','an in-process entity: a 1% owner changes no answer',BARE(UNCL),OWN1);
+negRep('ELIG-02','an in-process entity: no change',BARE(UNCL),'');
+negRep('ELIG-02','an in-process entity: an item already Yes in the baseline (no change)',wm(BASE_OWN6,UNCL),'');
+negRep('ELIG-02','an uncleared entity not in process changes an answer',BARE(c=>{ c.entity.clearance='uncleared'; c.entity.inProcess=false; }),OWN6);
+negRep('ELIG-02','a cleared entity in process changes an answer',BARE(c=>{ c.entity.inProcess=true; }),OWN6);
+t('every REP and ELIG rule has a positive and a negative case above',()=>{ const missing=RT.filter(r=>/^(REP|ELIG)-/.test(r.id)&&!(POS.has(r.id)&&NEG.has(r.id))).map(r=>r.id); return !missing.length||missing; });
 
 /* Deferred coverage (explicit, named, checked) */
 t('DEFERRED_COVERAGE lists only real rules, each with a slice, and none that already has both cases', ()=>{
@@ -2802,6 +2983,156 @@ await ta('T10 every S8 page text seen in the run (result, compare and print, in 
   const hits=S8_TEXT.map(x=>[x[0],lint8(x[1])]).filter(x=>x[1].length); return (S8_TEXT.length>=14&&!hits.length)||{n:S8_TEXT.length,hits}; });
 RU.close();
 
+
+/* ═══════════════ T9 (S9). Reporting panel, REP and ELIG through the evaluation and the pages ═══════════════ */
+H('T9. Reporting: each REP rule for a cleared entity only, each ELIG rule for an uncleared one only, REP-08 with every warning, no deadline in days');
+const REP_TEXT=[];   // [label, text] for every piece of S9 text seen below: the T10 phrase lint, the no-days check and the agency-name check read it
+const rtx=(label,text)=>{ REP_TEXT.push([label,String(text)]); };
+const REP_CASES=[['an owner',OWN1],['a 6% owner',OWN6],['a 51% owner',OWN51],['the operating name',SET_OPNAME],['the address',SET_ADDR],['a person',ADD_SMO],['an observer',ADD_OBS],['a foreign observer',ADD_OBS_F],['a debt',ADD_DEBT_OP],['a blank affiliate',ADD_AFF_BLANK],
+  ['a foreign parent',ADD_PARENT_F],['a U.S. parent',ADD_PARENT_US],['a right',ADD_RIGHT],['the board seats',SET_SEATS],['nothing',''],['a U.S. subsidiary',ADD_AFF_US],['two foreign owners',OWN1+FOR_OWN('B','1')]];
+const seenRep={cl:new Set(),un:new Set()};
+const T9=REP_CASES.map(([lab,pre])=>({lab,cl:repFind(BARE(),pre),un:repFind(BARE(UNCL),pre),np:repFind(BARE(c=>{ c.entity.clearance='uncleared'; c.entity.inProcess=false; }),pre),unset:repFind(BARE(c=>{ c.entity.clearance=''; }),pre)}));
+T9.forEach(x=>{ x.cl.concat(x.un).forEach(f=>{ rtx('finding '+f.rule+' ('+x.lab+')',f.title+' '+f.msg); }); x.cl.forEach(f=>seenRep.cl.add(f.rule)); x.un.forEach(f=>seenRep.un.add(f.rule)); });
+t('T9 cleared: every scenario gives only REP findings, never an ELIG finding',()=>{ const bad=T9.filter(x=>x.cl.some(f=>!/^REP-/.test(f.rule))).map(x=>x.lab); return !bad.length||bad; });
+t('T9 uncleared (in process): every scenario gives only ELIG findings, never a REP finding',()=>{ const bad=T9.filter(x=>x.un.some(f=>!/^ELIG-/.test(f.rule))).map(x=>x.lab); return !bad.length||bad; });
+t('T9 an uncleared entity not in process, and an entity with no clearance status, get neither REP nor ELIG findings in any scenario',()=>{ const bad=T9.filter(x=>x.np.length||x.unset.length).map(x=>x.lab); return !bad.length||bad; });
+t('T9 the cases are not vacuous: REP-01 to REP-08 (REP-05 included) and ELIG-01 and ELIG-02 each fire in at least one case',()=>{ const miss=['REP-01','REP-02','REP-03','REP-04','REP-05','REP-06','REP-07','REP-08'].filter(i=>!seenRep.cl.has(i)).concat(['ELIG-01','ELIG-02'].filter(i=>!seenRep.un.has(i))); return !miss.length||miss; });
+t('T9 REP-08 accompanies every scenario in which any of REP-01 to REP-07 fires, and appears in none where none does',()=>{
+  const bad=T9.filter(x=>{ const w=x.cl.some(f=>/^REP-0[1-7]$/.test(f.rule)), n=x.cl.some(f=>f.rule==='REP-08'); return w!==n; }).map(x=>x.lab); return !bad.length||bad; });
+t('T9 REP-08 never appears for an uncleared entity',()=>!T9.some(x=>x.un.some(f=>f.rule==='REP-08'))||'appeared');
+const SINK=c=>{ c.entity.isSubcontractor=true; c.entity.existingMitigation='Voting trust'; c.entity.publiclyTraded='Yes'; c.entity.highestCleared=false; };
+const sinkF=repFind(BARE(SINK),OWN51+SET_OPNAME+ADD_SMO+ADD_PARENT_F);
+sinkF.forEach(f=>{ rtx('finding '+f.rule+' (all conditions)',f.title+' '+f.msg); });
+t('T9 a scenario that meets every condition fires REP-01 to REP-04 and REP-06 to REP-13, each as its own rule (REP-05 fires only when no answer changes)',()=>{ const ids=new Set(sinkF.map(f=>f.rule)); const want=['REP-01','REP-02','REP-03','REP-04','REP-06','REP-07','REP-08','REP-09','REP-10','REP-11','REP-12','REP-13']; const miss=want.filter(i=>!ids.has(i)); return (!miss.length&&!ids.has('REP-05')&&![...ids].some(i=>/^ELIG/.test(i)))||{miss,ids:[...ids]}; });
+const sinkU=repFind(BARE(c=>{ UNCL(c); SINK(c); }),OWN51+SET_OPNAME+ADD_SMO+ADD_PARENT_F);
+t('T9 the same scenario for an uncleared entity gives ELIG-01 and ELIG-02 and no REP finding',()=>{ const ids=sinkU.map(f=>f.rule).sort(); return JSON.stringify(ids)==='["ELIG-01","ELIG-02"]'||ids; });
+sinkU.forEach(f=>rtx('finding '+f.rule+' (all conditions, uncleared)',f.title+' '+f.msg));
+t('T9 every REP and ELIG rule was seen firing in this section (so every message template is covered by the checks below)',()=>{ const seen=new Set(sinkF.concat(sinkU).map(f=>f.rule)); T9.forEach(x=>x.cl.concat(x.un).forEach(f=>seen.add(f.rule))); const miss=RT.filter(r=>/^(REP|ELIG)-/.test(r.id)&&!seen.has(r.id)).map(r=>r.id); return !miss.length||miss; });
+
+/* OD-2 (a): any SF 328 answer change is REP-04; a change in FOCI facts with no answer change is REP-05 */
+const OD2=(mut,pre)=>scx(mut,(pre||'')+'var ev=evaluateScenario(R,S);var n=ITEM_KEYS.filter(function(k){var b=ev.baseline.items[k].answer,s=ev.evaluation.items[k].answer;return b!=="undetermined"&&s!=="undetermined"&&b!==s;});return {n:n,r4:ev.findings.filter(function(f){return f.rule==="REP-04";}).map(function(f){return f.key;}),r5:ev.findings.filter(function(f){return f.rule==="REP-05";}).length};');
+const OD2_CASES=[['a 6% owner',BARE(),OWN6],['a 51% owner',BARE(),OWN51],['a debt',BARE(),ADD_DEBT_OP],['a foreign parent',BARE(),ADD_PARENT_F],['a non-U.S. senior management official',BARE(),addOp('people',{name:'Foreign SMO',citizenship:'Freedonia',roles:{smo:true}})],['a foreign arrangement',BARE(),addOp('arrangements',{party:'Fictional Partner',country:'Freedonia',pctIncome:'2'})],['an other factor',BARE(),addOp('otherFactors',{party:'Fictional Party',country:'Ruritania'})],
+  ['the 6% baseline owner removed (Yes to No)',BASE_OWN6,'AO({op:"remove",list:"owners",rowId:"ob1"});'],['a 1% owner (no answer changes)',BARE(),OWN1],['a foreign right (no answer changes)',BARE(),ADD_RIGHT],['a blank affiliate (Undetermined, not a change)',BARE(),ADD_AFF_BLANK],['the operating name',BARE(),SET_OPNAME],['no change',BARE(),'']];
+t('T9 OD-2 (a): for every case the REP-04 findings are exactly the items whose Yes or No answer changed, and REP-05 fires (once) only when none changed and a foreign row changed',()=>{
+  const bad=[]; OD2_CASES.forEach(([lab,mut,pre])=>{ const r=OD2(mut,pre); const want5=(!r.n.length&&/1% owner|foreign right|blank affiliate/.test(lab))?1:0;
+    if(JSON.stringify(r.r4.map(k=>k.split('|')[1]).sort())!==JSON.stringify(r.n.slice().sort())||r.r5!==want5) bad.push({lab,r}); }); return !bad.length||bad; });
+t('T9 OD-2 (a): at least seven cases change an answer and at least three are a fact change without an answer change (so the check above is not vacuous)',()=>{ const a=OD2_CASES.filter(c=>OD2(c[1],c[2]).n.length>0).length, b=OD2_CASES.filter(c=>{ const r=OD2(c[1],c[2]); return !r.n.length&&r.r5===1; }).length; return (a>=7&&b>=3)||{a,b}; });
+t('T9 OD-2 (a): the REP-04 and REP-05 text uses no ISL number and says no definition of "material" was found',()=>{ const f=repFind(BARE(),OWN6).find(x=>x.rule==='REP-04'), g=repFind(BARE(),OWN1).find(x=>x.rule==='REP-05'); return (f&&g&&/No current definition of "material" was found/.test(f.msg)&&/no current definition of a material change was found/.test(g.msg)&&!/ISL|2009/.test(f.msg+g.msg))||{f,g}; });
+
+/* helpers directly: repCtx, repAnswerChanges, reportingOf, reportingHtml */
+const RECJ=JSON.stringify(JSON.stringify(scRec(BARE())));
+t('T9 repCtx returns null without a scenario, without scenario ops, or without a baseline record; with all three it reads the items and tiers the evaluation supplies',()=>{
+  const r=PR.J('(function(){var R=normalizeRecord(JSON.parse('+RECJ+'));var S=createScenario(R,"x");var ctx={record:R,scenario:S,items:{SENT:1},baselineEval:{items:{BSENT:2},tier:{lowN:0}},tier:{lowN:3}};var c=repCtx(R,ctx);var u=JSON.parse(JSON.stringify(R));u.entity.clearance="uncleared";return {items:c.items,bitems:c.bitems,tier:c.tier,btier:c.btier,cl:c.cleared,unc:c.uncleared,n0:repCtx(R,null)===null,n1:repCtx(R,{record:R})===null,n2:repCtx(R,{scenario:{},record:R})===null,n3:repCtx(R,{scenario:S,record:{}})===null,n4:repCtx(R,{scenario:S})===null,u:repCtx(u,ctx).uncleared,uc:repCtx(u,ctx).cleared};})()');
+  return (JSON.stringify(r.items)==='{"SENT":1}'&&JSON.stringify(r.bitems)==='{"BSENT":2}'&&r.tier.lowN===3&&r.btier.lowN===0&&r.cl===true&&r.unc===false&&r.n0&&r.n1&&r.n2&&r.n3&&r.n4&&r.u===true&&r.uc===false)||r; });
+t('T9 static: evaluate hands the items it computed to the rules in the scenario context',()=>/vctx=\(ctx&&ctx\.scenario\)\?Object\.assign\(\{\},ctx,\{tier:tier,facts:facts,items:items\}\):ctx/.test(appJs)||'ctx does not carry items');
+const KEYS=PR.J('ITEM_KEYS');
+const itemsOfAns=m=>{ const o={}; KEYS.forEach(k=>{ o[k]={answer:m[k]||'no',label:'Label '+k}; }); return o; };
+t('T9 repAnswerChanges: a Yes/No change in either direction is listed with its label, from and to; Undetermined on either side, and equal answers, are not',()=>{
+  const r=PR.J('repAnswerChanges({bitems:'+JSON.stringify(itemsOfAns({1:'yes',2:'no',3:'undetermined',4:'no',5:'undetermined',6:'yes'}))+',items:'+JSON.stringify(itemsOfAns({1:'no',2:'yes',3:'yes',4:'undetermined',5:'undetermined',6:'yes'}))+'})');
+  return (JSON.stringify(r)===JSON.stringify([{key:'1',label:'Label 1',from:'yes',to:'no'},{key:'2',label:'Label 2',from:'no',to:'yes'}]))||r; });
+const fakeRes=(cl,ids)=>'{evaluation:{applied:{state:{entity:{clearance:'+JSON.stringify(cl)+'}}},evaluation:{findings:'+JSON.stringify(ids.map(i=>({rule:i,sev:/^REP-0[1-7]/.test(i)?'warn':'info',title:'T '+i,msg:'M '+i,ref:'R '+i})))+'}}}';
+t('T9 reportingOf: reads the entity clearance of the scenario state; splits REP and ELIG findings and ignores every other rule',()=>{
+  const a=PR.J('reportingOf('+fakeRes('cleared',['REP-01','ELIG-01','TIER-01','ENT-02'])+')'), b=PR.J('reportingOf('+fakeRes('uncleared',['REP-01','ELIG-01'])+')'), c=PR.J('reportingOf('+fakeRes('',['REP-01'])+')'), d=PR.J('reportingOf('+fakeRes('other',[])+')');
+  return (a.clearance==='cleared'&&a.rep.length===1&&a.elig.length===1&&b.clearance==='uncleared'&&c.clearance==='unset'&&d.clearance==='unset')||{a,b,c,d}; });
+t('T9 reportingHtml for an entity with no clearance status shows neither warnings nor notes nor a "none" line, and says the status is not set',()=>{
+  const h=PR.E('reportingHtml('+fakeRes('',['REP-01','ELIG-01'])+',"res")'); return (/data-clearance="unset"/.test(h)&&/Clearance status is not set/.test(h)&&!/data-rule=/.test(h)&&!/data-reporting-none/.test(h)&&/id="resReportingGlossary"/.test(h))||h; });
+t('T9 reportingHtml for an uncleared entity lists ELIG findings only, for a cleared entity REP findings only',()=>{
+  const a=PR.E('reportingHtml('+fakeRes('uncleared',['REP-01','ELIG-01'])+',"prt")'), b=PR.E('reportingHtml('+fakeRes('cleared',['REP-01','ELIG-01'])+',"prt")');
+  return (/data-rule="ELIG-01"/.test(a)&&!/data-rule="REP-/.test(a)&&/data-rule="REP-01"/.test(b)&&!/data-rule="ELIG/.test(b)&&/id="prtReporting"/.test(a)&&/id="prtReportingIntro"/.test(b))||{a,b}; });
+
+/* the pages */
+const GLOSS_TASK='Names in the sources: 32 CFR Part 117 says "CSA" [S03]; DoDM 5220.22 Volume 2 says "DSS" [S05]; SF 328 REV. 7/2026 names the Department of War [S01]. This tool says "DCSA".';
+const REP_UI=mut=>{ const c=F5(BARE(mut)); c.id='scn-rep-ui-'+(++ROWN); return c; };
+async function repPage(mut,ops,printToo){
+  const S=await openScnPage(newIdb(),REP_UI(mut)); S.w.print=function(){}; S.byId('navScenarios').click(); await newScn(S,'Reporting scenario');
+  if(ops) S.w.eval('(function(){var R=CUR,S=R.scenarios[0];var AO=function(sp){return scenarioAddOp(R,S.id,sp);};'+ops+'})()');
+  S.E('renderScenarios()'); S.byId('scnTabResult').click(); if(printToo) S.byId('btnPrintResult').click(); return S; }
+const panelRules=(S,id)=>[...S.D.querySelectorAll('#'+id+' [data-rule]')].map(e=>e.dataset.rule);
+const panelText=(S,id)=>{ const e=S.byId(id).cloneNode(true); const g=e.querySelector('[id$="ReportingGlossary"]'); if(g) g.remove(); return e.textContent; };
+let RP, RPN, RPU, PRINT_COUNT=null;
+await ta('T9 page, cleared: the Reporting section on the result page shows REP findings only, REP-08 with them, the clearance statement and the glossary line',async()=>{
+  RP=await repPage(SINK,OWN51+SET_OPNAME+ADD_SMO+ADD_PARENT_F,true);
+  const want=RP.J('(function(){var rp=reportingOf(scenarioResult(CUR,CUR.scenarios[0]));return rp.rep.map(function(x){return x.rule;});})()'); const got=panelRules(RP,'resReporting');
+  const el=RP.byId('resReporting'); const sevOk=[...el.querySelectorAll('[data-rule]')].every(e=>e.classList.contains(/^REP-0[1-7]$/.test(e.dataset.rule)?'warn':'info'));
+  rtx('result panel cleared',panelText(RP,'resReporting')); rtx('result intro cleared',RP.byId('resReportingIntro').textContent);
+  const ok=el.dataset.clearance==='cleared'&&JSON.stringify(got)===JSON.stringify(want)&&got.length>=10&&got.includes('REP-08')&&!got.some(r=>/^ELIG/.test(r))&&sevOk&&/^This entity is cleared\./.test(RP.byId('resReportingIntro').textContent)&&!el.querySelector('[data-reporting-none]');
+  return ok||{got,want,sevOk}; });
+await ta('T9 page, cleared: the printed report carries the same Reporting section (same findings, intro and glossary line)',async()=>{
+  const a=panelRules(RP,'resReporting'), b=panelRules(RP,'prtReporting'); rtx('print panel cleared',panelText(RP,'prtReporting')); rtx('print intro cleared',RP.byId('prtReportingIntro').textContent);
+  return (JSON.stringify(a)===JSON.stringify(b)&&a.length>=10&&RP.byId('prtReporting').dataset.clearance==='cleared'&&RP.byId('prtReportingIntro').textContent===RP.byId('resReportingIntro').textContent&&[...RP.D.querySelectorAll('#printArea h2')].some(h=>h.textContent==='Reporting'))||{a,b}; });
+await ta('T9 agency naming (OD-12): the glossary line is verbatim on the result page, the printed report and the About card, and equals the constant',async()=>{
+  const a=RP.byId('resReportingGlossary').textContent, b=RP.byId('prtReportingGlossary').textContent; const AB=await openPage(newIdb()); AB.byId('navSettings').click(); await waitFor(()=>AB.D.getElementById('aboutGlossary'),'the About card'); const c=AB.byId('aboutGlossary').textContent; AB.close();
+  rtx('glossary',c); return (a===GLOSS_TASK&&b===GLOSS_TASK&&c===GLOSS_TASK&&RP.E('AGENCY_GLOSSARY')===GLOSS_TASK)||{a,b,c}; });
+await ta('T9 agency naming (OD-12): user text outside the glossary line names DCSA, never "CSA", "DSS" or the Department of War (panel, intro, titles and messages, result and print)',async()=>{
+  const txts=[panelText(RP,'resReporting'),panelText(RP,'prtReporting'),...REP_TEXT.filter(x=>/^finding /.test(x[0])).map(x=>x[1])]; const bad=txts.map(s=>s.match(/\bCSA\b|\bDSS\b|Department of War/)).filter(Boolean).map(m=>m[0]);
+  const dcsa=['REP-03','REP-04','REP-08','REP-12'].every(id=>(sinkF.find(f=>f.rule===id)||{msg:''}).msg.includes('DCSA'));
+  return (!bad.length&&dcsa&&txts.every(s=>s.length>20))||{bad,dcsa}; });
+await ta('T9 page: REP and ELIG findings are in the Reporting section only; the cross-check list and its counts leave them out, as TIER findings (the printed counts too)',async()=>{
+  RP.byId('navScenarios').click(); const bk=RP.D.getElementById('scnBack'); if(bk) bk.click(); RP.D.querySelector('#scnList [data-act="sopen"]').click(); await waitFor(()=>RP.D.getElementById('scnName'),'editor'); RP.byId('scnTabResult').click(); RP.byId('btnPrintResult').click();
+  const outside=[...RP.D.querySelectorAll('#scnResult [data-rule]')].filter(e=>!RP.byId('resReporting').contains(e)&&!RP.byId('resTier').contains(e)).map(e=>e.dataset.rule);
+  const outsideP=[...RP.D.querySelectorAll('#printArea [data-rule]')].filter(e=>!RP.byId('prtReporting').contains(e)&&!RP.byId('prtTier').contains(e)).map(e=>e.dataset.rule);
+  const k=RP.J('(function(){var all=scenarioResult(CUR,CUR.scenarios[0]).evaluation.evaluation.findings;var x=all.filter(function(f){return !/^(TIER|REP|ELIG)-/.test(f.rule);});var d=document.createElement("div");d.innerHTML=countChips(tally(x));return {a:tally(all),b:tally(x),chips:d.textContent,line:plural(tally(x).errors,"open error")+", "+plural(tally(x).warnings,"open warning")+", "+tally(x).reviewed+" reviewed."};})()');
+  const chips=RP.D.querySelector('#scnResult .counts').textContent.replace(/\s*\d+ notes?$/,''), pline=[...RP.D.querySelectorAll('#printArea p')].map(p=>p.textContent).find(x=>/open error/.test(x));
+  PRINT_COUNT={pline,want:k.line,a:k.a,b:k.b};
+  return (!outside.some(r=>/^(REP|ELIG)-/.test(r))&&!outsideP.some(r=>/^(REP|ELIG)-/.test(r))&&k.a.warnings>k.b.warnings&&chips===k.chips)||{outside,outsideP,a:k.a,b:k.b,chips,expectChips:k.chips}; });
+t('T9 page: the printed report\'s "open errors, open warnings" line counts the same findings as the result page (REP, ELIG and TIER findings left out)',()=>(PRINT_COUNT&&PRINT_COUNT.pline===PRINT_COUNT.want)||PRINT_COUNT);
+RP.close();
+await ta('T9 page, cleared, nothing changed: the section says none of the rules fires and that this is not a statement that no report is due; no REP-08',async()=>{
+  RPN=await repPage(null,''); const el=RPN.byId('resReporting'); const n=el.querySelector('[data-reporting-none]'); rtx('result panel none',panelText(RPN,'resReporting'));
+  const ok=el.dataset.clearance==='cleared'&&!!n&&n.textContent==='None of this tool\'s reporting rules fires for the changes entered. That is not a statement that no report is due.'&&!el.querySelector('[data-rule]'); RPN.close(); return ok||(n&&n.textContent); });
+await ta('T9 page, uncleared in process: the section shows ELIG-01 and ELIG-02 only, says reporting duties are not shown, and no REP finding or REP-08 appears',async()=>{
+  RPU=await repPage(UNCL,OWN6,true); const got=panelRules(RPU,'resReporting'), gp=panelRules(RPU,'prtReporting'); rtx('result panel uncleared',panelText(RPU,'resReporting')); rtx('print panel uncleared',panelText(RPU,'prtReporting')); rtx('result intro uncleared',RPU.byId('resReportingIntro').textContent);
+  const ok=RPU.byId('resReporting').dataset.clearance==='uncleared'&&JSON.stringify(got)==='["ELIG-01","ELIG-02"]'&&JSON.stringify(gp)==='["ELIG-01","ELIG-02"]'&&/not cleared/.test(RPU.byId('resReportingIntro').textContent)&&/not shown/.test(RPU.byId('resReportingIntro').textContent)&&RPU.byId('resReportingGlossary').textContent===GLOSS_TASK&&RPU.byId('prtReportingGlossary').textContent===GLOSS_TASK;
+  RPU.close(); return ok||{got,gp}; });
+await ta('T9 page, uncleared with no ELIG note: the section says none applies (not the reporting sentence)',async()=>{
+  const S=await repPage(UNCL,OWN1); const n=S.byId('resReporting').querySelector('[data-reporting-none]'); rtx('result panel uncleared none',panelText(S,'resReporting')); const ok=!!n&&n.textContent==='None of this tool\'s eligibility notes applies to the changes entered.'&&!S.byId('resReporting').querySelector('[data-rule]'); S.close(); return ok||(n&&n.textContent); });
+await ta('T9 page, no clearance status: the section says the status is not set; no finding, no "none" line; the glossary line is still shown',async()=>{
+  const S=await repPage(c=>{ c.entity.clearance=''; },OWN51,true); const el=S.byId('resReporting'); rtx('result panel unset',panelText(S,'resReporting')); rtx('print panel unset',panelText(S,'prtReporting'));
+  const ok=el.dataset.clearance==='unset'&&/Clearance status is not set/.test(S.byId('resReportingIntro').textContent)&&!el.querySelector('[data-rule]')&&!el.querySelector('[data-reporting-none]')&&S.byId('resReportingGlossary').textContent===GLOSS_TASK&&S.byId('prtReporting').dataset.clearance==='unset'; S.close(); return ok; });
+await ta('T9 escaping: hostile names in the scenario render as text in the Reporting section of the result page and the printed report, and never run',async()=>{
+  const ops='AO({op:"add",list:"owners",fields:{name:'+JSON.stringify(HOSTILE)+',country:"Ruritania",pctEquity:"1",pctVoting:"1"}});AO({op:"set",path:"entity.operatingName",value:'+JSON.stringify(HOSTILE)+'});AO({op:"add",list:"people",fields:{name:'+JSON.stringify(HOSTILE)+',citizenship:"US",roles:{smo:true}}});AO({op:"add",list:"parents",fields:{name:'+JSON.stringify(HOSTILE)+',country:"Ruritania",pctOfEntity:"60"}});';
+  const S=await repPage(null,ops,true); const rp=panelText(S,'resReporting'), pp=panelText(S,'prtReporting'); const n1=S.D.querySelectorAll('#resReporting img,#resReporting script').length, n2=S.D.querySelectorAll('#prtReporting img,#prtReporting script').length; const pwn=S.w.__pwn;
+  const cnt=(rp.match(/<img src=x/g)||[]).length; S.close();
+  return (n1===0&&n2===0&&rp.includes(HOSTILE)&&pp.includes(HOSTILE)&&cnt>=3&&pwn===undefined)||{n1,n2,cnt,pwn}; });
+
+/* the cost line, shared with the baseline evaluation page, and the plural helper */
+t('T9 plural: a word ending in a consonant and y takes "ies", a vowel and y takes "s", and one is singular',()=>{ const a=PR.J('[plural(2,"entry"),plural(1,"entry"),plural(0,"entry"),plural(2,"day"),plural(1,"day"),plural(3,"more cause"),plural(2,"warning"),plural(2,"foreign row")]'); return JSON.stringify(a)==='["2 entries","1 entry","0 entries","2 days","1 day","3 more causes","2 warnings","2 foreign rows"]'||a; });
+t('T9 the cost note counts dropped entries with the plural helper ("2 cost entries dropped"; one entry reads "entry")',()=>{ const a=cs([{instrument:'T1',figure:'x'},null]), b=cs([{instrument:'T1',figure:'x'}]); return (/^2 cost entries dropped/.test(a.note)&&/^1 cost entry dropped/.test(b.note))||{a:a.note,b:b.note}; });
+t('T9 static: the baseline evaluation page and the cost line of the result page build the cost block with the one shared helper costBlockHtml',()=>/costBlockHtml\(costSlot\(\),'evalCost'\)/.test(appJs)&&/function costHtml\(res,pre\)\{ return costBlockHtml\(res\.cost,pre\+'Cost'\); \}/.test(appJs)||'not shared');
+t('T9 costBlockHtml: cited entries show with their citation and without the no-figure line; an empty slot shows TIER-11 text; markup is escaped; the note shows',()=>{
+  const a=PR.E('costBlockHtml(costSlot('+JSON.stringify([CE({figure:'<b>bold</b>'})])+'),"xCost")'), b=PR.E('costBlockHtml(costSlot([]),"yCost")'), c=PR.E('costBlockHtml(costSlot('+JSON.stringify([CE(),null,null])+'),"zCost")');
+  return (/id="xCost"/.test(a)&&/data-cost="1"/.test(a)&&/S99, A fictional source, 2026-01-01, p\. 1/.test(a)&&!/<b>bold/.test(a)&&/&lt;b&gt;bold/.test(a)&&!/TIER-11/.test(a)&&/id="yCost"/.test(b)&&/data-rule="TIER-11"/.test(b)&&/No cost figure is shown/.test(b)&&/2 cost entries dropped/.test(c))||{a,b,c}; });
+await ta('T9 baseline evaluation page: an empty slot shows TIER-11 text; a fully cited entry in the slot shows with its citation in place of it (a separate page; the shipped slot is untouched)',async()=>{
+  const S=await openScnPage(newIdb(),REP_UI()); S.byId('navBaseline').click(); S.byId('step-eval').click(); const e0=S.byId('evalCost'); const empty=!!e0.querySelector('[data-rule="TIER-11"]')&&/No cost figure is shown/.test(e0.textContent)&&!e0.querySelector('[data-cost]');
+  S.E('COST_INDICATIONS.push({instrument:"T1",figure:"A fictional figure",source:{id:"S99",title:"A fictional source",date:"2026-01-01",pinpoint:"p. 1"}})'); S.byId('step-profile').click(); S.byId('step-eval').click();
+  const e1=S.byId('evalCost'); const c=e1.textContent; const cited=!!e1.querySelector('[data-cost="1"]')&&/A fictional figure/.test(c)&&/S99/.test(c)&&/A fictional source/.test(c)&&/2026-01-01/.test(c)&&/p\. 1/.test(c)&&!e1.querySelector('[data-rule="TIER-11"]')&&!/No cost figure is shown/.test(c);
+  S.E('COST_INDICATIONS.push({instrument:"T2",figure:"Uncited"})'); S.byId('step-profile').click(); S.byId('step-eval').click(); const e2=S.byId('evalCost').textContent; const dropped=/1 cost entry dropped/.test(e2)&&!/Uncited/.test(e2);
+  S.close(); return (empty&&cited&&dropped)||{empty,cited,dropped,c:c.slice(0,200)}; });
+
+/* phrase and number lint over every S9 string */
+const NODAYS=/\d+\s*[-‐-― ]?\s*(business\s+|calendar\s+|working\s+)?days?\b/i, ISL=/\bISL\b|2009-03/i;
+t('T9 the no-days lint can fail: it flags "30 days", "5 business days", "10 calendar day", "1 day" and "60-day"; "no number of days" and "daily" pass',()=>{ const hit=['within 30 days','5 business days','10 calendar day','1 day','a 60-day window','15  Days'].every(s=>NODAYS.test(s)), pass=!['Part 117 states no number of days','daily report','7(c)(10)'].some(s=>NODAYS.test(s)); return (hit&&pass)||{hit,pass}; });
+const SUGGEST9=SUGGEST.concat([/you should/i,/\bwe recommend/i,/\bI recommend/i]);   // not a bare "recommend": REP-12 quotes the source, where the CSA may recommend a CFIUS investigation
+const lint9=text=>SUGGEST9.filter(r=>r.test(text)).map(String);
+const REP_RULES=RT.filter(r=>/^(REP|ELIG)-/.test(r.id));
+const repRuleTexts=()=>{ const all=[]; REP_RULES.forEach(r=>all.push([r.id+' title',r.title],[r.id+' why',r.why],[r.id+' ref',r.ref])); return all.concat(REP_TEXT); };
+t('T9 no reporting text carries a number followed by "day": rule titles, reasons and references, every message, the panel intro and the rendered panels on the result and print pages',()=>{
+  const all=repRuleTexts(); const bad=all.filter(x=>NODAYS.test(x[1])).map(x=>x[0]); return (REP_RULES.length===15&&all.length>100&&!bad.length)||{n:all.length,bad}; });
+t('T9 no reporting text mentions ISL 2009-03 (OD-2 (a) uses no ISL numbers), and no REP or ELIG rule cites it',()=>{
+  const all=repRuleTexts(); const bad=all.filter(x=>ISL.test(x[1])).map(x=>x[0]);
+  const src=appJs.indexOf('/* ── Reporting warnings'), end=appJs.indexOf('/* ── SF 328 items and the evaluation'); const lits=[...appJs.slice(src,end).matchAll(/'((?:[^'\\\n]|\\.)*)'/g)].map(m=>m[1]).filter(s=>ISL.test(s));
+  return (src>0&&end>src&&!bad.length&&!lits.length)||{bad,lits}; });
+t('T9 REP-08 says Part 117 states no number of days (the title and the reason)',()=>{ const r=REP_RULES.find(x=>x.id==='REP-08'); return (/No deadline in days is stated/.test(r.title)&&/states no number of days/.test(r.why))||r; });
+
+H('T10 (S9). Nothing in the reporting text suggests a change');
+t('T10 (S9) every reporting string is free of the suggestion phrases: REP and ELIG titles, reasons and references, every message seen, the panel intros, the "none" lines, the glossary and the rendered panels',()=>{
+  const all=repRuleTexts(); PR.J('[AGENCY_GLOSSARY,A_REP,A_ELIG]').forEach(s=>all.push(['const',s]));
+  const hits=all.map(x=>[x[0],lint9(x[1])]).filter(x=>x[1].length); return (all.length>100&&!hits.length)||{n:all.length,hits}; });
+t('T10 (S9) static: the string literals of the S9 source (the REP and ELIG rules, reportingOf, the agency glossary and the Reporting panel) contain none of the suggestion phrases',()=>{
+  const a=appJs.indexOf('/* ── Reporting warnings'), b=appJs.indexOf('/* ── SF 328 items and the evaluation'), c=appJs.indexOf('/* Agency names (OD-12'), d=appJs.indexOf('function resFindingsHtml');
+  const src=appJs.slice(a,b)+'\n'+appJs.slice(c,d); const lits=[...src.matchAll(/'((?:[^'\\\n]|\\.)*)'/g)].map(m=>m[1]);
+  const hits=lits.map(s=>[s.slice(0,70),lint9(s)]).filter(x=>x[1].length); return (a>0&&b>a&&c>0&&d>c&&lits.length>100&&!hits.length)||{a,b,c,d,n:lits.length,hits}; });
+t('T10 (S9) the page texts seen in this section (result and print, cleared, uncleared and unset) are free of the suggestion phrases',()=>{ const hits=REP_TEXT.map(x=>[x[0],lint9(x[1])]).filter(x=>x[1].length); return (REP_TEXT.length>=60&&!hits.length)||{n:REP_TEXT.length,hits}; });
 
 /* ═══════════════ T12. Storage round trip (backup and restore: see TODO) ═══════════════ */
 H('T12. Storage: IndexedDB round trip and reload');

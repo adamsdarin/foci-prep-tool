@@ -2,7 +2,7 @@
 
 Generated from `FOCI_Prep_Tool_v0.1.0.HTM` by `01_TOOL/make_rule_catalog.py`. Do not edit by hand; the check fails if this file and the build disagree.
 
-Form: SF 328 (Rev. 7/2026). 79 rules: 22 errors, 18 warnings, 39 notes.
+Form: SF 328 (Rev. 7/2026). 94 rules: 22 errors, 24 warnings, 48 notes.
 
 - **Error**: blocks adoption (and so export); the result is shown as provisional.
 - **Warning**: needs a human decision; can be marked reviewed with a note kept on the record.
@@ -155,3 +155,28 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 | TIER-09 | Note | Supporting obligations of SCA, SSA, VT and PA | Government security committee; technology control, electronic communications, affiliated operations and facilities location plans; qualifications of trustees, proxy holders and outside directors; annual meetings and reports. | S03 §117.11(f), (g), (h), (i) [reg_117_foci.md §4] |
 | TIER-10 | Note | Under a VT or PA, foreign-owner approval is limited to five matters | Sale or disposal of assets, pledges and encumbrances, mergers and reorganizations, dissolution, bankruptcy filing. | S03 §117.11(d)(2)(iv)(A)(1)-(5) [lever_map.md L2] |
 | TIER-11 | Note | No cost figure is shown | No citable source for any cost was found; the cost slot stays empty until a cited source is added. | lever_map.md §4; foci_sources.md G6 |
+
+### Reporting duties (cleared entities)
+
+| ID | Severity | Rule | Why | Reference |
+|---|---|---|---|---|
+| REP-01 | Warning | Change of ownership or control | A changed condition: change of ownership or control, including stock transfers that affect control. | S03 §117.8(c)(7)(i) [reg_117_foci.md §7] |
+| REP-02 | Warning | Change of operating name or address | A changed condition. | S03 §117.8(c)(7)(ii) [reg_117_foci.md §7] |
+| REP-03 | Warning | Change to KMP information | Any change to information previously submitted for KMP is a changed condition; a full new KMP list is needed only at the contractor's discretion or on CSA request. | S03 §117.8(c)(7)(iii) [reg_117_foci.md §5, §7] |
+| REP-04 | Warning | An SF 328 answer changes | A material change in FOCI information is reported by an updated SF 328 in accordance with CSA-provided guidance; unchanged answers need not be repeated; the explanation must say how FOCI changed. "Material" has no current definition (OD-2). | S03 §117.8(c)(7)(v); S01 Instructions "Material Change"; S08 "Updated SF-328" [reg_117_foci.md §7; sf328.md §4] |
+| REP-06 | Warning | Discussions that may reasonably lead to effective foreign ownership or control | Such discussions, consultations or agreements must be reported in writing; negotiations for a merger, acquisition or takeover by a foreign interest require notice of their commencement, with a plan to negate or mitigate and copies of the agreements. | S03 §117.8(c)(7)(v); S03 §117.11(c)(2)(i)-(ii) [reg_117_foci.md §7] |
+| REP-07 | Warning | Closing before mitigation | DSS invalidates the FCL until an acceptable FOCI action plan and interim measures exist; an invalidated contractor cannot receive new classified material or bid on new classified contracts. | S05 Encl. 3 para 3.b(4), 3.n(8) [reg_117_foci.md §7] |
+| REP-05 | Note | FOCI facts change without an answer changing | Whether this is material is for CSA guidance; DoDM V2 says DSS will publish a definition; no current one was found. | S05 Encl. 3 para 3.l(2); foci_sources.md G4 [reg_117_foci.md §7] |
+| REP-08 | Note | No deadline in days is stated | Part 117 states no number of days for these reports; DoDM V2 says timely, by designated means; follow CSA-provided guidance. | S03 §117.8(c)(7); S05 Encl. 3 para 3.l(1); foci_sources.md G5, OQ-1 [reg_117_foci.md §7] |
+| REP-09 | Note | A subcontractor notifies its prime | Subcontractors notify primes of reports made under 117.8(c)(7) to (c)(10). | S03 §117.8(c)(14) [reg_117_foci.md §7] |
+| REP-10 | Note | A mitigated entity reports changes under its instrument | Under VT, PA, SSA or SCA the annual implementation and compliance report covers changes or impending changes in KMP, organizational structure or ownership; a board resolution carries annual certification; changed conditions may justify adjusting the measure. | S03 §117.11(i)(2), (d)(2)(i)(B), (a)(6) [reg_117_foci.md §4, §7] |
+| REP-11 | Note | The highest cleared entity reports for the chain | The highest cleared U.S. entity is responsible for timely reporting of changed conditions impacting the corporate chain. | S09 p. 46 [sf328.md §9] |
+| REP-12 | Note | CFIUS review is separate | CFIUS and the CSA FOCI review run in parallel as separate processes; failure to meet FOCI reporting may lead the CSA to recommend a full CFIUS investigation. | S03 §117.11(j)(2)-(3) [reg_117_foci.md §8] |
+| REP-13 | Note | Schedule 13D: the sources conflict | 117.8(c)(7)(v) says to forward a Schedule 13D received from the investor; the October 2026 newsletter says Schedules 13D and 13G are no longer required for Q1. | S03 §117.8(c)(7)(v); S08; foci_sources.md OQ-7 |
+
+### Eligibility (uncleared entities)
+
+| ID | Severity | Rule | Why | Reference |
+|---|---|---|---|---|
+| ELIG-01 | Note | An in-process entity under FOCI is ineligible until measures are in place | Ineligible unless and until effective measures negate or mitigate FOCI to the CSA's satisfaction; eligibility requires not being under FOCI to a degree inconsistent with the national interest. | S03 §117.11(a)(3); S03 §117.9(c)(6) [reg_117_foci.md §1] |
+| ELIG-02 | Note | How an in-process entity updates a submitted SF 328 is not stated | 117.8(c)(7) duties are written for contractors; the sources found do not cover an in-process update (DQ-1). | S03 §117.8(c)(7); DESIGN.md DQ-1 |
