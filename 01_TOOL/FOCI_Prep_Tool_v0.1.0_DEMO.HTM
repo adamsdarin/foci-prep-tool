@@ -15,7 +15,7 @@
      opened directly. style-src allows 'unsafe-inline' because the page
      uses style attributes. Dynamic code is not allowed and the tool has
      none. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ViNbjiW2B5VPTYwmhWpsHS0eOnxtQBIpi6fQ7g0Acwg=' 'sha256-L3A3ivxOwzpWrAuUD+ZIhgvnIF6azaQ0/FyO3SyMlgY='; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-xHvC2uSw5lwRd7H5N88QOgCCJQwwYHlV31lAUx6scFA=' 'sha256-L3A3ivxOwzpWrAuUD+ZIhgvnIF6azaQ0/FyO3SyMlgY='; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FOCI Prep Tool v0.1.0</title>
 <style>
@@ -538,7 +538,7 @@ async function importBackupText(text){
   const lost=plan.filter(function(x){ return x.act==='replace'&&snapshotProblemList([byId[x.r.id]]).length>0; });
   if(lost.length){
     const names=lost.map(function(x){ return '• “'+(txt(byId[x.r.id].entity.legalName)||'unnamed entity')+'”'; }).join('\n');
-    const ok2=await window.uiConfirm('Replacing these records will lose a stored frozen snapshot that this build cannot read:\n\n'+names+'\n\nThe stored snapshot will be lost. A backup made before importing still holds it. Replace them anyway?',{ok:'Replace and lose the snapshot',cancel:'Cancel',focusCancel:true});
+    const ok2=await window.uiConfirm('Replacing these records will lose a stored frozen snapshot that this release cannot read:\n\n'+names+'\n\nThe stored snapshot will be lost. A backup made before importing still holds it. Replace them anyway?',{ok:'Replace and lose the snapshot',cancel:'Cancel',focusCancel:true});
     if(!ok2) return {cancelled:true};
   }
   for(const x of plan){ if(x.act==='skip') continue; addAudit(x.r,'Imported from backup',String(p.created).slice(0,10)+' · '+x.act); await storePut(x.r); }

@@ -5056,7 +5056,7 @@ await ta('T12 OD-18 replace import: a replace over a stored record that holds an
   stub('true'); const r2=await U.E('importBackupText('+JSON.stringify(text)+')'); const after2=await pgx(U,'return await storeGet("od18-rp");');
   const U2=await openPage(newIdb()); await pgx(U2,'await storePut(normalizeRecord('+JSON.stringify(good.raw)+'));'); const text2=await pgx(U2,'return await makeBackup([JSON.parse('+JSON.stringify(JSON.stringify(fileRec))+')]);'); U2.w.eval("window.__CONFIRM_LOG=[];"); const r3=await U2.E('importBackupText('+JSON.stringify(text2)+')'); const log3=U2.J('window.__CONFIRM_LOG');
   const r4=await U2.E('importBackupText('+JSON.stringify(text2)+')'); const log4=U2.J('window.__CONFIRM_LOG'); U2.close(); U.close();
-  return (r1.cancelled===true&&log1.length===2&&/^Backup from /.test(log1[0])&&/Replacing these records will lose a stored frozen snapshot that this build cannot read/.test(log1[1])&&log1[1].includes('“'+bad.name+'”')&&/The stored snapshot will be lost\./.test(log1[1])&&opts1[1].cancel==='Cancel'&&sameDeep(after1,before)&&cnt1===1
+  return (r1.cancelled===true&&log1.length===2&&/^Backup from /.test(log1[0])&&/Replacing these records will lose a stored frozen snapshot that this release cannot read/.test(log1[1])&&log1[1].includes('“'+bad.name+'”')&&/The stored snapshot will be lost\./.test(log1[1])&&opts1[1].cancel==='Cancel'&&sameDeep(after1,before)&&cnt1===1
     &&r2.replace===1&&after2.entity.legalName==='Newer Fictional Name'&&after2.scenarios[0].adoption.snapshot&&after2.scenarios[0].adoption.snapshot.version===1&&r3.replace===1&&log3.length===1)||{r1,log1,same:sameDeep(after1,before),r2,log3,r4,log4}; });
 /* uiConfirm focusCancel (DESIGN.md 2.7): a destructive confirmation opens with Cancel focused, so Enter cancels; a non-destructive one still focuses OK. */
 const openReal=async(rec)=>{ const U=await openPage(newIdb(),null,{realDialogs:true}); await U.E('storePut(normalizeRecord('+JSON.stringify(rec)+'))'); await U.E('renderDashboard()'); U.cards().find(c=>c.dataset.id===rec.id).querySelector('[data-act="open"]').click(); await waitFor(()=>U.E('CUR')&&U.D.getElementById('navScenarios'),'the entity view'); return U; };
@@ -5095,7 +5095,7 @@ await ta('T10 re-check: the DATA-07, ADP-06 and amended DATA-02, Q4-D7, Q4-03 an
   U.byId('navScenarios').click(); U.D.querySelector('#scnList [data-scn="'+sid+'"] [data-act="sopen"]').click(); await waitFor(()=>U.D.getElementById('scnTabResult'),'the scenario page'); U.byId('scnTabResult').click(); await sleep(20); add('banner',[U.byId('resSnapshotRefused').textContent]);
   U.w.__CONFIRM=false; U.w.__CONFIRM_LOG.length=0; U.byId('btnReopen').click(); await sleep(30); add('reopen dialog',U.J('window.__CONFIRM_LOG'));
   await U.E('backupAll()'); add('backup dialog',U.J('window.__CHOOSE_LOG').map(x=>x.m).concat(U.J('window.__CHOOSE_LOG')[0].c.map(c=>c.split('|')[1]))); U.close();
-  add('replace dialog',['Replacing these records will lose a stored frozen snapshot that this build cannot read:\n\n• “x”\n\nThe stored snapshot will be lost. A backup made before importing still holds it. Replace them anyway?']);
+  add('replace dialog',['Replacing these records will lose a stored frozen snapshot that this release cannot read:\n\n• “x”\n\nThe stored snapshot will be lost. A backup made before importing still holds it. Replace them anyway?']);
   const bad=texts.filter(([l,x])=>SUGGEST_BR.some(re=>re.test(x))).map(([l,x])=>l+': '+x.slice(0,80));
   return (texts.length>=14&&!bad.length)||{n:texts.length,bad}; });
 

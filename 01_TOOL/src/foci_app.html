@@ -538,7 +538,7 @@ async function importBackupText(text){
   const lost=plan.filter(function(x){ return x.act==='replace'&&snapshotProblemList([byId[x.r.id]]).length>0; });
   if(lost.length){
     const names=lost.map(function(x){ return '• “'+(txt(byId[x.r.id].entity.legalName)||'unnamed entity')+'”'; }).join('\n');
-    const ok2=await window.uiConfirm('Replacing these records will lose a stored frozen snapshot that this build cannot read:\n\n'+names+'\n\nThe stored snapshot will be lost. A backup made before importing still holds it. Replace them anyway?',{ok:'Replace and lose the snapshot',cancel:'Cancel',focusCancel:true});
+    const ok2=await window.uiConfirm('Replacing these records will lose a stored frozen snapshot that this release cannot read:\n\n'+names+'\n\nThe stored snapshot will be lost. A backup made before importing still holds it. Replace them anyway?',{ok:'Replace and lose the snapshot',cancel:'Cancel',focusCancel:true});
     if(!ok2) return {cancelled:true};
   }
   for(const x of plan){ if(x.act==='skip') continue; addAudit(x.r,'Imported from backup',String(p.created).slice(0,10)+' · '+x.act); await storePut(x.r); }
