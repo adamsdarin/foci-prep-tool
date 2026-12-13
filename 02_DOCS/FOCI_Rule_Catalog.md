@@ -2,7 +2,7 @@
 
 Generated from `FOCI_Prep_Tool_v0.1.0.HTM` by `01_TOOL/make_rule_catalog.py`. Do not edit by hand; the check fails if this file and the build disagree.
 
-Form: SF 328 (Rev. 7/2026). 104 rules: 25 errors, 28 warnings, 51 notes.
+Form: SF 328 (Rev. 7/2026). 106 rules: 26 errors, 28 warnings, 52 notes.
 
 - **Error**: blocks adoption (and so export); the result is shown as provisional.
 - **Warning**: needs a human decision; can be marked reviewed with a note kept on the record.
@@ -26,13 +26,14 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 | ID | Severity | Rule | Why | Reference |
 |---|---|---|---|---|
 | DATA-01 | Error | Percentages are numbers from 0 to 100 | A value the tool cannot read cannot decide a threshold. | Tool data check |
-| DATA-02 | Error | Dates are real; the adoption date is not in the future or before the baseline date | An adoption attests that the changes have already taken effect. The baseline records the structure as of its own date, so a change that took effect before that date would already be in it; the next baseline starts at the adoption date. | Tool data check; Product safeguard (adoption) |
+| DATA-02 | Error | Dates are real; the baseline and adoption dates are not in the future, and the adoption date is not before the baseline date | An adoption attests that the changes have already taken effect. The baseline records the structure as of its own date: a baseline date after today describes a structure that does not exist yet, and a change that took effect before the baseline date would already be in it. The next baseline starts at the adoption date. | Tool data check; Product safeguard (adoption) |
 | DATA-03 | Error | Foreign equity and foreign voting held directly total 100% or less | A total over 100% means a figure was mistyped or counted twice. An indirect owner or a higher-level parent holds through another holder, so adding it would count the same share twice. | Tool data check |
 | DATA-04 | Error | Rows in foreign-only tables are foreign persons, and a foreign-controlled row names its controller's country | These tables list foreign persons; the engine does not count a U.S. person. An entity controlled by a foreign person is itself a foreign person; its controller's country is the effective country used for aggregation and the export (DESIGN.md 2.4). | S12 §800.224(a)-(b); S01 Definitions "Foreign Person"; S03 §117.3(b) [reg_117_foci.md §9] |
 | DATA-05 | Error | Citizenship or country recorded where an answer depends on it | People, parents and affiliates are mixed lists; a blank leaves Question 2, 3 or 4 undetermined. | S01 Instructions Q3; S01 Q2 [sf328.md §3, §4] |
 | LEV-01 | Error | Each area that decides an answer is confirmed complete | An empty table cannot show that nothing exists. Until the area is confirmed, an answer it decides that would otherwise be No is Undetermined. Omission and partial answers are within the penalty notice. | S01 PENALTY NOTICE; S01 Provisions 8 [sf328.md §2, §8] |
 | LEV-02 | Error | Every SF 328 item is determined | The form requires Yes or No for each question; failure to answer all questions may be a basis for denial or revocation. | S01 Provisions 8; S01 PENALTY NOTICE [sf328.md §2, §8] |
 | DATA-06 | Warning | A parent also recorded as an owner carries the same voting figure in both rows | Questions 1 and 4 and DATA-03 count that holder once, from its owner row; two different figures for one holder mean one of them is mistyped. | Tool data check |
+| DATA-07 | Note | A country or citizenship entered as a placeholder is read as blank | A placeholder names no country. Holdings from the same country are added together, and each answer or export row that depends on a country needs one, so the tool reads a placeholder exactly as a blank: never U.S., and unknown wherever a blank is. | Tool data check |
 
 ### Question 1: foreign ownership
 
@@ -67,16 +68,16 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 
 | ID | Severity | Rule | Why | Reference |
 |---|---|---|---|---|
-| Q4-01 | Warning | An appointment made by a foreign person has a matching right recorded | The Q4 instructions ask for each person holding the power, the authorities and decisions, and whether they are supported by governance documentation; a recorded right carries those details. Q4 also covers appointment to other management positions, whether or not exercised; for those the tool makes Question 4 Yes only through a recorded right (DQ-4). | S01 Q4; S01 Instructions Q4 and NOTE [sf328.md §3, §4]; DESIGN.md OD-13, DQ-4 |
+| Q4-01 | Warning | An appointment made by a foreign person has a matching right recorded | The Q4 instructions ask for each person holding the power, the authorities and decisions, and whether they are supported by governance documentation; a recorded right carries those details. For a person in a management position, Question 4 is Yes through Q4-D7 whether or not a right is recorded; an observer only is not in a management position (OD-4). | S01 Q4; S01 Instructions Q4 and NOTE [sf328.md §3, §4]; DESIGN.md OD-13, OD-16 |
 | Q4-02 | Warning | A waived or unused right still counts | Power counts whether or not exercised; only a right that has ended takes it out of Question 4 (I-7). | S01 Q4; S05 Encl. 3 para 3.a [sf328.md §3; reg_117_foci.md §1] |
-| Q4-03 | Warning | The foreign person behind a reporting line or a governing-body appointment is named, with its country | The Q4 instructions ask to identify each foreign person who holds the power and all details of control or influence; the export's control row carries that person's name and country. | S01 Instructions Q4 [sf328.md §4] |
+| Q4-03 | Warning | The foreign person behind a reporting line or an appointment power is named, with its country | The Q4 instructions ask to identify each foreign person who holds the power and all details of control or influence; the export's control row carries that person's name and country. | S01 Instructions Q4 [sf328.md §4] |
 | Q4-D1 | Note | A foreign right to elect, appoint or remove a director or a manager makes Question 4 Yes | Q4 covers power, direct or indirect, whether or not exercised, over the election, appointment or tenure of governing-body members or management positions. | S01 Q4; S03 §117.11(a)(1)(ii)(B) (see OQ-4) [sf328.md §3; reg_117_foci.md §1] |
 | Q4-D2 | Note | A foreign veto or consent right, or other power over decisions, makes Question 4 Yes | Q4 covers the power to control or direct any decisions; the instructions ask which decisions a person may make unilaterally or with consent, and count power invoked by contract or other means. Depends on OD-5. | S01 Q4; S01 Instructions Q4 and NOTE; foci_sources.md OQ-6 [sf328.md §3, §4] |
 | Q4-D3 | Note | Foreign binding authority makes Question 4 Yes | Q4 was updated to include binding authority as a means of foreign control. | S01 Q4; S07 SF 328 UPDATES b [sf328.md §3] |
 | Q4-D4 | Note | A foreign voting majority, a foreign parent, or foreign rights to appoint a board majority make Question 4 Yes | A holder of a majority of voting securities is a parent and can control the election of the governing body (I-2). | S01 Q4; S03 §117.3(b) "Parent"; S05 Encl. 3 para 3.a [reg_117_foci.md §1, §6] |
 | Q4-D5 | Note | A foreign lender's covenant to assume operational control makes Question 4 Yes | Power that may be invoked by contractual arrangement counts; the Q6 instructions ask for covenants allowing external parties to assume operational control. | S01 Instructions Q4 NOTE; S01 Instructions Q6 [sf328.md §4] |
 | Q4-D6 | Note | A person who takes direction from, or needs the approval of, a foreign person makes Question 4 Yes | That foreign person has the power to control or direct decisions or activities (I-4). | S01 Q4; lever_map.md §2 "Reporting lines and dual roles" |
-| Q4-D7 | Note | A governing-body member appointed by a foreign person makes Question 4 Yes | Q4 asks whether a foreign person has binding authority or the power, direct or indirect, whether or not exercised, to control the election, appointment or tenure of members of the governing body; an appointment made by a foreign person shows that power. | S01 Q4; S01 Instructions Q4 NOTE [sf328.md §3, §4]; DESIGN.md OD-13 |
+| Q4-D7 | Note | A foreign person who can appoint or remove a governing-body member or other person in a management position makes Question 4 Yes | Q4 asks whether a foreign person has binding authority or the power, direct or indirect, whether or not exercised, to control the election, appointment or tenure of members of the governing body or other management positions. A foreign person who holds the power to appoint or remove the person now has that power; the tool reads the power to remove as power over tenure, as Q4-D1 does. | S01 Q4; S01 Instructions Q4 NOTE; S01 Definitions "Management Positions" [sf328.md §3, §4, §5]; DESIGN.md OD-13, OD-16 |
 
 ### Organization and structure
 
@@ -131,6 +132,7 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 | ADP-01 | Error | Adoption date entered | The export must describe a structure that exists from a known date. | Product safeguard; S01 CERTIFICATION [sf328.md §8] |
 | ADP-02 | Error | Attestation confirmed with name and title | The person adopting attests the changes have taken effect and the record is the structure actually adopted; the SF 328 is certified true, complete and correct, under 18 U.S.C. 1001. | Product safeguard; S01 CERTIFICATION, PENALTY NOTICE [sf328.md §8] |
 | ADP-03 | Error | Every change still applies to the baseline | A change that cannot be applied leaves the scenario state unknown. | Tool data check |
+| ADP-06 | Error | The baseline "as of" date is entered before adoption | An adoption attests that the changes took effect as of its date. DATA-02 holds that date against the baseline's own date, which records the structure the changes are made to; with no baseline date that check cannot be made, and an adoption could be dated before the structure it changes. | Tool data check; Product safeguard (adoption) |
 | ADP-04 | Warning | The baseline changed after adoption | The adopted snapshot and its export are unchanged; the record now differs from what was adopted. | Tool data check |
 | ADP-05 | Note | Handle exports and backups as sensitive | A filled-in SF 328 is CUI (PROPIN, FEDCON); the export carries its answers. The tool does not encrypt files. | S01 header [sf328.md §8]; foci_sources.md OQ-13 |
 

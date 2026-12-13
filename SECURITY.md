@@ -62,9 +62,13 @@ The realistic risks are narrow:
 2. **Untrusted input.** A backup file may come from someone else. It is parsed
    as JSON, checked against its record count and SHA-256, refused over 20 MB,
    stripped of prototype keys, and normalized before anything is shown. The
-   frozen snapshot of each adopted scenario is rebuilt from a schema, and a file
-   holding one that fails is refused. Every value placed into generated HTML is
-   escaped, whatever its type.
+   frozen snapshot of each adopted scenario is checked against a schema (as a
+   copy in memory, so what is shown or exported is only ever the checked copy),
+   and a file holding one that fails is refused. A snapshot already in storage
+   that this release cannot read is kept exactly as stored and never shown or
+   exported; a backup writes it as stored, after asking whether to include the
+   records that hold one. Every value placed into generated HTML is escaped,
+   whatever its type.
 3. **Correctness.** A result that understates foreign ownership, control or
    influence can do more harm than a memory-safety bug. A safeguard that stays
    silent when it should not (the substance check, the required statements,

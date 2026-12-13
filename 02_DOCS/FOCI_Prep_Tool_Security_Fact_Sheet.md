@@ -46,6 +46,10 @@ default-src 'none'; script-src 'sha256-@@SCRIPT_HASH@@'; style-src 'unsafe-inlin
 - **Fetches and resource loads** are blocked by `default-src 'none'` and
   `connect-src 'none'`. `form-action` and `base-uri` are `'none'` too.
 - `style-src 'unsafe-inline'` remains because the page uses style attributes.
+  Markup that escaping failed to neutralize could therefore restyle the page,
+  for example to hide a statement, though it could load nothing (`img-src` is
+  `data:` and `blob:` only, `font-src` `data:`, `connect-src` `'none'`).
+  Escaping is the control for that.
 - A CSP does not stop top-level navigation (for example, assigning
   `location`). That is why script injection is blocked at the source, above.
 
@@ -73,14 +77,24 @@ loses the records unless a backup exists.
 - **Prototype-key stripping.** Every imported record, and every scenario change,
   has prototype keys (`__proto__`, `constructor`, `prototype`) removed or
   refused, and is normalized to the current record shape.
-- **Frozen snapshots are rebuilt, not trusted.** The snapshot of an adopted
-  scenario is rebuilt from a schema whenever a record is read or a backup is
-  imported: answers must be from the allowed set, numbers finite, lists of the
-  expected shape, unknown keys are dropped, and the outcome's definition and
-  Negated sentence are the tool's own text. A snapshot that fails is refused
-  with a named reason and never shown; a backup holding one is not imported.
-  At export, the ten answers are re-derived from the snapshot's own state and
-  the export is refused if they differ.
+- **Frozen snapshots are checked, not trusted, and never rewritten.** The
+  snapshot of an adopted scenario is saved once, at adoption, and every later
+  save writes it back exactly as it was read. Whenever a record is read or a
+  backup is imported, a copy is checked in memory: answers must be from the
+  allowed set, numbers finite, lists of the expected shape, and the outcome's
+  definition and Negated sentence are the tool's own text; everything the page
+  shows or exports comes from that checked copy only. A snapshot that fails (or
+  that a later release made, which carries a higher version number) is kept in
+  storage untouched, shown as unreadable with the reason, never displayed or
+  exported, and discarded only if you choose **Reopen as draft**. A backup file
+  holding one is not imported. At export, the ten answers are re-derived from
+  the snapshot's own state, and the export is refused if the answers, or the
+  rules and rows behind them, differ.
+- **Full backup and an unreadable snapshot.** A backup writes each snapshot
+  exactly as stored. If this release cannot read one, the tool says so and
+  offers a full backup (which this release will not import, and a release that
+  reads those snapshots will), a backup without those records (which it will
+  import, and which changes nothing in storage), or cancel.
 - **Merge.** A record newer in the backup replaces yours; one the same age or
   older is left alone.
 - **Scenario export** (format `foci-prep-sf328-handoff`, version 1) carries a
@@ -100,7 +114,7 @@ loses the records unless a backup exists.
 ## What the tests cover
 
 The regression suite (jsdom with fake-indexeddb, driving the built file) and
-the browser smoke test cover fourteen areas (DESIGN.md section 14):
+the browser smoke test cover fifteen areas (DESIGN.md section 14):
 
 | # | Area |
 |---|---|
@@ -118,6 +132,7 @@ the browser smoke test cover fourteen areas (DESIGN.md section 14):
 | T12 | Storage round trip, `localStorage` fallback, backup hash and count refusal, tampered file, prototype keys, newer replaces older, oversize file |
 | T13 | Hostile text typed into text fields renders as text on every view |
 | T14 | No network: recorders on `fetch`, `XMLHttpRequest`, `WebSocket`, `sendBeacon` see zero calls in a full walk-through; in a real browser a page `fetch` is blocked by the CSP and there are no load errors or console errors |
+| T15 | Workflow pins: every action in the CI workflow is named by a full commit SHA, with its tag in a comment |
 
 A passing run establishes tested behaviour. It is not a security assessment of
 every browser, input file or set of facts.

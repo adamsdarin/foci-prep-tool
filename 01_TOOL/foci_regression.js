@@ -354,6 +354,50 @@ neg('DATA-06','the parent has no percentage',c=>{ PN(c); c.baseline.parents[0].p
 neg('DATA-06','a U.S. parent sharing an owner name is not a foreign holder',c=>{ PN(c); c.baseline.parents[0].country='United States'; });
 t('DATA-06 is a warning and its message gives both figures', ()=>{ const f=findings(fx(PN)).filter(x=>x.rule==='DATA-06'); return (f.length===1&&f[0].sev==='warn'&&/60%/.test(f[0].msg)&&/20%/.test(f[0].msg)&&f[0].key==='DATA-06|pa1:o1')||f; });
 
+/* DATA-02 (re-check R-9 b): a baseline "as of" date after today is flagged on its own field, and the adoption-date comparison is held back while it is. */
+const tomorrowIso=()=>{ const d=new Date(PR.E('todayIso()')+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+1); return d.toISOString().slice(0,10); };
+pos('DATA-02','the baseline "as of" date is after today (tomorrow; R-9 b)',c=>{ c.baseline.asOf=tomorrowIso(); });
+pos('DATA-02','the baseline "as of" date is far in the future (2999-12-31; R-9 b)',c=>{ c.baseline.asOf='2999-12-31'; });
+neg('DATA-02','the baseline "as of" date is today and the adoption date is today (R-9 b boundary: today is accepted)',c=>{ const d=PR.E('todayIso()'); c.baseline.asOf=d; c.scenarios[0].adoption.date=d; });
+t('DATA-02 (R-9 b): a future baseline date is one finding on the baseline field, keyed baseline.asOf:future and naming the date and today, and the adoption date (earlier than it) raises no second finding while it is future', ()=>{
+  const tom=tomorrowIso(); const f=findings(fx(c=>{ c.baseline.asOf=tom; })).filter(x=>x.rule==='DATA-02');
+  return (f.length===1&&f[0].sev==='error'&&f[0].key==='DATA-02|baseline.asOf:future'&&f[0].msg.includes(tom)&&/after today/.test(f[0].msg)&&/baseline "as of" date/.test(f[0].msg))||f; });
+t('DATA-02 (R-9 b): with a past baseline date and an adoption date before it, the finding is on the adoption (the comparison is held back only for a future baseline date)', ()=>{
+  const f=findings(fx(c=>{ c.scenarios[0].adoption.date='2026-01-14'; })).filter(x=>x.rule==='DATA-02').map(x=>x.key); return JSON.stringify(f)==='["DATA-02|adoption:sc1"]'||f; });
+
+/* DATA-07 (re-check R-2): a country or citizenship entered as a placeholder (DESIGN.md 2.4) is a Note; the value is read as blank, and a real country never fires it. */
+const PH7=['Unknown','TBD','n/a','NA','N/A','None','Various','Multiple','Other','Foreign',' Unknown ','UNKNOWN','tbd','?','-'];
+const D7ALLOW=['LEV-02','DATA-05','DATA-04'];     // a placeholder is blank to the engine, so the blank-input Errors may accompany it
+const FIELD7=[
+  ['an owner\'s country',(c,v)=>{ c.baseline.owners[0].country=v; }],
+  ['an owner\'s controller country',(c,v)=>{ Object.assign(c.baseline.owners[0],{country:'United States',foreignControlled:true,controllerCountry:v}); }],
+  ['a parent\'s country',(c,v)=>{ c.baseline.parents[0].country=v; }],
+  ['an affiliate\'s country',(c,v)=>{ c.baseline.affiliates[0].country=v; }],
+  ['a right holder\'s country',(c,v)=>{ c.baseline.rights[0].country=v; }],
+  ['a person\'s citizenship',(c,v)=>{ c.baseline.people[0].citizenship=v; }],
+  ['the country of a foreign person a person reports to',(c,v)=>{ Object.assign(c.baseline.people[0],{reportsToForeign:true,reportsToParty:'Gamma Fictional Group',reportsToCountry:v}); }],
+  ['the country of the person who can appoint or remove a director',(c,v)=>{ Object.assign(c.baseline.people[0],{roles:{director:true,smo:true},appointedByForeign:true,appointedBy:'Gamma Fictional Group',appointedByCountry:v}); }],
+  ['a debt creditor\'s country',(c,v)=>{ c.baseline.debts[0].country=v; }],
+  ['a revenue source\'s country',(c,v)=>{ c.baseline.revenue.sources[0].country=v; }],
+  ['an arrangement party\'s country',(c,v)=>{ c.baseline.arrangements[0].country=v; }],
+  ['an other-factor party\'s country',(c,v)=>{ c.baseline.otherFactors[0].country=v; }]
+];
+PH7.forEach(v=>pos('DATA-07','an owner whose country is the placeholder "'+v+'"',c=>{ FIELD7[0][1](c,v); },undefined,D7ALLOW));
+FIELD7.slice(1).forEach(([lab,fn])=>{
+  pos('DATA-07','a placeholder ("Unknown") in '+lab,c=>{ fn(c,'Unknown'); },undefined,D7ALLOW);
+  pos('DATA-07','a placeholder ("n/a", lower case with spaces around it) in '+lab,c=>{ fn(c,'  n/a  '); },undefined,D7ALLOW); });
+FIELD7.forEach(([lab,fn])=>{
+  neg('DATA-07','a real country ("Ruritania") in '+lab,c=>{ fn(c,'Ruritania'); });
+  neg('DATA-07','a real country with a placeholder inside the text ("Ruritania (TBD)": a value is matched whole) in '+lab,c=>{ fn(c,'Ruritania (TBD)'); }); });
+neg('DATA-07','a blank country is blank, not a placeholder (DATA-05 and Q1-05 ask for it)',c=>{ c.baseline.owners[0].country=''; c.baseline.people[0].citizenship=''; });
+neg('DATA-07','a country whose name begins with a placeholder word ("Unknownia", "Otherland")',c=>{ c.baseline.owners[0].country='Unknownia'; c.baseline.parents[0].country='Otherland'; });
+neg('DATA-07','the clean fixture');
+t('DATA-07 is a Note (it sets no item and blocks nothing), one finding per placeholder field keyed by list, row and field, and the message names the field and the text entered', ()=>{
+  const f=findings(fx(c=>{ c.baseline.owners[0].country='Unknown'; c.baseline.parents[0].country='TBD'; })).filter(x=>x.rule==='DATA-07');
+  const e=errsOf(fx(c=>{ c.baseline.owners[0].country='Unknown'; }));
+  const o=f.find(x=>/owners:o1:country$/.test(x.key));
+  return (f.length===2&&f.every(x=>x.sev==='info')&&o&&/^DATA-07\|/.test(o.key)&&/"Unknown"/.test(o.msg)&&/placeholder/.test(o.msg)&&/read as blank/.test(o.msg)&&!e.includes('DATA-07'))||{f,e}; });
+
 t('every ENT and DATA rule has a positive and a negative case above', ()=>{
   const missing=RT.filter(r=>/^(ENT|DATA)-/.test(r.id)&&!(POS.has(r.id)&&NEG.has(r.id))).map(r=>r.id); return !missing.length||missing; });
 
@@ -828,7 +872,7 @@ t('ORG-01 is a warning and sets no item', ()=>{ const o=PR.J('RULES.find(functio
     if(o.msg&&!f.some(x=>o.msg.test(x.msg))) return 'message does not name the cause: '+f.map(x=>x.msg).join(' | ');
     return (o.count?f.length===o.count:true)||('expected '+o.count+' findings, got '+f.length); }); };
   const aneg=(id,label,sc,o)=>{ o=o||{}; NEG.add(id); t(id+' does not fire: '+label,()=>{ const f=of(id,sc,o.mut,o.ctx,o.post); return !f.length||f.map(x=>x.msg); }); };
-  t('ADP-01 to ADP-05 are all built: ADP is a complete family (ADP-03 from S6, the others from S10)',()=>{ const ids=PR.J('RULES.filter(function(r){return /^ADP-/.test(r.id);}).map(function(r){return r.id;})'); return JSON.stringify(ids.slice().sort())==='["ADP-01","ADP-02","ADP-03","ADP-04","ADP-05"]'||ids; });
+  t('ADP-01 to ADP-06 are all built: ADP is a complete family (ADP-03 from S6, ADP-01, 02, 04 and 05 from S10, ADP-06 from the re-check R-9)',()=>{ const ids=PR.J('RULES.filter(function(r){return /^ADP-/.test(r.id);}).map(function(r){return r.id;})'); return JSON.stringify(ids.slice().sort())==='["ADP-01","ADP-02","ADP-03","ADP-04","ADP-05","ADP-06"]'||ids; });
   t('ADP severities: 01 and 02 are Errors (they block adoption and export), 04 is a Warning, 05 is a Note',()=>{ const o=PR.J('["ADP-01","ADP-02","ADP-04","ADP-05"].map(function(i){var r=RULES.find(function(x){return x.id===i;});return [i,r.sev,!!r.title,!!r.ref];})'); return JSON.stringify(o)==='[["ADP-01","error",true,true],["ADP-02","error",true,true],["ADP-04","warn",true,true],["ADP-05","info",true,true]]'||o; });
   /* ADP-01 */
   apos('ADP-01','an adopted scenario whose adoption date is blank',{adoption:{date:'',attest:{confirmed:true,byName:'Ann Example',byTitle:'Senior Official'},baselineHash:'@HASH'}},{count:1,msg:/no adoption date/});
@@ -867,6 +911,16 @@ t('ORG-01 is a warning and sets no item', ()=>{ const o=PR.J('RULES.find(functio
   aneg('ADP-05','a context that is not the export dialog (exportDialog false)',{},{ctx:{exportDialog:false}});
   aneg('ADP-05','a context that merely names a scenario (the adopted scenario evaluation does not carry it)',{},{ctx:{scenario:{id:'sa'}}});
   t('ADP-05 is a Note, and only the export dialog context makes it appear: no other validation of the adopted record contains it',()=>{ const f=of('ADP-05',{},null,{exportDialog:true}); return (f.length===1&&f[0].sev==='info'&&!adpRun({},null,null).some(x=>x.rule==='ADP-05'))||f; });
+  /* ADP-06 (re-check R-9 a): adoption needs the baseline "as of" date. */
+  apos('ADP-06','an adopted scenario whose baseline "as of" date is blank',{},{mut:c=>{ c.baseline.asOf=''; },count:1,msg:/baseline "as of" date is not entered/});
+  apos('ADP-06','a baseline "as of" date that is only spaces',{},{mut:c=>{ c.baseline.asOf='   '; },count:1});
+  apos('ADP-06','one finding for each adopted scenario when the date is blank, the message naming the scenario',{name:'Named fictional scenario'},{mut:c=>{ c.baseline.asOf=''; c.scenarios.push({id:'sb',name:'Second',status:'adopted',adoption:{date:'2026-01-10',attest:{confirmed:true,byName:'A',byTitle:'B'}}}); },count:2,msg:/Named fictional scenario/});
+  aneg('ADP-06','the baseline "as of" date is entered (clean)',{});
+  aneg('ADP-06','a malformed baseline date is DATA-02, not ADP-06 (it is entered)',{},{mut:c=>{ c.baseline.asOf='15/01/2026'; }});
+  aneg('ADP-06','a draft scenario with a blank baseline date (only an adoption needs the date)',{status:'draft',adoption:null},{mut:c=>{ c.baseline.asOf=''; }});
+  aneg('ADP-06','a scenario set aside with a blank baseline date',{status:'set aside',adoption:null},{mut:c=>{ c.baseline.asOf=''; }});
+  aneg('ADP-06','no scenarios in the record, blank baseline date',{},{mut:c=>{ c.baseline.asOf=''; c.scenarios=[]; }});
+  t('ADP-06 is an Error with a title and a reference, and its message states the fact without saying what to enter',()=>{ const o=PR.J('RULES.find(function(r){return r.id==="ADP-06"})'); const f=of('ADP-06',{},c=>{ c.baseline.asOf=''; }); return (o.sev==='error'&&!!o.title&&!!o.ref&&f.length===1&&f[0].go&&!/\b(you should|you must|please|enter a|set it to)\b/i.test(f[0].msg))||{o,f}; });
 }
 pos('ORG-02','a segment with physical separation',b5(c=>{ addSg(c,{separation:'Physical'}); }));
 ['Organizational','Physical and organizational'].forEach(v=>pos('ORG-02','a segment with "'+v+'" separation',b5(c=>{ addSg(c,{separation:v}); })));
@@ -983,6 +1037,7 @@ posS('SC-03','SC-3 is Yes and no observer right is recorded',NOMUT,scAns('SC-3')
 posS('SC-03','SC-3 is Yes and an observer right is recorded but neither Q4 nor Q9 is Yes',BARE(c=>{ addR(c,OBS); }),scAns('SC-3'));
 negS('SC-03','SC-3 is Yes, an observer right is recorded and Q9 is Yes',BARE(c=>{ addR(c,OBS); addOf(c); }),scAns('SC-3'));
 negS('SC-03','SC-3 is Yes, an observer right is recorded and Q4 is Yes (a foreign veto right)',BARE(c=>{ addR(c,OBS); addR(c,VETO); }),scAns('SC-3'));
+posS('SC-03','SC-3 is Yes and an observer holds a foreign tie but no observer right is recorded (6.1: the Yes needs an L2 observer right and Q4 or Q9 Yes)',c=>{ addPer(c,{roles:R('observer'),foreignRoleParty:'Gamma Fund'}); },scAns('SC-3'));
 negS('SC-03','SC-3 is No',NOMUT,SC_NO);
 /* SC-04 */
 posS('SC-04','SC-4 is Yes and no owner is recorded as a nominee',NOMUT,scAns('SC-4'));
@@ -1308,10 +1363,7 @@ t('T4 DATA-02 boundary (m-3): 2026-01-14 is refused against an "as of" of 2026-0
   const a=findings(fx(c=>{ c.scenarios[0].adoption.date='2026-01-14'; })).filter(x=>x.rule==='DATA-02'), b=adoptKeys(fx(c=>{ c.scenarios[0].adoption.date='2026-01-15'; })), d=adoptKeys(fx(c=>{ c.scenarios[0].adoption.date='2026-01-16'; }));
   return (a.length===1&&a[0].sev==='error'&&a[0].key==='DATA-02|adoption:sc1'&&/2026-01-14 is earlier than the baseline date 2026-01-15/.test(a[0].msg)&&!b.length&&!d.length)||{a,b,d}; });
 t('DATA-02: a malformed baseline "as of" date is flagged on its own and the adoption date is not compared against it', ()=>{ const k=adoptKeys(fx(c=>{ c.baseline.asOf='15/01/2026'; c.scenarios[0].adoption.date='2020-01-01'; })); return (k.length===1&&k[0]==='DATA-02|baseline.asOf')||k; });
-t('DATA-02: an adopted scenario is held against the baseline date frozen in its snapshot, not the live one (a later "as of" in the snapshot refuses; an earlier one with a later live date does not; a blank snapshot date skips the check)', ()=>{
-  const v=(live,snap,date)=>PR.J('validate({entity:{},baseline:{asOf:'+JSON.stringify(live)+'},scenarios:[{id:"s",name:"Adopted",status:"adopted",adoption:{date:'+JSON.stringify(date)+',snapshot:{state:{asOf:'+JSON.stringify(snap)+'}}}}],dismissed:{}}).filter(function(f){return f.rule==="DATA-02";}).map(function(f){return f.key;})');
-  const a=v('2026-01-15','2026-03-01','2026-02-01'), b=v('2026-12-01','2026-01-01','2026-02-01'), c=v('2026-01-15','2026-02-01','2026-02-01'), d=v('2026-01-15','','2026-01-14');
-  return (JSON.stringify(a)==='["DATA-02|adoption:s"]'&&!b.length&&!c.length&&!d.length)||{a,b,c,d}; });
+/* The DATA-02 test of the frozen snapshot's date moved to "T11. Re-check batch 3" below: since OD-18 the snapshot is read only when it passes the check, so a hand-made partial snapshot no longer stands in for one, and the case now runs on a real adoption. */
 
 /* DATA-03 (M-6): direct holdings only. */
 neg('DATA-03','an owner marked indirect is not added (70 indirect beside 40 direct equity; voting 20 + parent 60)',c=>{ c.baseline.owners[1].indirect=true; c.baseline.owners[1].pctEquity='70'; c.baseline.owners[1].pctVoting='70'; });
@@ -1368,8 +1420,13 @@ pos('Q4-D6','an SMO who takes direction from a foreign person (any person counts
 pos('Q4-D7','a director appointed by a foreign person',bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); }));
 pos('Q4-D7','a person with several roles, one of them director, appointed by a foreign person',bmp(c=>{ addPer(c,{roles:R('director','officer'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); }));
 neg('Q4-D7','a director not marked as appointed by a foreign person',bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:false}); }));
-neg('Q4-D7','an officer appointed by a foreign person is not a governing-body member (DQ-4)',bmp(c=>{ addPer(c,{roles:R('officer'),appointedByForeign:true}); }));
-neg('Q4-D7','a manager and a committee member appointed by a foreign person',bmp(c=>{ addPer(c,{roles:R('manager'),appointedByForeign:true}); addPer(c,{roles:R('committee'),appointedByForeign:true}); }));
+/* OLD BEHAVIOUR CHANGED (re-check OD-16, DESIGN.md T3): the negative cases for an officer, a manager and a committee member (DQ-4) become positive ones, one for every management role. An observer only is still no case. */
+[['director','a director'],['committee','a committee member'],['officer','an officer'],['manager','a manager'],['smo','an SMO'],['fso','an FSO'],['itpso','an ITPSO'],['otherKmp','other key management personnel']].forEach(([k,lab])=>{
+  pos('Q4-D7',lab+' appointed by a foreign person (OD-16: every management role)',bmp(c=>{ addPer(c,{roles:R(k),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); }));
+  neg('Q4-D7',lab+' not marked as appointed by a foreign person',bmp(c=>{ addPer(c,{roles:R(k),appointedByForeign:false}); })); });
+t('Q4-D7 (OD-16, R-10): the message names the position and says the foreign person can appoint or remove the person now (present power)', ()=>{
+  const f=findings(fx(bmp(c=>{ addPer(c,{id:'pof',name:'Oli Officer',roles:R('officer','manager'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings'}); }))).filter(x=>x.rule==='Q4-D7');
+  return (f.length===1&&/officer or executive/.test(f[0].msg)&&/manager/.test(f[0].msg)&&/can appoint or remove now/.test(f[0].msg)&&/whether or not it is exercised/.test(f[0].msg)&&!/\bwas appointed\b/.test(f[0].msg))||f; });
 neg('Q4-D7','an observer appointed by a foreign person',bmp(c=>{ addPer(c,{roles:R('observer'),appointedByForeign:true}); }));
 neg('Q4-D7','a person with no role ticked appointed by a foreign person',bmp(c=>{ addPer(c,{appointedByForeign:true}); }));
 neg('Q4-D7','the clean fixture (no appointment recorded)');
@@ -1378,6 +1435,7 @@ t('Q4-D7 reports once per qualifying director, keyed by the row, and names the a
 
 /* Q4-01 (M-2, OD-13): narrowed to the missing matching right, and other management positions. */
 pos('Q4-01','an officer appointed by a foreign person and no matching right recorded (other management positions, DQ-4)',bmp(c=>{ addPer(c,{roles:R('officer'),appointedByForeign:true}); }));
+pos('Q4-01','an observer only appointed by a foreign person and no matching right recorded (not a management position, so Q4-D7 stays silent while Q4-01 warns; OD-16)',bmp(c=>{ addPer(c,{roles:R('observer'),appointedByForeign:true}); }));
 neg('Q4-01','an officer appointed by a foreign person and a foreign right to elect or appoint directors recorded',bmp(c=>{ addPer(c,{roles:R('officer'),appointedByForeign:true}); addR(c,{kind:'Elect or appoint directors'}); }));
 neg('Q4-01','a manager appointed by a foreign person and a foreign right to appoint or remove officers or managers recorded',bmp(c=>{ addPer(c,{roles:R('manager'),appointedByForeign:true}); addR(c,{kind:'Appoint or remove officers or managers'}); }));
 t('Q4-01 still fires when the only election right recorded is held by a U.S. holder (it is not a foreign right; DATA-04 flags the row)',()=>{ const r=fx(bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true}); addR(c,{kind:'Elect or appoint directors',country:'United States'}); })); return findings(r).some(x=>x.rule==='Q4-01')||'did not fire'; });
@@ -1391,7 +1449,15 @@ pos('Q4-03','a director appointed by a foreign person and no appointer country i
 neg('Q4-03','a reporting line with the foreign person named and its country entered',bp(c=>{ addPer(c,{roles:R('manager'),reportsToForeign:true,reportsToParty:'Alpine Fictional Holdings',reportsToCountry:'Ruritania'}); }));
 neg('Q4-03','an appointment with the appointer named and its country entered',bp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); }));
 neg('Q4-03','a person who does not report to a foreign person, with the fields blank',bp(c=>{ addPer(c,{roles:R('manager'),reportsToForeign:false}); }));
-neg('Q4-03','an officer (not a governing-body member) appointed by a foreign person with the appointer blank: only directors are asked',bp(c=>{ addPer(c,{roles:R('officer'),appointedByForeign:true}); }));
+/* OLD BEHAVIOUR CHANGED (re-check OD-16, DESIGN.md T3): Q4-03 covers the same persons as Q4-D7, so an officer with the appointer blank now fires it, as a director does. An observer only is the negative case. */
+[['officer','an officer'],['manager','a manager'],['committee','a committee member'],['smo','an SMO'],['fso','an FSO'],['itpso','an ITPSO'],['otherKmp','other key management personnel']].forEach(([k,lab])=>{
+  pos('Q4-03',lab+' appointed by a foreign person and no appointer is named (OD-16)',bp(c=>{ addPer(c,{roles:R(k),appointedByForeign:true,appointedBy:'',appointedByCountry:'Ruritania'}); }));
+  neg('Q4-03',lab+' appointed by a foreign person, the appointer named and its country entered',bp(c=>{ addPer(c,{roles:R(k),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); })); });
+pos('Q4-03','an officer appointed by a foreign person and no appointer country is entered (OD-16)',bp(c=>{ addPer(c,{roles:R('officer'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:''}); }));
+neg('Q4-03','an observer only appointed by a foreign person with the appointer blank (not a management position, OD-16)',bp(c=>{ addPer(c,{roles:R('observer'),appointedByForeign:true}); }));
+t('Q4-03 (OD-16): the officer message names the position, and its key is "appoint:" and the row id', ()=>{
+  const f=findings(fx(bp(c=>{ addPer(c,{id:'pq3',name:'Oli Officer',roles:R('officer'),appointedByForeign:true,appointedBy:'',appointedByCountry:''}); }))).filter(x=>x.rule==='Q4-03');
+  return (f.length===1&&f[0].sev==='warn'&&f[0].key==='Q4-03|appoint:pq3'&&/officer or executive/.test(f[0].msg)&&/neither the appointer's name nor its country/.test(f[0].msg))||f; });
 neg('Q4-03','the clean fixture');
 t('Q4-03 is a warning, keyed "report:" and "appoint:" by the row, and says which of the name and the country is missing', ()=>{
   const f=findings(fx(bp(c=>{ addPer(c,{id:'pq1',name:'Rae Report',roles:R('manager'),reportsToForeign:true,reportsToParty:'',reportsToCountry:''}); addPer(c,{id:'pq2',name:'Dee Director',roles:R('director'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:''}); }))).filter(x=>x.rule==='Q4-03');
@@ -1413,15 +1479,17 @@ t('Q4-02 does not fire: the waived right belongs to a U.S. holder', ()=>!findCtx
 /* The built text of every rule equals docs/design/rules.md (title, why, reference), so a wording change on either side is caught. */
 const MD_FULL=(()=>{ const rows={}; fs.readFileSync(path.join(HERE,'..','docs','design','rules.md'),'utf8').split(/\r?\n/).forEach(l=>{ const m=l.match(/^\|\s*([A-Z0-9]+-[A-Z0-9]+)\s*\|\s*(Error|Warning|Note)\s*\|/); if(!m) return; const c=l.split('|').map(x=>x.trim()); c.shift(); c.pop(); rows[m[1]]={sev:c[1],title:c[2],fires:c[3],why:c[4],ref:c[5],cells:c.length}; }); return rows; })();
 t('docs/design/rules.md rows have seven cells (id, severity, title, trigger, why, reference) and the build review rules are marked in their trigger', ()=>{
-  const bad=Object.keys(MD_FULL).filter(k=>MD_FULL[k].cells!==6); const changed=['DATA-02','DATA-03','DATA-06','Q1-D4','Q1-03','Q1-05','Q4-D6','Q4-D7','Q4-01','Q4-03','SC-06','SC-08','SC-10'].filter(k=>!/Build review 2026-12-13/.test((MD_FULL[k]||{}).fires||'')); return (!bad.length&&!changed.length&&Object.keys(MD_FULL).length===104)||{bad,changed,n:Object.keys(MD_FULL).length}; });
+  const bad=Object.keys(MD_FULL).filter(k=>MD_FULL[k].cells!==6); const changed=['DATA-02','DATA-03','DATA-06','Q1-D4','Q1-03','Q1-05','Q4-D6','Q4-D7','Q4-01','Q4-03','SC-06','SC-08','SC-10'].filter(k=>!/Build review 2026-12-13/.test((MD_FULL[k]||{}).fires||'')); return (!bad.length&&!changed.length&&Object.keys(MD_FULL).length===106)||{bad,changed,n:Object.keys(MD_FULL).length}; });
 t('the build review rules (DATA-02, DATA-03, DATA-06, Q1-D4, Q1-03, Q1-05, Q4-D6, Q4-D7, Q4-01, Q4-03, SC-06, SC-08, SC-10) carry the title, why and reference of rules.md verbatim', ()=>{
   const bad=['DATA-02','DATA-03','DATA-06','Q1-D4','Q1-03','Q1-05','Q4-D6','Q4-D7','Q4-01','Q4-03','SC-06','SC-08','SC-10'].map(id=>{ const b=RT.find(r=>r.id===id), m=MD_FULL[id]; return (b&&m&&b.title===m.title&&b.why===m.why&&b.ref===m.ref)?null:{id,built:b&&[b.title,b.why,b.ref],md:m&&[m.title,m.why,m.ref]}; }).filter(Boolean); return !bad.length||bad; });
-t('the build has 104 rules: 25 errors, 28 warnings and 51 notes, of which 24 are derivations (DESIGN.md section 4)', ()=>{ const n=k=>RT.filter(r=>r.sev===k).length; const d=PR.J('RULES.filter(function(r){return !!r.item;}).length'); return (RT.length===104&&n('error')===25&&n('warn')===28&&n('info')===51&&d===24)||{total:RT.length,e:n('error'),w:n('warn'),i:n('info'),d}; });
+t('the build has 106 rules: 26 errors, 28 warnings and 52 notes, of which 24 are derivations (DESIGN.md section 4; re-check 2026-12-13 adds ADP-06 and DATA-07)', ()=>{ const n=k=>RT.filter(r=>r.sev===k).length; const d=PR.J('RULES.filter(function(r){return !!r.item;}).length'); return (RT.length===106&&n('error')===26&&n('warn')===28&&n('info')===52&&d===24)||{total:RT.length,e:n('error'),w:n('warn'),i:n('info'),d}; });
 
 
 /* SC-06 (M-4), SC-08 (OD-15) and SC-10 (M-1, OD-14), through the scenario context. */
 const OBS_FOREIGN=c=>{ c.baseline.people.push({id:'pobs',name:'Obie Observer',citizenship:'US',residesUS:'Yes',roles:{observer:true},foreignRole:'Adviser to a foreign fund',foreignRoleParty:'Gamma Fund'}); };
-posS('SC-06','SC-6 is Yes and the only foreign position is held by an observer-only person (Q8 stays No; build review M-4)',OBS_FOREIGN,scAns('SC-6'));
+/* CHANGED ON PURPOSE (re-check OD-17, DESIGN.md 6.1 SC-3 row): the observer's foreignRole now also contradicts the SC-3 No, so SC-10 accompanies SC-06 here (allowed by name); the second case asserts it does. */
+posS('SC-06','SC-6 is Yes and the only foreign position is held by an observer-only person (Q8 stays No; build review M-4; SC-10 for the observer\'s SC-3 No is the expected companion, OD-17)',OBS_FOREIGN,scAns('SC-6'),{allow:['SC-10']});
+t('SC-06 / SC-10 (OD-17): in that same case the one other finding is SC-10 keyed to SC-3, and nothing else fires',()=>{ const f=scRun(OBS_FOREIGN,scAns('SC-6')).filter(x=>x.rule!=='SC-06'); return (f.length===1&&f[0].rule==='SC-10'&&f[0].key==='SC-10|SC-3')||f; });
 posS('SC-06','SC-6 is Yes and a person with no role ticked has a foreign role (not in a management position)',c=>{ c.baseline.people.push({id:'pnr',name:'No Role Person',citizenship:'US',residesUS:'Yes',roles:{},foreignRole:'Consultant to a foreign company'}); },scAns('SC-6'));
 negS('SC-06','SC-6 is Yes and a manager holds a position with a foreign person (Q8-D1 fires)',c=>{ c.baseline.people.push({id:'pmg',name:'Mia Manager',citizenship:'US',residesUS:'Yes',roles:{manager:true},foreignRole:'Director of a foreign subsidiary'}); },scAns('SC-6'));
 negS('SC-06','SC-6 is Yes and the scenario adds a person who reports to a foreign person (Q4-D6 fires)',NOMUT,scAns('SC-6'),{pre:addOp('people',{name:'Rae Report',citizenship:'US',roles:{manager:true},reportsToForeign:true})});
@@ -1437,6 +1505,10 @@ const SC10_CASES=[
   ['SC-1','a foreign right held under an informal or oral understanding',c=>{ addR(c,{kind:'Information right',basis:'Informal or oral understanding'}); }],
   ['SC-2','a foreign veto or consent right',c=>{ addR(c,VETO); }],
   ['SC-2','a waived foreign veto right (a waived right still counts, OD-5)',c=>{ addR(c,Object.assign({waived:true},VETO)); }],
+  ['SC-3','an observer with a position with a foreign person (foreignRole filled; OD-17)',c=>{ addPer(c,{roles:R('observer'),foreignRole:'Adviser to a foreign fund'}); }],
+  ['SC-3','an observer who represents a named foreign person (foreignRoleParty filled; OD-17)',c=>{ addPer(c,{roles:R('observer'),foreignRoleParty:'Gamma Fund'}); }],
+  ['SC-3','an observer whom a foreign person can appoint or remove (appointedByForeign; OD-17)',c=>{ addPer(c,{roles:R('observer'),appointedByForeign:true}); }],
+  ['SC-3','a foreign-citizen observer who also has a tie (foreignRole filled; OD-17)',c=>{ addPer(c,{citizenship:'Ruritania',roles:R('observer','director'),foreignRole:'Adviser to a foreign fund'}); }],
   ['SC-4','an owner held by a nominee that names its beneficial owner',OWN_NOM],
   ['SC-4','an owner held by a nominee that names none',c=>{ c.baseline.owners[0].nominee=true; c.baseline.owners[0].beneficialOwner=''; }],
   ['SC-6','a person who reports to a foreign person',c=>{ c.baseline.people[0].reportsToForeign=true; }],
@@ -1456,7 +1528,19 @@ negS('SC-10','SC-2 is No and the veto right belongs to a U.S. holder',c=>{ addR(
 negS('SC-10','SC-4 is No and no owner is a nominee (a foreign right to elect directors does not show one)',c=>{ addR(c,{kind:'Elect or appoint directors'}); },SC_NO);
 negS('SC-10','SC-6 is No and a manager holds a position with a foreign person (that is Q8, not a reporting line)',c=>{ c.baseline.people[0].foreignRole='Officer of the foreign parent'; },SC_NO);
 negS('SC-10','SC-8 is No and a debt has neither a conversion right nor a percentage',c=>{ addD(c,{}); },SC_NO);
-negS('SC-10','SC-3, SC-5 and SC-7 have no record test: an observer right, a foreign debt and an other factor leave their No answers standing',c=>{ addR(c,OBS); addD(c,{}); addOf(c); },SC_NO);
+/* RETITLED (re-check OD-17): SC-3 now has a record test, so only SC-5 and SC-7 are "no test"; the mutation is unchanged and still leaves every No standing, because an L2 observer right alone is not one of the four ties (DQ-9). */
+negS('SC-10','SC-5 and SC-7 have no record test and an L2 observer right alone is not a tie for SC-3 (DQ-9): an observer right, a foreign debt and an other factor leave their No answers standing',c=>{ addR(c,OBS); addD(c,{}); addOf(c); },SC_NO);
+negS('SC-10','SC-3 is No and the observer is a non-U.S. citizen with no tie (citizenship alone is not used; DQ-9, OD-17)',c=>{ addPer(c,{citizenship:'Ruritania',roles:R('observer')}); },SC_NO);
+negS('SC-10','SC-3 is No and the observer is a U.S. citizen with no tie and an L2 observer right is recorded (OD-17)',c=>{ addPer(c,{roles:R('observer')}); addR(c,OBS); },SC_NO);
+negS('SC-10','SC-3 is No and a tie is blank spaces only (foreignRole "   ", foreignRoleParty "  ", appointedByForeign false, reportsToForeign false)',c=>{ addPer(c,{roles:R('observer'),foreignRole:'   ',foreignRoleParty:'  ',appointedByForeign:false,reportsToForeign:false}); },SC_NO);
+negS('SC-10','SC-3 is No and a manager (not an observer) has foreignRole filled: that is Q8, not an observer (OD-17)',c=>{ addPer(c,{roles:R('manager'),foreignRole:'Director of a foreign subsidiary'}); },SC_NO);
+negS('SC-10','SC-3 is No and the tied observer is removed by the scenario (the record test reads the scenario state)',c=>{ addPer(c,{id:'pobs3',roles:R('observer'),foreignRole:'Adviser to a foreign fund'}); },SC_NO,{pre:'AO({op:"remove",list:"people",rowId:"pobs3"});'});
+negS('SC-10','SC-3 is Yes and the observer has a tie (a Yes is not a No)',c=>{ addPer(c,{roles:R('observer'),foreignRole:'Adviser to a foreign fund'}); addR(c,OBS); addOf(c); },scAns('SC-3'));
+t('SC-10 (OD-17): an observer who reports to a foreign person contradicts the SC-3 No, and that same flag is also the SC-6 record test, so SC-10 is reported for SC-3 and for SC-6, in question order',()=>{
+  const f=scRun(c=>{ addPer(c,{roles:R('observer'),reportsToForeign:true,reportsToParty:'Gamma Fund',reportsToCountry:'Ruritania'}); },SC_NO).filter(x=>x.rule==='SC-10'); return JSON.stringify(f.map(x=>x.key))==='["SC-10|SC-3","SC-10|SC-6"]'||f; });
+t('SC-10 (OD-17): the SC-3 message names the observer, says what the record shows and which way it counts, and does not say which answer to give',()=>{
+  const f=scRun(c=>{ addPer(c,{name:'Obie Observer',roles:R('observer'),foreignRole:'Adviser to a foreign fund'}); },SC_NO).filter(x=>x.rule==='SC-10');
+  return (f.length===1&&/^SC-3 is answered No, and the record shows an observer tied to a foreign person/.test(f[0].msg)&&/Obie Observer/.test(f[0].msg)&&/counts as Yes for the outcome/.test(f[0].msg)&&!/\b(you should|you must|please|change the answer|set it to|enter a|untick)\b/i.test(f[0].msg))||f; });
 negS('SC-10','the record contradicts SC-2 but the answer is Yes (a Yes is not a No; SC-02 is satisfied)',c=>{ addR(c,VETO); },scAns('SC-2'));
 negS('SC-10','the record contradicts SC-2 but the answer is Unsure (SC-09 asks for a decision instead)',c=>{ addR(c,VETO); },scAns('SC-2','unsure'));
 negS('SC-10','the record contradicts SC-2 but the check is not confirmed (an answer that does not count is not read)',c=>{ addR(c,VETO); },SC_NO,{conf:false});
@@ -1561,9 +1645,13 @@ t('Q1 blank owner country: a right on exercise counts at its larger figure (1 no
 t('Q1 blank owner country: a foreign-controlled owner with no controller country counts as blank', ()=>{ const a=q1e(c=>{ addO(c,{country:'United States',foreignControlled:true,controllerCountry:'',pctEquity:'4'}); addO(c,{country:'Ruritania',pctEquity:'1'}); }); return a.answer==='undetermined'||a; });
 t('Q1 blank owner country: Yes wins (a blank owner beside an owner at 6 is Yes), and a blank country on a holding that cannot change the answer leaves Q1 No', ()=>{
   const a=q1e(c=>{ addO(c,{country:'',pctEquity:'1'}); addO(c,{country:'Ruritania',pctEquity:'6'}); }), b=q1e(c=>{ addO(c,{country:'',pctEquity:'1'}); }); return (a.answer==='yes'&&b.answer==='no')||{a:a.answer,b:b.answer}; });
-t('Q4-D7 boundary: a director appointed by a foreign person makes Q4 Yes through Q4-D7 alone (all five areas confirmed); not appointed, or an officer, leaves Q4 No', ()=>{
-  const f=(k,flag)=>{ const e=evalOf(evRec(c=>{ addPer(c,{roles:R(k),appointedByForeign:flag}); },ALLC)); return {a:e.a,items:e.items}; }; const a=f('director',true), b=f('director',false), d=f('officer',true);
-  return (a.a['4']==='yes'&&JSON.stringify(rulesOf(a.items['4']))==='["Q4-D7"]'&&b.a['4']==='no'&&d.a['4']==='no')||{a:a.a['4'],b:b.a['4'],d:d.a['4']}; });
+/* CHANGED ON PURPOSE (re-check OD-16, DESIGN.md Q4-D7 and 14 T5): the officer no longer "leaves Q4 No"; every management role gives Yes through Q4-D7 alone and only an observer does not. */
+t('Q4-D7 boundary (OD-16): a person in any management role (director, committee member, officer, manager, SMO, FSO, ITPSO, other KMP) appointed by a foreign person makes Q4 Yes through Q4-D7 alone (all five areas confirmed); not appointed leaves Q4 No', ()=>{
+  const f=(k,flag)=>{ const e=evalOf(evRec(c=>{ addPer(c,{roles:R(k),appointedByForeign:flag}); },ALLC)); return {a:e.a,items:e.items}; };
+  const roles=['director','committee','officer','manager','smo','fso','itpso','otherKmp'];
+  const bad=roles.filter(k=>{ const a=f(k,true), b=f(k,false); return !(a.a['4']==='yes'&&JSON.stringify(rulesOf(a.items['4']))==='["Q4-D7"]'&&b.a['4']==='no'); }); return !bad.length||bad; });
+t('Q4-D7 boundary (OD-16): an observer only appointed by a foreign person leaves Q4 No (an observer is not a management position, OD-4), and a person with no role ticked does too', ()=>{
+  const f=(roles)=>evalOf(evRec(c=>{ addPer(c,{roles:roles,appointedByForeign:true}); },ALLC)).a['4']; const r=[f(R('observer')),f({})]; return JSON.stringify(r)==='["no","no"]'||r; });
 
 /* ═══════════════ Undetermined logic (DESIGN.md 3.2, 2.5) ═══════════════ */
 H('Undetermined logic');
@@ -1654,9 +1742,11 @@ t('Q4: a lender covenant (Q4-D5) and a reporting line to a foreign person (Q4-D6
   const e=ev4(c=>{ addPer(c,{roles:R('manager'),reportsToForeign:true,reportsToParty:'Alpine Fictional Holdings'}); }); return (a==='yes'&&e.a['4']==='yes'&&e.items['4'].reasons[0].rule==='Q4-D6')||{a,e:e.items['4']}; });
 t('OLD BEHAVIOUR CHANGED (DESIGN.md OD-13, Q4-D7): a director appointed by a foreign person now makes Q4 Yes through Q4-D7, and Q4-01 still warns that no matching right is recorded', ()=>{ const e=ev4(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true}); }); const f=findings(fx(bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true}); })));
   return (e.a['4']==='yes'&&JSON.stringify(e.items['4'].reasons.map(x=>x.rule))==='["Q4-D7"]'&&f.some(x=>x.rule==='Q4-01'&&x.sev==='warn'))||{a:e.a,r:e.items['4'].reasons.map(x=>x.rule),f:f.map(x=>x.rule)}; });
-t('Q4-01 is a warning: a manager or officer (not a governing-body member) appointed by a foreign person with no right recorded does not make Q4 Yes by itself (DQ-4); Q4-01 warns', ()=>{
-  const r=['manager','officer','smo'].map(k=>a4(c=>{ addPer(c,{roles:R(k),appointedByForeign:true}); })['4']); const w=['manager','officer'].map(k=>findings(fx(bmp(c=>{ addPer(c,{roles:R(k),appointedByForeign:true}); }))).some(x=>x.rule==='Q4-01'));
-  return (r.every(x=>x==='no')&&w.every(Boolean))||{r,w}; });
+/* CHANGED ON PURPOSE (re-check OD-16, DQ-4 decided): a manager, officer or SMO appointed by a foreign person with no right recorded now makes Q4 Yes through Q4-D7, and Q4-01 still warns that no matching right is recorded. */
+t('Q4-01 is a warning (OD-16): a manager, officer or SMO appointed by a foreign person with no right recorded makes Q4 Yes through Q4-D7 and Q4-01 still warns; an observer only gives Q4 No and Q4-01 warns', ()=>{
+  const r=['manager','officer','smo'].map(k=>a4(c=>{ addPer(c,{roles:R(k),appointedByForeign:true}); })['4']); const w=['manager','officer','smo'].map(k=>findings(fx(bmp(c=>{ addPer(c,{roles:R(k),appointedByForeign:true}); }))).some(x=>x.rule==='Q4-01'));
+  const o=a4(c=>{ addPer(c,{roles:R('observer'),appointedByForeign:true}); })['4'], ow=findings(fx(bmp(c=>{ addPer(c,{roles:R('observer'),appointedByForeign:true}); }))).some(x=>x.rule==='Q4-01');
+  return (r.every(x=>x==='yes')&&w.every(Boolean)&&o==='no'&&ow)||{r,w,o,ow}; });
 t('Q4 reasons from several rules are all listed (veto, binding authority, covenant)', ()=>{ const e=ev4(c=>{ addR(c,{kind:'Veto or consent over decisions'}); addR(c,{kind:'Binding authority to act for the entity'}); }); return JSON.stringify(e.items['4'].reasons.map(x=>x.rule))==='["Q4-D2","Q4-D3"]'||e.items['4'].reasons; });
 /* Q8 */
 t('Q8: a manager with a position with a foreign person is Yes (Q8-D1 reason); an observer-only person with one is No', ()=>{
@@ -2741,13 +2831,14 @@ t('an unconfirmed check blocks adoption as incomplete even when every Yes is ref
 
 /* ═══════════════ T6 (build review M-1, OD-14). SC-10: the record wins when it contradicts a No (DESIGN.md 6.1) ═══════════════ */
 H('T6. Substance check: the record wins over a No (SC-10, DESIGN.md 6.1)');
-const SC_TEST_Q=['SC-1','SC-2','SC-4','SC-6','SC-8'], SC_NOTEST_Q=['SC-3','SC-5','SC-7'];
-const CONTRA={ 'SC-1':c=>{ addAr(c,{kind:'Side letter'}); }, 'SC-2':c=>{ addR(c,VETO); }, 'SC-4':OWN_NOM, 'SC-6':c=>{ c.baseline.people[0].reportsToForeign=true; }, 'SC-8':c=>{ c.baseline.owners[0].contingent='Option to subscribe'; } };
-t('DESIGN.md 6.1 table: the rows with a record test are exactly SC-1, SC-2, SC-4, SC-6 and SC-8; the rows with "no test" are exactly SC-3, SC-5 and SC-7', ()=>{
+/* CHANGED ON PURPOSE (re-check OD-17, DESIGN.md 6.1): SC-3 moves from the "no test" rows to the record-test rows. */
+const SC_TEST_Q=['SC-1','SC-2','SC-3','SC-4','SC-6','SC-8'], SC_NOTEST_Q=['SC-5','SC-7'];
+const CONTRA={ 'SC-1':c=>{ addAr(c,{kind:'Side letter'}); }, 'SC-2':c=>{ addR(c,VETO); }, 'SC-3':c=>{ addR(c,OBS); addOf(c); addPer(c,{roles:R('observer'),foreignRole:'Adviser to a foreign fund'}); }, 'SC-4':OWN_NOM, 'SC-6':c=>{ c.baseline.people[0].reportsToForeign=true; }, 'SC-8':c=>{ c.baseline.owners[0].contingent='Option to subscribe'; } };
+t('DESIGN.md 6.1 table: the rows with a record test are exactly SC-1, SC-2, SC-3, SC-4, SC-6 and SC-8; the rows with "no test" are exactly SC-5 and SC-7 (OD-17 moved SC-3)', ()=>{
   const sec=DESIGN_S6.split(/^### 6\.1/m)[1]||''; const rows={}; sec.split(/\r?\n/).forEach(l=>{ const m=l.match(/^\|\s*(SC-\d)\s*\|/); if(m){ const c=l.split('|').map(x=>x.trim()); rows[m[1]]=c; } });
   const none=Object.keys(rows).filter(k=>/^no test$/i.test(rows[k][2])).sort(), has=Object.keys(rows).filter(k=>!/^no test$/i.test(rows[k][2])).sort();
   const keys=PR.J('Object.keys(SC_RECORD)');
-  return (Object.keys(rows).length===8&&rows['SC-1'].length===6&&JSON.stringify(none)==='["SC-3","SC-5","SC-7"]'&&JSON.stringify(has)===JSON.stringify(SC_TEST_Q)&&JSON.stringify(keys.slice().sort())===JSON.stringify(SC_TEST_Q))||{none,has,keys}; });
+  return (Object.keys(rows).length===8&&rows['SC-1'].length===6&&JSON.stringify(none)==='["SC-5","SC-7"]'&&JSON.stringify(has)===JSON.stringify(SC_TEST_Q)&&JSON.stringify(keys.slice().sort())===JSON.stringify(SC_TEST_Q))||{none,has,keys}; });
 SC_TEST_Q.forEach((q,i)=>{
   t(q+' record test: every answer No and the record contradicts it makes substanceCheck report contradicted true, name the rows, block Negated and adoption with code "contradicted", and leave the other questions untested or false', ()=>{
     const c=scCheck(CONTRA[q],SC_NO), x=c.questions.find(y=>y.id===q);
@@ -2762,6 +2853,19 @@ SC_TEST_Q.forEach((q,i)=>{
 SC_NOTEST_Q.forEach(q=>{
   t(q+' has no record test: contradicted is null whatever the record holds (observer right, debt, other factor, side letter, veto, nominee, reporting line, option all present)', ()=>{
     const c=scCheck(c=>{ addR(c,OBS); addR(c,VETO); addD(c); addOf(c); addAr(c,{kind:'Side letter'}); OWN_NOM(c); c.baseline.people[0].reportsToForeign=true; c.baseline.owners[0].contingent='Option'; },SC_NO), x=c.questions.find(y=>y.id===q); return (x.contradicted===null)||x; }); });
+/* SC-3 record test (re-check OD-17, DQ-9): exactly four ties on a person whose roles include observer. */
+t('SC-3 record test (OD-17): each of the four ties on an observer contradicts a No on its own, and the rows name the person',()=>{
+  const g=o=>{ const c=scCheck(c=>{ addPer(c,Object.assign({name:'Obie Observer',roles:R('observer')},o)); },SC_NO).questions[2]; return c; };
+  const r={fr:g({foreignRole:'Adviser to a foreign fund'}),frp:g({foreignRoleParty:'Gamma Fund'}),ap:g({appointedByForeign:true}),rt:g({reportsToForeign:true})};
+  const bad=Object.keys(r).filter(k=>r[k].contradicted!==true||!r[k].rows.some(x=>/Obie Observer/.test(x))); return !bad.length||{bad,r}; });
+t('SC-3 record test (OD-17): no tie, a non-U.S. citizenship alone, an L2 observer right alone, a blank tie, a tie on a person who is not an observer: none contradicts a No (DQ-9)',()=>{
+  const g=m=>scCheck(m,SC_NO).questions[2].contradicted;
+  const r=[g(NOMUT),g(c=>{ addPer(c,{citizenship:'Ruritania',roles:R('observer')}); }),g(c=>{ addR(c,OBS); }),g(c=>{ addPer(c,{roles:R('observer'),foreignRole:'  ',foreignRoleParty:'',appointedByForeign:false,reportsToForeign:false}); }),g(c=>{ addPer(c,{roles:R('officer'),foreignRole:'Consultant',foreignRoleParty:'Gamma Fund',appointedByForeign:true,reportsToForeign:true}); })];
+  return JSON.stringify(r)==='[false,false,false,false,false]'||r; });
+t('SC-3 record test (OD-17): a person with the observer role among others still counts (an observer who is also a director), and the test reads the scenario state: a tied observer the scenario removes no longer contradicts',()=>{
+  const a=scCheck(c=>{ addPer(c,{roles:R('observer','director'),foreignRoleParty:'Gamma Fund'}); },SC_NO).questions[2].contradicted;
+  const rem=scx(c=>{ addPer(c,{id:'pobs4',roles:R('observer'),foreignRole:'Adviser to a foreign fund'}); },'AO({op:"remove",list:"people",rowId:"pobs4"});ANS('+JSON.stringify(SC_NO)+',true);return substanceCheck(R,S).questions[2].contradicted;');
+  return (a===true&&rem===false)||{a,rem}; });
 t('SC-4 record test is the nominee flag only: a foreign right to elect directors or a binding-authority right reflects a Yes but does not contradict a No', ()=>{
   const a=scCheck(c=>{ addR(c,{kind:'Elect or appoint directors'}); addR(c,{kind:'Binding authority to act for the entity'}); },SC_NO).questions[3].contradicted; return a===false||a; });
 t('SC-6 record test is the reporting line only: a foreign role of a manager (Q8) does not contradict a No', ()=>{ const a=scCheck(c=>{ c.baseline.people[0].foreignRole='Officer of the foreign parent'; },SC_NO).questions[5].contradicted; return a===false||a; });
@@ -3063,7 +3167,17 @@ t('T7 the section 7.3 table rows agree with the cases: step bases and the low an
   const R=DESIGN_TIER.rows; return (R[1].basis==='TIER-01'&&R[2].basis==='117.11(d)(2)(iii)-(iv)'&&R[3].basis==='117.11(d)(2)(ii)'&&R[4].basis==='117.11(d)(2)(i)'&&R[5].basis==='117.11(d)(1), (a)(7)'&&R[6].basis==='117.11(d)(1)'&&/^T0/.test(R[1].low)&&R[2].low==='T4'&&R[2].high==='T4'&&R[3].low==='T3'&&R[4].low==='T2'&&R[5].low==='T1'&&R[5].high==='T4'&&R[6].high==='T1')||R; });
 t('T7 every step 1 to 6 of the table is exercised by a case above',()=>{ const steps=[...new Set(TIER_CASES.map(c=>c[2]))].sort(); return JSON.stringify(steps)==='[1,2,3,4,5,6]'||steps; });
 t('OLD BEHAVIOUR CHANGED (DESIGN.md OD-13, Q4-D7): a director appointed by a foreign person makes Q4 Yes, so the tier is no longer T0: row 3 (REP) gives T3 when the voting seats are entered',()=>{ const x=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addPer(c,{name:'Dee Director',citizenship:'US',residesUS:'Yes',roles:{director:true},appointedByForeign:true}); })); return (x.a['4']==='yes'&&x.tier.step===3&&x.tier.lowN===3&&x.tier.highN===3&&x.facts.rep===true)||x; });
-t('T7 row 1 comes first: an officer (not a governing-body member) appointed by a foreign person with no item Yes is T0 (an officer is not a governing-body member, so Q4-D7 does not apply and REP is not shown by the appointment; Q4-01 warns instead, DQ-4; OD-13)',()=>{ const x=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addPer(c,{name:'Oli Officer',citizenship:'US',residesUS:'Yes',roles:{officer:true},appointedByForeign:true}); })); return (x.tier.step===1&&x.facts.rep===false&&x.a['4']==='no')||x; });
+/* CHANGED ON PURPOSE (re-check OD-16, DESIGN.md 7.2, 7.3 and 14 T7, P4b): an officer appointed by a foreign person with nothing else foreign gives Q4 Yes, CTRL and step 5 (T1 to T4), never T0 and never Negated; REP is board representation and stays a director-only fact. */
+t('T7 P4b (OD-16): an officer appointed by a foreign person with nothing else foreign gives Q4 Yes, CTRL (not REP), step 5 and T1 to T4, never T0',()=>{ const x=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addPer(c,{name:'Oli Officer',citizenship:'US',residesUS:'Yes',roles:{officer:true},appointedByForeign:true}); })); return (x.a['4']==='yes'&&x.tier.step===5&&x.tier.lowN===1&&x.tier.highN===4&&x.facts.ctrl===true&&x.facts.rep===false)||x; });
+t('T7 (OD-16): each management role other than director (committee member, manager, SMO, FSO, ITPSO, other KMP) appointed by a foreign person gives the same CTRL result as the officer; an observer only stays step 1 (T0)',()=>{
+  const g=k=>tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addPer(c,{citizenship:'US',residesUS:'Yes',roles:k==='observer'?{observer:true}:{[k]:true},appointedByForeign:true}); }));
+  const bad=['committee','manager','smo','fso','itpso','otherKmp'].filter(k=>{ const x=g(k); return !(x.a['4']==='yes'&&x.tier.step===5&&x.facts.ctrl===true&&x.facts.rep===false); }); const o=g('observer');
+  return (!bad.length&&o.tier.step===1&&o.a['4']==='no'&&o.facts.ctrl===false)||{bad,o:o.tier}; });
+t('T7 (OD-16): a director who is also an officer, appointed by a foreign person, gives REP and step 3 (T3), unchanged from P4; the tier is the same as the matching right kind (an officer appointed gives the tier of a recorded right to appoint or remove officers or managers)',()=>{
+  const d=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addPer(c,{citizenship:'US',residesUS:'Yes',roles:{director:true,officer:true},appointedByForeign:true}); }));
+  const o=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addPer(c,{citizenship:'US',residesUS:'Yes',roles:{officer:true},appointedByForeign:true}); })).tier;
+  const r=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addR(c,{kind:'Appoint or remove officers or managers'}); })).tier;
+  return (d.tier.step===3&&d.tier.lowN===3&&d.tier.highN===3&&d.facts.rep===true&&o.step===r.step&&o.lowN===r.lowN&&o.highN===r.highN)||{d:d.tier,o,r}; });
 t('T7 row order: the first match decides (a 5% owner, a veto right and representation together are row 3, not row 4 or 5; a majority holder with everything else is row 2)',()=>{
   const a=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addO(c,{pctEquity:'6',pctVoting:'6'}); ELECT('2')(c); RGT('Veto or consent over decisions')(c); })).tier, b=tv(BARE(c=>{ addO(c,{pctEquity:'51',pctVoting:'51'}); ELECT('2','7')(c); RGT('Veto or consent over decisions')(c); })).tier;
   return (a.step===3&&a.lowN===3&&a.highN===4&&b.step===2&&b.lowN===4)||{a,b}; });
@@ -3543,8 +3657,9 @@ const RICH_MUT=c=>{
   B.otherFactors=[{id:'of1',description:'An example other factor',party:'Zeta Ltd',country:'Freedonia'},{id:'of2',description:'A second example factor',party:'Eta Ltd',country:'Ruritania'}];
   B.revenue={fiscalYear:'2025',totalForeignPct:'20',sources:[{id:'rs1',name:'Delta Co',country:'Freedonia',address:'5 Example Road',pct:'6',nature:'Resale'}]};
 };
-/* The rich fixture's recorded structure contradicts a No on SC-1 (a foreign right held under an informal understanding), SC-2 (a foreign veto right), SC-6 (a person who reports to a foreign person) and SC-8 (a debt with a conversion percentage filled), so its substance check answers those Yes (a Yes the structure reflects), and No to the other four (DESIGN.md 6.1, OD-14). a10 reads this list. */
-RICH_MUT.scYes=['SC-1','SC-2','SC-6','SC-8'];
+/* The rich fixture's recorded structure contradicts a No on SC-1 (a foreign right held under an informal understanding), SC-2 (a foreign veto right), SC-3 (an observer, Obie Observer, whose foreignRole and foreignRoleParty are filled, OD-17), SC-6 (a person who reports to a foreign person) and SC-8 (a debt with a conversion percentage filled), so its substance check answers those Yes (a Yes the structure reflects: SC-3 needs an observer right, rt3, and Q4 Yes through the veto), and No to the other three (DESIGN.md 6.1, OD-14, OD-17). a10 reads this list.
+   Batch 3 (re-check OD-17): SC-3 joins the list. The assertions that read the substance check of the rich export count answers by this list, not by a fixed number. */
+RICH_MUT.scYes=['SC-1','SC-2','SC-3','SC-6','SC-8'];
 const A10PRE='var R=normalizeRecord(JSON.parse(REC));var S=createScenario(R,"Adoption test scenario");'
  +'var OP=scenarioAddOp(R,S.id,{op:"update",list:"owners",rowId:"o1",fields:{pctEquity:"3",pctVoting:"3"},note:"A fictional holder sold part of its shares"});'
  +'var IN={date:todayIso(),confirmed:true,byName:"Ann Example",byTitle:"Senior Official"};'
@@ -3593,7 +3708,7 @@ await ta('T11 a refusal changes nothing: the scenario stays a draft with no adop
 
 H('T11. Adoption: the record, the snapshot, the audit trail');
 await ta('T11 a valid adoption succeeds: the adoption record holds the date, the attestation text (version 1, verbatim), name, title, time, the baseline hash and a snapshot; the status is adopted; both audit trails note it',async()=>{
-  const r=await a10(null,'var a=ADOPT();return {ok:a.ok,keys:Object.keys(a.adoption),att:a.adoption.attest,date:a.adoption.date,today:todayIso(),at:a.adoption.adoptedAt,hash:a.adoption.baselineHash,hashOf:baselineHashOf(R),snapKeys:Object.keys(a.adoption.snapshot),status:S.status,same:S.adoption===a.adoption,sa:S.audit.map(function(x){return x.action+"|"+x.detail;}),ra:R.audit.map(function(x){return x.action+"|"+x.detail;}),stable:stableString({entity:R.entity,baseline:R.baseline}),txt:ATTEST_TEXT};');
+  const r=await a10(null,'var a=ADOPT();return {ok:a.ok,keys:Object.keys(a.adoption),att:a.adoption.attest,date:a.adoption.date,today:todayIso(),at:a.adoption.adoptedAt,hash:a.adoption.baselineHash,hashOf:baselineHashOf(R),snapKeys:Object.keys(a.adoption.snapshot),status:S.status,same:S.adoption===a.adoption,sa:S.audit.map(function(x){return x.action+"|"+x.detail;}),ra:R.audit.map(function(x){return x.action+"|"+x.detail;}),stable:stableString(canonReduce({entity:R.entity,baseline:R.baseline})),txt:ATTEST_TEXT};');
   const att=r.att||{}; const want=['date','attest','adoptedAt','baselineHash','snapshot'];
   return (r.ok===true&&want.every(k=>r.keys.includes(k))&&r.date===r.today&&att.confirmed===true&&att.textVersion===1&&att.text===DESIGN_ATTEST&&r.txt===DESIGN_ATTEST&&att.byName==='Ann Example'&&att.byTitle==='Senior Official'&&/^\d{4}-\d\d-\d\dT/.test(att.at)&&r.at===att.at
     &&/^[0-9a-f]{64}$/.test(r.hash)&&r.hash===r.hashOf&&r.hash===crypto.createHash('sha256').update(r.stable).digest('hex')&&r.status==='adopted'&&r.same&&r.sa.some(x=>/^Adopted\|adoption date \d{4}-\d\d-\d\d · Ann Example, Senior Official/.test(x))&&r.ra.some(x=>/^Scenario adopted\|Adoption test scenario · \d{4}/.test(x))
@@ -3645,15 +3760,15 @@ await expRefused('no name with the attestation (ADP-02)','ADOPT();','S.adoption.
 await expRefused('no title with the attestation (ADP-02)','ADOPT();','S.adoption.attest.byTitle="   ";',[{code:'attestation',msg:/ADP-02: no title is entered/}]);
 await expRefused('no attestation record: all three reasons are named','ADOPT();','delete S.adoption.attest;',[{code:'attestation',msg:/not confirmed/},{code:'attestation',msg:/no name/},{code:'attestation',msg:/no title/}]);
 await expRefused('an open Error finding in the snapshot, named by rule','ADOPT();','S.adoption.snapshot.evaluation.findings.push({rule:"ENT-01",sev:"error",msg:"No legal name is entered."});',[{code:'error',msg:/Open error ENT-01: No legal name is entered/}]);
-await expRefused('an Undetermined item in the snapshot, named','ADOPT();','S.adoption.snapshot.evaluation.items["6"].answer="undetermined";',[{code:'undetermined',msg:/Q6.* is undetermined in the snapshot/}]);
-await expRefused('an Undetermined baseline item in the snapshot, named','ADOPT();','S.adoption.snapshot.baselineEval.items["1"].answer="undetermined";',[{code:'undetermined',msg:/Baseline Q1.* is undetermined in the snapshot/}]);
+await expRefused('an Undetermined item in the snapshot, named','ADOPT();','S.adoption.snapshot.evaluation.items["6"].answer="undetermined";S.adoption.snapshot.diff[5].scenario="undetermined";',[{code:'undetermined',msg:/Q6.* is undetermined in the snapshot/}]);
+await expRefused('an Undetermined baseline item in the snapshot, named','ADOPT();','S.adoption.snapshot.baselineEval.items["1"].answer="undetermined";S.adoption.snapshot.diff[0].baseline="undetermined";',[{code:'undetermined',msg:/Baseline Q1.* is undetermined in the snapshot/}]);
 await expRefused('a substance check in the snapshot that is not complete and current (stale or incomplete)','ADOPT();','S.adoption.snapshot.check.complete=false;',[{code:'substance-check',msg:/not complete and current/}]);
 await expRefused('a substance check in the snapshot that blocks adoption','ADOPT();','S.adoption.snapshot.check.blocksAdoption=true;',[{code:'substance-check',msg:/blocks adoption/}]);
 await expRefused('an outcome in the snapshot that cannot be classified yet (Incomplete)','ADOPT();','S.adoption.snapshot.outcome.cls="incomplete";',[{code:'outcome',msg:/cannot be classified yet/}]);
 await expRefused('a snapshot for another form edition','ADOPT();','S.adoption.snapshot.edition="SF 328 (Rev. 5/2025)";',[{code:'edition',msg:/Rev\. 5\/2025.*SF 328 \(Rev\. 7\/2026\)/}]);
-await expRefused('an adopted scenario with no snapshot','ADOPT();','delete S.adoption.snapshot;',[{code:'snapshot',msg:/no readable frozen snapshot/}]);
-await expRefused('a snapshot that cannot be read (its state is gone)','ADOPT();','delete S.adoption.snapshot.state;',[{code:'snapshot',msg:/no readable frozen snapshot/}]);
-await expRefused('several conditions together: every reason is listed, not only the first','ADOPT();','delete S.adoption.date;S.adoption.attest.byName="";S.adoption.snapshot.check.complete=false;S.adoption.snapshot.evaluation.items["2"].answer="undetermined";',[{code:'date',msg:/ADP-01/},{code:'attestation',msg:/no name/},{code:'substance-check',msg:/not complete/},{code:'undetermined',msg:/Q2/}]);
+await expRefused('an adopted scenario with no snapshot','ADOPT();','delete S.adoption.snapshot;',[{code:'snapshot',msg:/cannot be read by this release: the adoption holds no frozen snapshot/}]);
+await expRefused('a snapshot that cannot be read (its state is gone)','ADOPT();','delete S.adoption.snapshot.state;',[{code:'snapshot',msg:/cannot be read by this release: snapshot\.state is not a record/}]);
+await expRefused('several conditions together: every reason is listed, not only the first','ADOPT();','delete S.adoption.date;S.adoption.attest.byName="";S.adoption.snapshot.check.complete=false;S.adoption.snapshot.evaluation.items["2"].answer="undetermined";S.adoption.snapshot.diff[1].scenario="undetermined";',[{code:'date',msg:/ADP-01/},{code:'attestation',msg:/no name/},{code:'substance-check',msg:/not complete/},{code:'undetermined',msg:/Q2/}]);
 await ta('T11 export refused: an unknown scenario id',async()=>{ const r=await a10(null,'ADOPT();var rr=exportRefusals(R,"nope");return EXP().then(function(){return exportScenario(R,"nope");}).then(function(x){return {rr:rr,ok:x.ok,r:x.reasons};});'); return (hasE(r.rr,{code:'scenario'})&&r.ok===false&&hasE(r.r,{code:'scenario'}))||r; });
 await ta('T11 export refused: an unusable record is refused, not thrown (null record, null id)',async()=>{ const r=await a10(null,'var o={};try{o.a=exportRefusals({scenarios:[]},"x");o.b=exportRefusals({},undefined);}catch(e){o.err=e.message;}return o;'); return (!r.err&&r.a.length>=1&&r.b.length>=1)||r; });
 await ta('T11 export allowed: an adopted scenario that satisfies every condition has no refusals and exports; exporting changes neither the scenario nor the record (the audit entry is written by the download, not by exportScenario)',async()=>{
@@ -4252,7 +4367,23 @@ const adoptOn=(label,mut,date,okWant,msg)=>ta('T11 adoption date '+date+' agains
 await adoptOn('one day earlier is refused as an input reason that names both dates','','2026-01-14',false,/earlier than the baseline date 2026-01-15/);
 await adoptOn('the same day is accepted (m-3: equal is allowed)','','2026-01-15',true);
 await adoptOn('one day later is accepted','','2026-01-16',true);
-await ta('T11 adoption date earlier than the baseline date: no baseline date at all (blank "as of") accepts any real date not in the future',async()=>{ const r=await a10(ASOF(''),'NO();var inp=Object.assign({},IN,{date:"2020-01-01"});var ad=adoptScenario(R,S.id,inp);return {ok:ad.ok,rf:ad.reasons};'); return r.ok===true||r; });
+/* CHANGED ON PURPOSE (re-check R-9 a, DESIGN.md T4 and 2.7): a blank baseline "as of" date no longer accepts any past adoption date; ADP-06 refuses the adoption, whatever the adoption date. */
+await refused('a blank baseline "as of" date refuses adoption (ADP-06, R-9 a), even for a real past adoption date; the reason is a state reason that names the baseline date',ASOF(''),'NO();','Object.assign({},IN,{date:"2020-01-01"})',[{code:'error',rule:'ADP-06',group:'state',msg:/baseline "as of" date is not entered/}]);
+await refused('a baseline "as of" date of only spaces refuses adoption the same way (ADP-06)',ASOF('   '),'NO();',null,[{rule:'ADP-06'}]);
+await ta('T11 ADP-06 (R-9 a): entering the date lets the same adoption through, and the adoption date is then held against it (2020-01-01 is before 2026-01-15 and is refused by DATA-02, not by ADP-06)',async()=>{
+  const a=await a10(ASOF('2026-01-15'),'NO();var rf=adoptionRefusals(R,S.id,IN);return {rf:rf.map(function(x){return x.rule;})};');
+  const b=await a10(ASOF('2026-01-15'),'NO();var rf=adoptionRefusals(R,S.id,Object.assign({},IN,{date:"2020-01-01"}));return {rf:rf.map(function(x){return x.rule;})};');
+  return (a.rf.length===0&&b.rf.includes('DATA-02')&&!b.rf.includes('ADP-06'))||{a,b}; });
+await ta('T11 DATA-02 (R-9 b) at adoption: a baseline "as of" date after today is refused by DATA-02 on that field and no second reason is given about the adoption date being earlier than it',async()=>{
+  const r=await a10(c=>{ c.baseline.asOf='2999-01-01'; },'NO();var rf=adoptionRefusals(R,S.id,IN);return {rf:rf.map(function(x){return x.rule+"|"+x.msg;})};');
+  const d=r.rf.filter(x=>/^DATA-02\|/.test(x)); return (d.length===1&&/baseline "as of" date 2999-01-01 is after today/.test(d[0])&&!r.rf.some(x=>/earlier than the baseline date/.test(x)))||r; });
+await ta('T11 DATA-02 at adoption: an adopted scenario is held against the baseline date frozen in its readable snapshot, not the live one (an adoption date moved before the snapshot date is flagged even when the live date is earlier; one at or after it is not, even when the live date is later; a blank snapshot date skips the check)',async()=>{
+  const v='return validate(R).filter(function(f){return f.rule==="DATA-02";}).map(function(f){return f.key;});';
+  const a=await a10(ASOF('2026-01-15'),'ADOPT();S.adoption.date="2026-01-14";R.baseline.asOf="2025-01-01";'+v);
+  const b=await a10(ASOF('2026-01-15'),'ADOPT();S.adoption.date="2026-02-01";R.baseline.asOf="2026-12-01";'+v);
+  const c=await a10(ASOF('2026-01-15'),'ADOPT();S.adoption.date="2026-01-15";R.baseline.asOf="2026-12-01";'+v);
+  const d=await a10(ASOF('2026-01-15'),'ADOPT();S.adoption.snapshot.state.asOf="";S.adoption.date="2026-01-14";'+v);
+  return (a.length===1&&/^DATA-02\|adoption:/.test(a[0])&&!b.length&&!c.length&&!d.length)||{a,b,c,d}; });
 await expRefused('the adoption date is earlier than the baseline date frozen in the snapshot (DATA-02, m-3)','ADOPT();','S.adoption.date="2026-01-14";',[{code:'date',msg:/DATA-02: the adoption date 2026-01-14 is earlier than the baseline date 2026-01-15 in the snapshot/}],ASOF('2026-01-15'));
 await ta('T11 export accepts an adoption date equal to the baseline date in the snapshot, and uses the snapshot date, not the live one (a live "as of" moved later after adoption does not refuse)',async()=>{
   const r=await a10(ASOF('2026-01-15'),'ADOPT();S.adoption.date="2026-01-15";R.baseline.asOf="2026-12-01";'+'return EXP().then(function(x){return {ok:x.ok,reasons:x.reasons};});'); return r.ok===true||r; });
@@ -4270,22 +4401,49 @@ for(const q of ['SC-1','SC-2','SC-4','SC-6','SC-8']){
 }
 await expRefused('SC-10 at export: a snapshot whose frozen answers say No while its frozen state shows a side letter is refused (the check is re-read from the snapshot)','ADOPT();','S.adoption.snapshot.state.arrangements=[{id:"arz",party:"Fictional Partner",kind:"Side letter",country:"Freedonia"}];',[{code:'items'}]);
 /* M-1 / m-1: the ten items are re-derived from the snapshot state and a mismatch is refused */
-await expRefused('m-1: a snapshot item answer that the snapshot state does not give (Q4 flipped)','ADOPT();','var x=S.adoption.snapshot.evaluation.items["4"];x.answer=x.answer==="yes"?"no":"yes";',[{code:'items',msg:/Q4 is (yes|no) in the snapshot, but the state in the snapshot gives (yes|no)/}]);
+/* The tamper keeps the diff in step with the item answer: since OD-18 an answer that disagrees with its own diff entry is a schema failure (the snapshot is unreadable), so the re-derivation of m-1 is reached only by a snapshot that is internally consistent. */
+await expRefused('m-1: a snapshot item answer that the snapshot state does not give (Q4 flipped, the diff kept consistent)','ADOPT();','var x=S.adoption.snapshot.evaluation.items["4"];x.answer=x.answer==="yes"?"no":"yes";S.adoption.snapshot.diff[3].scenario=x.answer;',[{code:'items',msg:/Q4 is (yes|no) in the snapshot, but the state in the snapshot gives (yes|no)/}]);
+await expRefused('OD-18: a snapshot item answer that disagrees with its own diff entry is unreadable, and the refusal says so (the schema check, before any re-derivation)','ADOPT();','var x=S.adoption.snapshot.evaluation.items["4"];x.answer=x.answer==="yes"?"no":"yes";',[{code:'snapshot',msg:/cannot be read by this release: snapshot\.diff\[3\] disagrees with the recorded answers/}]);
 await expRefused('m-1: a snapshot whose frozen state is edited (a 60% owner added) while the items are left alone','ADOPT();','S.adoption.snapshot.state.owners.push({id:"ozz",name:"Fictional Added Owner",country:"Ruritania",pctEquity:"60",pctVoting:"60"});',[{code:'items'}]);
-await expRefused('m-1: the reasons in the snapshot differ from the ones its state gives (Q1 reasons emptied)','ADOPT();','S.adoption.snapshot.evaluation.items["1"].reasons=[];',[{code:'items',msg:/Q1: the reasons in the snapshot differ/}]);
+await expRefused('m-1: the reasons in the snapshot differ from the ones its state gives (Q1 reasons emptied)','ADOPT();','S.adoption.snapshot.evaluation.items["1"].reasons=[];',[{code:'items',msg:/Q1: the rule IDs and finding keys behind the answer in the snapshot differ from the ones the state in the snapshot gives/}]);
+/* R-4 (re-check): export compares rule IDs and finding keys, not message text. */
+const R4YES='var k=ITEM_KEYS.filter(function(q){var i=S.adoption.snapshot.evaluation.items[q];return i.answer==="yes"&&i.reasons.length;})[0];var rs=S.adoption.snapshot.evaluation.items[k].reasons;';
+await ta('T11 R-4: a snapshot whose reason messages are reworded (answers, rule IDs and keys unchanged) still exports; a changed rule ID, a changed key or a missing reason refuses, naming the item; a changed answer refuses',async()=>{
+  const ok=await a10(null,'ADOPT();'+R4YES+'rs.forEach(function(r){r.msg="A later release words this reason differently.";});var rr=exportRefusals(R,S.id);return EXP().then(function(x){return {n:rr.length,ok:x.ok,k:k,len:rs.length};});');
+  const id=await a10(null,'ADOPT();'+R4YES+'rs[0].rule=rs[0].rule+"-X";return {rr:exportRefusals(R,S.id).map(function(x){return x.code+"|"+x.msg;})};');
+  const ky=await a10(null,'ADOPT();'+R4YES+'rs[0].key=String(rs[0].key)+"-X";return {rr:exportRefusals(R,S.id).map(function(x){return x.code+"|"+x.msg;})};');
+  const mi=await a10(null,'ADOPT();'+R4YES+'rs.pop();return {rr:exportRefusals(R,S.id).map(function(x){return x.code+"|"+x.msg;})};');
+  return (ok.n===0&&ok.ok===true&&ok.len>=1&&id.rr.some(x=>/^items\|.*rule IDs and finding keys/.test(x))&&ky.rr.some(x=>/^items\|.*rule IDs and finding keys/.test(x))&&mi.rr.some(x=>/^items\|.*rule IDs and finding keys/.test(x)))||{ok,id,ky,mi}; });
 await ta('T11 m-1: an untampered adopted snapshot passes the items check and exports',async()=>{ const r=await a10(null,'ADOPT();var rr=exportRefusals(R,S.id);return {rr:rr.map(function(x){return x.code;})};'); return r.rr.length===0||r; });
 /* export mapping through the exported file */
 const EXPX=async(mut,tail)=>{ const r=await a10(mut,'ADOPT();'+(tail||'')+'return EXP().then(function(x){return {ok:x.ok,reasons:x.reasons,text:x.text};});'); return r.ok?{ok:true,p:JSON.parse(r.text).payload}:{ok:false,r}; };
 const NO_RIGHTS=c=>{ c.baseline.rights=[]; };
 const DIR_APPT=extra=>c=>{ NO_RIGHTS(c); addPer(c,Object.assign({id:'pd9',name:'Dee Director',citizenship:'US',residesUS:'Yes',roles:R('director'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'},extra||{})); };
 await ta('T11 export, appointment-only Q4: a director appointed by a foreign person with no election right recorded gets a control row naming the appointer, the appointer\'s country and the appointed member; Q4 is Yes through Q4-D7',async()=>{
-  const x=await EXPX(DIR_APPT()); if(!x.ok) return x.r; const sf=x.p.sf328Record, row=sf.controls.find(c=>/Appointed a member of the governing body/.test(c.authority));
-  return (sf.answers['4']==='yes'&&x.p.evaluation.reasons['4'].some(r=>r.rule==='Q4-D7')&&row&&row.person==='Alpine Fictional Holdings'&&row.citizenship==='Ruritania'&&/Dee Director/.test(row.authority)&&row.basis==='Other')||{row,a4:sf.answers['4'],c:sf.controls}; });
+  const x=await EXPX(DIR_APPT()); if(!x.ok) return x.r; const sf=x.p.sf328Record, row=sf.controls.find(c=>/Holds the power to appoint or remove this person/.test(c.authority));
+  /* CHANGED ON PURPOSE (re-check OD-16, R-10, DESIGN.md 10.3): the row's authority no longer reads "Appointed a member of the governing body" (a past act); it names the position and states present power. */
+  return (sf.answers['4']==='yes'&&x.p.evaluation.reasons['4'].some(r=>r.rule==='Q4-D7')&&row&&row.person==='Alpine Fictional Holdings'&&row.citizenship==='Ruritania'&&row.authority==='Holds the power to appoint or remove this person (director or governing-body member): Dee Director'&&row.basis==='Other'&&!sf.controls.some(c=>/^Appointed a member/.test(c.authority)))||{row,a4:sf.answers['4'],c:sf.controls}; });
 await ta('T11 export, appointment-only Q4: a foreign right to elect or appoint directors that is recorded supplies the control row, so no second "Appointed a member" row is written',async()=>{
   const x=await EXPX(c=>{ DIR_APPT()(c); addR(c,{kind:'Elect or appoint directors',holder:'Alpine Fictional Holdings',country:'Ruritania',seats:'1',basis:'Governance documents'}); }); if(!x.ok) return x.r; const sf=x.p.sf328Record;
-  return (sf.answers['4']==='yes'&&!sf.controls.some(c=>/Appointed a member of the governing body/.test(c.authority))&&sf.controls.length>=1)||sf.controls; });
-await ta('T11 export, appointment-only Q4: an officer appointed by a foreign person gets no control row (only governing-body members do)',async()=>{
-  const x=await EXPX(c=>{ NO_RIGHTS(c); addPer(c,{id:'po9',name:'Oli Officer',citizenship:'US',residesUS:'Yes',roles:R('officer'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); }); if(!x.ok) return x.r; return !x.p.sf328Record.controls.some(c=>/Appointed a member/.test(c.authority))||x.p.sf328Record.controls; });
+  return (sf.answers['4']==='yes'&&!sf.controls.some(c=>/Holds the power to appoint or remove this person/.test(c.authority))&&sf.controls.length>=1)||sf.controls; });
+/* CHANGED ON PURPOSE (re-check OD-16, DESIGN.md 10.3 and T11): an officer appointed by a foreign person now gets exactly one control row with the appointer's country, and the authority text names the position (it used to get none). */
+await ta('T11 export (OD-16): an officer appointed by a foreign person gets one control row (person, appointedByCountry as citizenship, "Holds the power to appoint or remove this person (officer or executive): name, title"); Q4 is Yes through Q4-D7',async()=>{
+  const x=await EXPX(c=>{ NO_RIGHTS(c); addPer(c,{id:'po9',name:'Oli Officer',title:'Vice President',citizenship:'US',residesUS:'Yes',roles:R('officer'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); }); if(!x.ok) return x.r;
+  const rows=x.p.sf328Record.controls.filter(c=>/Holds the power to appoint or remove this person/.test(c.authority)); const r=rows[0];
+  return (x.p.sf328Record.answers['4']==='yes'&&rows.length===1&&r.person==='Alpine Fictional Holdings'&&r.citizenship==='Ruritania'&&r.authority==='Holds the power to appoint or remove this person (officer or executive): Oli Officer, Vice President'&&r.basis==='Other'&&r.consent===''&&r.consentForeign===false)||{rows,a4:x.p.sf328Record.answers['4']}; });
+await ta('T11 export (OD-16): each other management role (committee member, manager, SMO, FSO, ITPSO, other KMP) gets one control row whose authority names that position; an observer only gets none and exports Q4 No',async()=>{
+  const lab={committee:'committee member',manager:'manager',smo:'senior management official',fso:'FSO',itpso:'ITPSO',otherKmp:'other key management personnel'}; const bad=[];
+  for(const k of Object.keys(lab)){ const x=await EXPX(c=>{ NO_RIGHTS(c); c.baseline.people=[{id:'pk1',name:'Pat Example',citizenship:'US',residesUS:'Yes',roles:{smo:true}},{id:'pk2',name:'Quinn Sample',citizenship:'US',residesUS:'Yes',roles:{fso:true,itpso:true}}]; addPer(c,{id:'pk9',name:'Kay Person',citizenship:'US',residesUS:'Yes',roles:R(k),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); });
+    if(!x.ok){ bad.push([k,'refused']); continue; } const rows=x.p.sf328Record.controls.filter(c=>/Holds the power to appoint or remove this person/.test(c.authority)); if(!(rows.length===1&&rows[0].authority.includes('('+lab[k]+')')&&rows[0].citizenship==='Ruritania')) bad.push([k,rows]); }
+  const o=await EXPX(c=>{ NO_RIGHTS(c); addPer(c,{id:'po8',name:'Obie Observer',citizenship:'US',residesUS:'Yes',roles:R('observer'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); c.baseline.people[0].foreignRole=''; }); 
+  return (!bad.length&&(!o.ok||(o.p.sf328Record.answers['4']==='no'&&!o.p.sf328Record.controls.some(c=>/Holds the power to appoint or remove/.test(c.authority)))))||{bad,o:o.ok?o.p.sf328Record.controls:o.r}; });
+await ta('T11 export (OD-16): no appointment row is added when a matching foreign right is recorded (Q4-01 does not fire), so the officer is not listed twice',async()=>{
+  const x=await EXPX(c=>{ NO_RIGHTS(c); addR(c,{kind:'Appoint or remove officers or managers',holder:'Alpine Fictional Holdings',country:'Ruritania',basis:'Governance documents'}); addPer(c,{id:'po7',name:'Oli Officer',citizenship:'US',residesUS:'Yes',roles:R('officer'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); }); if(!x.ok) return x.r;
+  return !x.p.sf328Record.controls.some(c=>/Holds the power to appoint or remove this person/.test(c.authority))||x.p.sf328Record.controls; });
+if(REF_HTM) await ta('T11 cross-tool (OD-16): for an officer exported with one control row and for a director, the SF 328 tool\'s normalizeRecord() accepts the file and its validate() raises none of Q4-01 to Q4-05',async()=>{
+  const out=[]; for(const k of ['officer','director','manager']){ const r=await a10(c=>{ NO_RIGHTS(c); addPer(c,{id:'pc1',name:'Cy Person',citizenship:'US',residesUS:'Yes',roles:R(k),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); },'ADOPT();return EXP().then(function(x){return {ok:x.ok,text:x.text,reasons:x.reasons};});'); if(!r.ok){ out.push([k,'refused',r.reasons]); continue; }
+    REFW.__rec=JSON.stringify(JSON.parse(r.text).payload.sf328Record); const f=JSON.parse(REFW.eval('(function(){var r=normalizeRecord(JSON.parse(window.__rec));return JSON.stringify(validate(r).map(function(f){return f.rule||f.id;}));})()')); const hit=f.filter(x=>/^Q4-0[1-5]$/.test(x)); if(hit.length) out.push([k,hit]); }
+  return !out.length||out; });
 await ta('T11 export: a reporting-line row takes its country from reportsToCountry, and a blank reportsToCountry exports a blank country (never a guess from the owners)',async()=>{
   const m=(party,ctry)=>Y(c=>{ NO_RIGHTS(c); c.baseline.people[0].reportsToForeign=true; c.baseline.people[0].reportsToParty=party; c.baseline.people[0].reportsToCountry=ctry; },'SC-6');
   const a=await EXPX(m('Gamma Fictional Group','Freedonia')), b=await EXPX(m('Gamma Fictional Group','')); if(!a.ok||!b.ok) return [a.r,b.r];
@@ -4507,8 +4665,8 @@ await ta('T14 walk-through 2: + New entity opens the profile; every profile fiel
   WS.byId('btnNew').click(); await waitFor(()=>WS.E('CUR')&&WSD.getElementById('f-entity-legalName'),'the new entity view'); wkId=WS.E('CUR.id');
   WS.typeIn('f-entity-legalName','Walkthrough Test Systems LLC'); WS.typeIn('f-entity-operatingName','Walkthrough Test'); WS.typeIn('f-entity-address','1 Sample Road, Testville'); WS.typeIn('f-entity-cage','1ABC2');
   WS.typeIn('f-entity-natureOfBusiness','Fictional testing services'); WS.typeIn('f-entity-fyEnd','December 31'); WS.typeIn('f-entity-orgType','Corporation'); WS.typeIn('f-entity-publiclyTraded','No'); WS.typeIn('f-entity-clearance','cleared');
-  setCheck(WS,'f-entity-highestCleared',true); setCheck(WS,'f-entity-isSubcontractor',false); WS.typeIn('f-entity-lastSf328Date','2025-06-30');
-  const e=WS.J('CUR.entity'); return (e.legalName==='Walkthrough Test Systems LLC'&&e.cage==='1ABC2'&&e.orgType==='Corporation'&&e.clearance==='cleared'&&e.highestCleared===true&&e.lastSf328Date==='2025-06-30'&&!rulesInPanel(WS).includes('ENT-02'))||e; });
+  setCheck(WS,'f-entity-highestCleared',true); setCheck(WS,'f-entity-isSubcontractor',false); WS.typeIn('f-entity-lastSf328Date','2025-06-30'); WS.typeIn('baselineAsOf','2026-01-15');   /* batch 3 (R-9 a, ADP-06): adoption needs the baseline date, so the walk-through enters it through its own control */
+  const e=WS.J('CUR.entity'); return (WS.E('CUR.baseline.asOf')==='2026-01-15'&&e.legalName==='Walkthrough Test Systems LLC'&&e.cage==='1ABC2'&&e.orgType==='Corporation'&&e.clearance==='cleared'&&e.highestCleared===true&&e.lastSf328Date==='2025-06-30'&&!rulesInPanel(WS).includes('ENT-02'))||e; });
 await ta('T14 walk-through 3: L1 owners and L5 parents and affiliates are filled and each area is confirmed',async()=>{
   WS.byId('step-L1').click();
   wkRows.o1=wkRow(WS,'L1','owners',0,{name:'Alpine Fictional Holdings',country:'Ruritania',pctEquity:'40',pctVoting:'20%'});
@@ -4595,6 +4753,7 @@ await ta('T14 the walk-through ends with zero recorded network calls and zero un
 
 /* ═══════════════ T13 (build review): the frozen snapshot is normalized on read and on backup import ═══════════════ */
 H('T13 (build review). Snapshot normalization: hostile values are dropped or refused with a named reason, never rendered');
+const sameDeep=(a,b)=>require('util').isDeepStrictEqual(a,b);
 const SNP=await openPage(newIdb());
 const SNAP_PRE=S11PRE+'var a=adoptScenario(R,S.id,IN);var G=function(){return JSON.parse(JSON.stringify(S.adoption.snapshot));};';
 const snapTry=async(label,edit,expectReason)=>ta('T13 normalizeSnapshot refuses '+label+' with a named reason',async()=>{
@@ -4621,16 +4780,17 @@ await ta('T13 normalizeSnapshot drops extra keys, replaces the outcome label, de
     +'return {ok:n.ok,reason:n.reason||null,extra:s&&("extraKey" in s),own:s&&Object.prototype.hasOwnProperty.call(s,"__proto__"),label:s&&s.outcome.label,def:s&&s.outcome.definition,neg:s&&s.outcome.negatedLine,oextra:s&&("extra" in s.outcome),iextra:s&&("extra" in s.evaluation.items["1"]),poll:({}).polluted===true,want:OUTCOME_CLASSES[s?s.outcome.cls:"negated"]};');
   if(r.ok===false) return (r.reason&&r.poll===false)||r;   /* a snapshot refused whole for the crafted key is also acceptable: nothing reaches the DOM */
   return (r.extra===false&&r.own===false&&r.label===r.want.label&&r.def===r.want.definition&&r.neg===NEG_LINE_DESIGN&&r.oextra===false&&r.iextra===false&&r.poll===false)||r; });
-await ta('T13 on read: a record whose stored snapshot fails normalization comes back with adoption.snapshot null and snapshotRefused naming the reason; the scenario is still adopted, and export refuses with "It was refused:" and that reason',async()=>{
-  const r=await pgx(SNP,SNAP_PRE+'var g=G();g.factors.baseline[0].n="<img src=x onerror=alert(1)>";var raw=JSON.parse(JSON.stringify(R));raw.scenarios[0].adoption.snapshot=g;var N=normalizeRecord(raw);var s=N.scenarios[0];var ex=exportRefusals(N,s.id);'
-    +'var good=normalizeRecord(JSON.parse(JSON.stringify(R)));return {adopted:a.ok,snap:s.adoption.snapshot,why:s.adoption.snapshotRefused,status:s.status,ex:ex,goodSnap:!!good.scenarios[0].adoption.snapshot,goodWhy:good.scenarios[0].adoption.snapshotRefused===undefined};');
+/* CHANGED ON PURPOSE (OD-18, DESIGN.md 2.7 and 14, T13 and T15): the stored snapshot is kept exactly as read. It is no longer set to null with a "snapshotRefused" note on read; the check is made on a copy (snapshotCheck), and the refusal reads "cannot be read by this release: <reason>". */
+await ta('T13 on read (OD-18): a record whose stored snapshot fails the check keeps adoption.snapshot exactly as stored (deep-equal, no snapshotRefused property); snapshotCheck names the reason; the scenario is still adopted; export refuses with "cannot be read by this release: " and that reason; a good snapshot is still readable',async()=>{
+  const r=await pgx(SNP,SNAP_PRE+'var g=G();g.factors.baseline[0].n="<img src=x onerror=alert(1)>";var raw=JSON.parse(JSON.stringify(R));raw.scenarios[0].adoption.snapshot=g;var N=normalizeRecord(raw);var s=N.scenarios[0];var ex=exportRefusals(N,s.id);var ck=snapshotCheck(s);'
+    +'var good=normalizeRecord(JSON.parse(JSON.stringify(R)));var gc=snapshotCheck(good.scenarios[0]);return {adopted:a.ok,orig:g,snap:s.adoption.snapshot,keys:Object.keys(s.adoption),ckOk:ck.ok,reason:ck.reason,status:s.status,ex:ex,goodOk:gc.ok};');
   const snapEx=r.ex.find(x=>x.code==='snapshot');
-  return (r.adopted&&r.snap===null&&typeof r.why==='string'&&r.why.length>3&&r.status==='adopted'&&snapEx&&/The adoption has no readable frozen snapshot\. It was refused: /.test(snapEx.msg)&&snapEx.msg.includes(r.why)&&r.goodSnap&&r.goodWhy)||r; });
-await ta('T13 a hostile snapshot never reaches the page as markup: after the record is read, rendering the scenario list, result and compare views for the adopted scenario shows no injected element and the hostile text appears nowhere',async()=>{
+  return (r.adopted&&sameDeep(r.snap,r.orig)&&!r.keys.includes('snapshotRefused')&&r.ckOk===false&&typeof r.reason==='string'&&r.reason.length>3&&r.status==='adopted'&&snapEx&&snapEx.msg==='The frozen snapshot of this adoption cannot be read by this release: '+r.reason+'.'&&r.goodOk===true)||r; });
+await ta('T13 a hostile snapshot never reaches the page as markup (OD-18): the record keeps the stored value, yet rendering the scenario list, result and compare views for the adopted scenario shows no injected element and the hostile text appears nowhere',async()=>{
   const rec=await pgx(SNP,SNAP_PRE+'var g=G();g.factors.baseline[0].n="<img id=snapx src=x onerror=alert(1)>";g.evaluation.items["1"].answer="<img id=snapy src=x>";g.state.entity.legalName="<img id=snapz src=x>";var raw=JSON.parse(JSON.stringify(R));raw.id="t13-hostile-snap";raw.scenarios[0].adoption.snapshot=g;return raw;');
   const U=await openScnPage(newIdb(),rec); U.byId('navScenarios').click(); U.D.querySelector('#scnList [data-act="sopen"]').click(); await waitFor(()=>U.D.getElementById('scnTabResult'),'the scenario page'); U.byId('scnTabResult').click(); await sleep(30);
-  U.byId('scnBack').click(); await sleep(20); const html=U.D.body.innerHTML; const ctx=/snap[xyz]/.test(html); const inj=['snapx','snapy','snapz'].filter(i=>U.D.getElementById(i)); const sn=U.E('CUR.scenarios[0].adoption.snapshot');
-  U.close(); return (inj.length===0&&sn===null&&!/snap[xyz]/.test(html)&&NET_CALLS.length===0)||{inj,sn,ctx}; });
+  U.byId('scnBack').click(); await sleep(20); U.byId('navCompare').click(); await sleep(20); const html=U.D.body.innerHTML; const ctx=/snap[xyz]/.test(html); const inj=['snapx','snapy','snapz'].filter(i=>U.D.getElementById(i)); const sn=U.J('CUR.scenarios[0].adoption.snapshot');
+  U.close(); return (inj.length===0&&sameDeep(sn,rec.scenarios[0].adoption.snapshot)&&!ctx&&NET_CALLS.length===0)||{inj,ctx}; });
 const bkWith=async(edit)=>{ const pre=await pgx(SNP,SNAP_PRE+'var g=G();'+edit+'R.id="t13-bk-a";var raw=JSON.parse(JSON.stringify(R));raw.scenarios[0].adoption.snapshot=g;return raw;'); return pre; };
 const backupOf=async(recs)=>{ const P=await openPage(newIdb()); const t=await P.E('makeBackup('+JSON.stringify(recs)+'.map(function(r){return JSON.parse(JSON.stringify(r));}))'); return {P,t}; };
 await ta('T13 backup import: a backup whose record holds a crafted snapshot (markup in a factor number) is refused whole, even with a valid hash and count; nothing is stored, the message names the record and the reason, and no good record beside it is imported',async()=>{
@@ -4671,6 +4831,289 @@ await ta('baselineAsOf through a real event: editing the baseline date marks a c
   const U=await openScnPage(newIdb(),rec); const before=U.J('(function(){var c=substanceCheck(CUR,CUR.scenarios[0]);return {complete:c.complete,stale:c.stale,codes:c.adoptionReasons.map(function(x){return x.code;})};})()');
   U.typeIn('baselineAsOf','2026-01-20'); const after=U.J('(function(){var c=substanceCheck(CUR,CUR.scenarios[0]);return {complete:c.complete,codes:c.adoptionReasons.map(function(x){return x.code;}),stale:c.stale};})()');
   U.close(); return (before.complete===true&&!before.codes.includes('incomplete')&&after.complete===false&&after.codes.includes('incomplete')&&after.stale===true&&before.stale===false)||{before,after}; });
+
+/* ═══════════════ Re-check batch 3 (2026-12-13): OD-16, OD-17, OD-18, R-2 to R-6, R-9, R-10, T15 ═══════════════
+   Everything below reads DESIGN.md section 14 (T3 to T15) and docs/reviews/BUILD_REVIEW_2026-12-13_RECHECK.md. The cases that were already
+   in the suite and changed on purpose are marked "CHANGED ON PURPOSE" where they stand. */
+const a10a=a10;
+const U_TXT=(reason)=>'The frozen snapshot of this adoption cannot be read by this release: '+reason+'.';
+const mixCase=v=>v.split('').map((ch,i)=>i%2?ch.toLowerCase():ch.toUpperCase()).join('');
+
+/* ─────────── T5 / T4. R-2: a placeholder country reads exactly as a blank (DESIGN.md 2.4, 3.2) ─────────── */
+H('T5. Re-check R-2: a placeholder country or citizenship reads exactly as a blank');
+const PH_BASE=['Unknown','TBD','n/a','NA','N/A','None','Various','Multiple','Other','Foreign','?','-'];
+const PH_ALL=[...new Set(PH_BASE.flatMap(v=>[v,v.toUpperCase(),v.toLowerCase(),mixCase(v),' '+v+' ','\t'+v.toUpperCase()+'  ']))];
+const q1sig=e=>JSON.stringify([e.answer,e.causes.map(x=>x.kind).sort(),e.reasons.map(x=>x.rule).sort()]);
+t('T5 R-2: every placeholder of 2.4, in upper, lower and mixed case and with spaces around it, gives the same Q1 result as a blank country (Undetermined, with a cause) beside a Ruritania owner at 3% (the P13 fixture)',()=>{
+  const f=v=>q1e(c=>{ addO(c,{country:v,pctEquity:'3'}); addO(c,{country:'Ruritania',pctEquity:'3'}); }); const blank=f(''); const bad=PH_ALL.filter(v=>q1sig(f(v))!==q1sig(blank));
+  return (blank.answer==='undetermined'&&blank.causes.length>0&&!bad.length&&PH_ALL.length>=50)||{bad:bad.slice(0,6),blank:q1sig(blank),n:PH_ALL.length}; });
+t('T5 R-2: the same placeholders as an owner\'s controller country (a foreign-controlled owner with no usable controller country) give the same Q1 result as a blank controller country',()=>{
+  const f=v=>q1e(c=>{ addO(c,{country:'United States',foreignControlled:true,controllerCountry:v,pctEquity:'4'}); addO(c,{country:'Ruritania',pctEquity:'1'}); }); const blank=f('');
+  const bad=PH_ALL.filter(v=>q1sig(f(v))!==q1sig(blank)); return (blank.answer==='undetermined'&&!bad.length)||{bad:bad.slice(0,6),blank:q1sig(blank)}; });
+t('T5 R-2: the P13 fixture with "Unknown" in place of the blank gives Q1 Undetermined (with a cause) and the findings Q1-05 and DATA-07 (and no Q1 No)',()=>{
+  const mut=bm(c=>{ addO(c,{country:'Unknown',pctEquity:'3'}); addO(c,{country:'Ruritania',pctEquity:'3'}); }); const e=q1e(c=>{ addO(c,{country:'Unknown',pctEquity:'3'}); addO(c,{country:'Ruritania',pctEquity:'3'}); }); const f=fired(fx(mut));
+  return (e.answer==='undetermined'&&e.causes.length>0&&f.includes('Q1-05')&&f.includes('DATA-07'))||{a:e.answer,f}; });
+t('T5 R-2: two owners with "Unknown" at 3% each form no same-country group: Q1-D2 does not fire and Q1 is Undetermined (the control: two Ruritania owners at 3% each give Yes through Q1-D2)',()=>{
+  const e=q1e(c=>{ addO(c,{country:'Unknown',pctEquity:'3'}); addO(c,{country:'unknown',pctEquity:'3'}); }); const ctl=q1e(c=>{ addO(c,{country:'Ruritania',pctEquity:'3'}); addO(c,{country:'Ruritania',pctEquity:'3'}); });
+  const f=findings(fx(bm(c=>{ addO(c,{country:'Unknown',pctEquity:'3'}); addO(c,{country:'unknown',pctEquity:'3'}); }))).map(x=>x.rule);
+  return (e.answer==='undetermined'&&!f.includes('Q1-D2')&&ctl.answer==='yes'&&rulesOf(ctl).includes('Q1-D2'))||{a:e.answer,f,ctl:ctl.answer}; });
+t('T5 R-2: a director with citizenship "Foreign" gives Q3 Undetermined (never Yes) and DATA-05, as a blank citizenship does; "Ruritania" gives Yes (the control)',()=>{
+  const g=v=>ev4(c=>{ addPer(c,{citizenship:v,roles:R('director')}); }); const a=g('Foreign'), b=g(''), ctl=g('Ruritania'); const f=fired(fx(bmp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:'Foreign',roles:R('director')}); })));
+  return (a.a['3']==='undetermined'&&b.a['3']==='undetermined'&&ctl.a['3']==='yes'&&f.includes('DATA-05')&&f.includes('DATA-07'))||{a:a.a['3'],b:b.a['3'],ctl:ctl.a['3'],f}; });
+t('T5 R-2: a parent with country "TBD" gives Q1 and Q4 Undetermined, not Yes (the control: a Ruritania parent gives Yes for both)',()=>{
+  const g=v=>ev4(c=>{ addP(c,{country:v,pctOfEntity:'60'}); }); const a=g('TBD'), b=g('Ruritania'); return (a.a['1']==='undetermined'&&a.a['4']==='undetermined'&&b.a['1']==='yes'&&b.a['4']==='yes')||{a:[a.a['1'],a.a['4']],b:[b.a['1'],b.a['4']]}; });
+t('T5 R-2: "Ruritania" and "Ruritania (TBD)" are not placeholders (a value is matched whole), nor are real names that begin with a placeholder word; placeholders normalize to an empty country',()=>{
+  const real=['Ruritania','Ruritania (TBD)','Freedonia','Namibia','Unknownia','Otherland','Nonexistent Republic','United States of Various'], isP=v=>PR.E('isPlaceholder('+JSON.stringify(v)+')'), nc=v=>PR.E('normCountry('+JSON.stringify(v)+')');
+  const a=g=>ev4(c=>{ addP(c,{country:g,pctOfEntity:'60'}); }).a['1'];
+  return (real.every(v=>isP(v)===false&&nc(v)!=='')&&PH_ALL.every(v=>isP(v)===true&&nc(v)==='')&&PR.E('isPlaceholder("")')===false&&a('Ruritania (TBD)')==='yes')||{real:real.filter(v=>isP(v)),ph:PH_ALL.filter(v=>!isP(v)).slice(0,5)}; });
+t('T5 R-2: a placeholder is never U.S.: a foreign-only row with "Unknown" is still a foreign row (it is blank, not U.S.), so DATA-04 (a U.S. country in a foreign-only table) does not fire on it',()=>{
+  const f=fired(fx(c=>{ c.baseline.rights[0].country='Unknown'; c.baseline.debts[0].country='N/A'; })); return !f.includes('DATA-04')||f; });
+t('T5 R-2: the stored text is never rewritten: after a record is normalized and validated, the placeholder is still the text that was entered',()=>PR.E('(function(){var r=normalizeRecord({baseline:{owners:[{id:"x",country:" Unknown "}]}});validate(r);return r.baseline.owners[0].country;})()')===' Unknown '||'rewritten');
+t('T4 R-2: no placeholder lets Negated through: an owner at 3% with "Unknown" that the scenario leaves beside a 10% fund the scenario cuts to 3% is not Q1 No (Undetermined), so the outcome cannot be Negated on it',()=>{
+  const e=q1e(c=>{ addO(c,{country:'Unknown',pctEquity:'3'}); addO(c,{country:'Ruritania',pctEquity:'3'}); }); return e.answer!=='no'||e.answer; });
+
+/* ─────────── T5 engine and T7 tier for OD-16 (each position through the evaluation) ─────────── */
+H('T5. Re-check OD-16: a foreign person who can appoint or remove a management position makes Q4 Yes, each position alone');
+const OD16_ROLES=[['director','a director'],['committee','a committee member'],['officer','an officer'],['manager','a manager'],['smo','an SMO'],['fso','an FSO'],['itpso','an ITPSO'],['otherKmp','other key management personnel']];
+OD16_ROLES.forEach(([k,lab])=>{
+  t('T5 OD-16: '+lab+' appointed by a foreign person, alone (every area confirmed), gives Q4 Yes through Q4-D7 and no other Q4 reason; the same person not appointed gives Q4 No',()=>{
+    const y=ev4(c=>{ addPer(c,{roles:R(k),appointedByForeign:true}); }), n=ev4(c=>{ addPer(c,{roles:R(k),appointedByForeign:false}); }); return (y.a['4']==='yes'&&JSON.stringify(rulesOf(y.items['4']))==='["Q4-D7"]'&&n.a['4']==='no')||{y:y.a['4'],r:rulesOf(y.items['4']),n:n.a['4']}; });
+  t('T7 OD-16: '+lab+' appointed by a foreign person, with nothing else foreign, gives the tier '+(k==='director'?'REP (step 3)':'CTRL (step 5, T1 to T4)')+' and never T0',()=>{
+    const x=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addPer(c,{citizenship:'US',residesUS:'Yes',roles:{[k]:true},appointedByForeign:true}); }));
+    return (k==='director'?(x.tier.step===3&&x.facts.rep===true):(x.tier.step===5&&x.tier.lowN===1&&x.tier.highN===4&&x.facts.ctrl===true&&x.facts.rep===false))&&x.a['4']==='yes'||x; }); });
+t('T5 OD-16: an observer only, appointed by a foreign person, leaves Q4 No and the tier step 1 (T0); the reason for the difference is that an observer is not a management position (OD-4)',()=>{ const e=ev4(c=>{ addPer(c,{roles:R('observer'),appointedByForeign:true}); }); const x=tv(BARE(c=>{ addPer(c,{citizenship:'US',residesUS:'Yes',roles:{observer:true},appointedByForeign:true}); })); return (e.a['4']==='no'&&x.tier.step===1)||{a:e.a['4'],s:x.tier.step}; });
+await ta('T5 OD-16: the outcome cannot be Negated while the appointment is recorded: an officer appointed by a foreign person keeps Q4 Yes in the scenario state, so the item set is not all No (the M-2 residual P4b)',async()=>{
+  const r=await a10a(c=>{ NEG_MUT(c); addPer(c,{id:'pof',name:'Oli Officer',citizenship:'US',residesUS:'Yes',roles:R('officer'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); },NEG_PRE+'NO();var res=scenarioResult(R,S);return {cls:res.outcome.cls,a4:res.evaluation.evaluation.items["4"].answer};');
+  return (r.cls!=='negated'&&r.a4==='yes')||r; });
+
+/* ─────────── T6. OD-17 (R-8): an observer's tie to a foreign person contradicts an SC-3 No, through the outcome and adoption ─────────── */
+H('T6. Re-check OD-17: the SC-3 record test blocks Negated and adoption (each of the four ties; R-8 probe)');
+const NEG_OBS=(o)=>c=>{ NEG_MUT(c); addPer(c,Object.assign({id:'pobs9',name:'Obie Observer',citizenship:'US',residesUS:'Yes',roles:R('observer')},o||{})); };
+const NEG_OUT='NO();var res=scenarioResult(R,S);var rf=adoptionRefusals(R,S.id,IN);var sc=substanceCheck(R,S);var ad=adoptScenario(R,S.id,IN);return {cls:res.outcome.cls,rf:rf.map(function(x){return x.rule+"|"+x.code+"|"+x.group;}),bn:sc.blocksNegated,contra:sc.contradicted,adopted:ad.ok,status:S.status};';
+await ta('T6 OD-17 control: with no observer (and with an observer who has none of the four ties) and every SC answered No, the scenario that removes the foreign owner is Negated, nothing is contradicted, and it adopts',async()=>{
+  const a=await a10a(NEG_MUT,NEG_PRE+NEG_OUT), b=await a10a(NEG_OBS(),NEG_PRE+NEG_OUT), c=await a10a(NEG_OBS({citizenship:'Ruritania'}),NEG_PRE+NEG_OUT);
+  return [a,b,c].every(r=>r.cls==='negated'&&r.bn===false&&!r.contra.length&&!r.rf.length&&r.adopted===true&&r.status==='adopted')||{a,b,c}; });
+const OD17_TIES=[['foreignRole','a position with a foreign person',{foreignRole:'Adviser to a foreign fund'}],['foreignRoleParty','a named foreign person it represents',{foreignRoleParty:'Gamma Fund'}],['appointedByForeign','a foreign person who can appoint or remove the observer',{appointedByForeign:true}],['reportsToForeign','a reporting line to a foreign person',{reportsToForeign:true,reportsToParty:'Gamma Fund',reportsToCountry:'Ruritania'}]];
+for(const [k,lab,o] of OD17_TIES){
+  await ta('T6 OD-17: an observer with '+lab+' ('+k+') and SC-3 answered No is not Negated, SC-3 is contradicted and blocks Negated, SC-10 raises an Error and adoption is refused and does not happen',async()=>{
+    const r=await a10a(NEG_OBS(o),NEG_PRE+NEG_OUT);
+    return (r.cls!=='negated'&&r.bn===true&&r.contra.includes('SC-3')&&r.rf.includes('SC-10|error|state')&&r.rf.some(x=>/^[^|]*\|substance-check\|state$/.test(x))&&r.adopted===false&&r.status==='draft')||r; });
+  await ta('T6 OD-17: the same observer ('+k+') with SC-3 answered Yes is not contradicted (the Yes stands) and still blocks Negated: SC-3 is not in the contradicted list, SC-10 does not fire for SC-3, and the class is not Negated',async()=>{
+    const r=await a10a(Object.assign(NEG_OBS(o),{scYes:['SC-3']}),NEG_PRE+NEG_OUT);
+    return (r.cls!=='negated'&&r.bn===true&&!r.contra.includes('SC-3')&&!r.contra.includes('SC-3'))||r; }); }
+await ta('T6 OD-17 (R-8 probe): a Ruritanian observer for a fund (foreignRole "Observer for the Ruritania fund") whose holding the scenario removes, with every other SC No, is not Negated, raises SC-10 and refuses adoption',async()=>{
+  const r=await a10a(NEG_OBS({citizenship:'Ruritania',foreignRole:'Observer for the Ruritania fund',foreignRoleParty:'Ruritania Fund'}),NEG_PRE+NEG_OUT); return (r.cls!=='negated'&&r.contra.length===1&&r.contra[0]==='SC-3'&&r.rf.includes('SC-10|error|state')&&r.adopted===false)||r; });
+await ta('T6 OD-17: a scenario that removes the tied observer, and a record with none of the four ties, let the SC-3 No stand (Negated, adoptable); so does a non-U.S. citizen observer with no tie, and an L2 observer right alone (DQ-9)',async()=>{
+  const rem=await a10a(NEG_OBS({foreignRole:'Adviser to a foreign fund'}),NEG_PRE+'scenarioAddOp(R,S.id,{op:"remove",list:"people",rowId:"pobs9",note:"A fictional observer stepped down"});'+NEG_OUT);
+  const cit=await a10a(NEG_OBS({citizenship:'Ruritania'}),NEG_PRE+NEG_OUT);
+  const rt=await a10a(c=>{ NEG_OBS()(c); addR(c,OBS); },NEG_PRE+NEG_OUT);
+  return ([rem,cit].every(r=>r.cls==='negated'&&r.contra.length===0&&r.adopted===true)&&rt.contra.length===0&&rt.rf.every(x=>!/^SC-10\|/.test(x)))||{rem,cit,rt}; });
+await ta('T6 OD-17: with SC-3 answered Yes, SC-03 still needs an L2 observer right and Q4 or Q9 Yes (6.1): a tied observer and no observer right leaves the Yes unreflected and blocks adoption',async()=>{
+  const r=await a10a(Object.assign(NEG_OBS({foreignRoleParty:'Gamma Fund'}),{scYes:['SC-3']}),NEG_PRE+NEG_OUT); return (r.adopted===false&&r.rf.some(x=>/^SC-03\|error/.test(x)))||r; });
+
+/* ─────────── T4 / T5. R-6 and R-10: the labels and hints, as in 2.3 ─────────── */
+H('T4. Re-check R-6 and R-10: the field labels and hints read as in DESIGN.md 2.3');
+const F23={
+  pctOnExercise:{list:'owners',l:'% held in total after exercise',h:'The total percentage this holder would hold once the right is exercised, counting what it holds now. Not the increase: a holder at 3% with a right to 3% more enters 6.'},
+  appointedByForeign:{list:'people',l:'A foreign person can appoint or remove this person now',h:'Tick when a foreign person, or an entity a foreign person controls, holds the power to appoint or remove this person today, whether or not it has used that power. Leave it clear when the person was appointed by a foreign person that no longer holds that power.'},
+  appointedBy:{list:'people',l:'Name of the person who holds the power to appoint or remove this person'},
+  appointedByCountry:{list:'people',l:'Country of that person (for an entity controlled by a foreign person, the controller\'s country)'}};
+Object.keys(F23).forEach(k=>{ const w=F23[k];
+  t('T4 R-6 / R-10: the "'+k+'" field has the label'+(w.h?' and the hint':'')+' of DESIGN.md 2.3, in the build and in the design text',()=>{
+    const f=PR.J('listSpec('+JSON.stringify(w.list)+').fields.find(function(x){return x.k==='+JSON.stringify(k)+';})'); const md=DESIGN_MD.replace(/\r/g,'');
+    return (f&&f.l===w.l&&(!w.h||f.h===w.h)&&md.includes(w.l.replace(/\\'/g,"'"))&&(!w.h||md.includes(w.h)))||{f,l:w.l}; }); });
+await ta('T4 R-6 / R-10: the hint is on the screen with the field (the owner and person tables show it), and the old wording "% if the right is exercised" is gone',async()=>{
+  const rec=F5(c=>{ c.baseline.owners[0].contingent='Option'; addPer(c,{id:'ppx',name:'Hint Person',roles:R('officer')}); }); const U=await openScnPage(newIdb(),Object.assign(rec,{id:'r6-hints'}));
+  U.byId('step-L1').click(); const t1=U.D.querySelector('#leverL1').textContent; U.byId('step-L3').click(); const t3=U.D.querySelector('#leverL3').textContent; U.close();
+  return (t1.includes(F23.pctOnExercise.l)&&t1.includes(F23.pctOnExercise.h)&&!/% if the right is exercised/.test(t1)&&t3.includes(F23.appointedByForeign.l)&&t3.includes(F23.appointedByForeign.h))||{l1:t1.includes(F23.pctOnExercise.l),h1:t1.includes(F23.pctOnExercise.h),l3:t3.includes(F23.appointedByForeign.l),h3:t3.includes(F23.appointedByForeign.h)}; });
+t('T5 R-10: the Q4-D7 message states present power ("can appoint or remove ... now") and the DATA-07 and ADP-06 rule texts match docs/design/rules.md verbatim with the amended DATA-02, Q4-D7, Q4-01, Q4-03 and SC-10',()=>{
+  const ids=['DATA-02','DATA-07','ADP-06','Q4-D7','Q4-01','Q4-03','SC-10']; const bad=ids.map(id=>{ const b=RT.find(r=>r.id===id), m=MD_FULL[id]; return (b&&m&&b.title===m.title&&b.why===m.why&&b.ref===m.ref&&b.sev===({Error:'error',Warning:'warn',Note:'info'})[m.sev])?null:{id,b:b&&[b.title,b.why,b.ref],m:m&&[m.title,m.why,m.ref]}; }).filter(Boolean); return !bad.length||bad; });
+
+/* ─────────── T11. R-3, R-5 and the baseline date ─────────── */
+H('T11. Re-check R-3 (canonical baseline hash), R-5 (contradicted in the export) and R-9 (baseline date) through adoption and export');
+await ta('T11 R-3: the baseline hash ignores blank members: the same record written without the fields that have a blank default (an earlier release) has the same hash; filling any value, clearing a filled one, or ticking a box changes it',async()=>{
+  const r=await a10a(null,'var h0=baselineHashOf(R);var old=JSON.parse(JSON.stringify(R));old.baseline.people.forEach(function(p){delete p.reportsToCountry;delete p.appointedByCountry;});old.baseline.owners.forEach(function(o){delete o.pctOnExercise;delete o.contingent;delete o.beneficialOwner;});var hOld=baselineHashOf(old);'
+    +'var withEmpty=JSON.parse(JSON.stringify(R));withEmpty.baseline.people.forEach(function(p){p.extraBlank="";p.extraFalse=false;p.extraList=[];p.extraObj={};});var hEmpty=baselineHashOf(withEmpty);'
+    +'var f1=JSON.parse(JSON.stringify(old));f1.baseline.people[0].reportsToCountry="Ruritania";var f2=JSON.parse(JSON.stringify(R));f2.baseline.owners[0].name="";var f3=JSON.parse(JSON.stringify(R));f3.baseline.people[0].reportsToForeign=true;var f4=JSON.parse(JSON.stringify(R));f4.entity.address="1 Example Way";'
+    +'return {same:h0===hOld,sameEmpty:h0===hEmpty,fill:baselineHashOf(f1)!==h0,clear:baselineHashOf(f2)!==h0,tick:baselineHashOf(f3)!==h0,prof:baselineHashOf(f4)!==h0,hex:/^[0-9a-f]{64}$/.test(h0)};');
+  return (r.same&&r.sameEmpty&&r.fill&&r.clear&&r.tick&&r.prof&&r.hex)||r; });
+await ta('T11 R-3 cross-version: a backup whose people rows lack reportsToCountry and appointedByCountry, adopted under the canonical hash, imports and shows no ADP-04; the same file with a real edit to the baseline shows ADP-04 (the check can fail)',async()=>{
+  const o=await a10a(null,'ADOPT();var raw=JSON.parse(JSON.stringify(R));raw.id="r3-old";raw.baseline.people.forEach(function(p){delete p.reportsToCountry;delete p.appointedByCountry;});raw.scenarios[0].adoption.baselineHash=baselineHashOf(raw);'
+    +'var edited=JSON.parse(JSON.stringify(raw));edited.id="r3-edited";edited.baseline.owners[0].pctVoting="19";return {raw:raw,edited:edited,same:raw.scenarios[0].adoption.baselineHash===S.adoption.baselineHash};');
+  const P=await openPage(newIdb()); const text=await P.E('makeBackup('+JSON.stringify([o.raw,o.edited])+'.map(function(r){return JSON.parse(JSON.stringify(r));}))'); const n=await P.E('importBackupText('+JSON.stringify(text)+')');
+  const adp=async id=>pgx(P,'var r=await storeGet('+JSON.stringify(id)+');var ev=validate(r);return {has:!!r,n:ev.filter(function(f){return f.rule==="ADP-04";}).length,sc:r.scenarios.map(function(s){return s.status;})};');
+  const a=await adp('r3-old'), b=await adp('r3-edited'); P.close();
+  return (o.same&&n.add===2&&a.has&&a.n===0&&a.sc[0]==='adopted'&&b.n===1)||{same:o.same,n,a,b}; });
+await ta('T11 R-5: the export\'s substance check carries "contradicted" on every question: false or null in a genuine export (null for SC-5 and SC-7, which have no record test), never true',async()=>{
+  const bad=[]; Object.keys(PX).forEach(k=>{ const qs=PX[k].payload.evaluation.substanceCheck.questions; if(qs.length!==8) bad.push([k,'count']); qs.forEach(q=>{ if(!('contradicted' in q)||!(q.contradicted===false||q.contradicted===null)||((q.id==='SC-5'||q.id==='SC-7')!==(q.contradicted===null))) bad.push([k,q.id,q.contradicted]); }); });
+  return (Object.keys(PX).length>=4&&!bad.length)||bad; });
+await ta('T11 R-5: the export refuses a snapshot whose frozen check holds a contradicted No (the answer and the record disagree), so a true "contradicted" never reaches a file',async()=>{
+  const r=await a10a(null,'ADOPT();var q=S.adoption.snapshot.check.questions.find(function(x){return x.id==="SC-1";});q.contradicted=true;S.adoption.snapshot.check.blocksAdoption=true;S.adoption.snapshot.check.contradicted=["SC-1"];var rr=exportRefusals(R,S.id);return EXP().then(function(x){return {rr:rr.map(function(y){return y.code;}),ok:x.ok};});');
+  return (r.ok===false&&r.rr.includes('substance-check'))||r; });
+await ta('T11 R-9 (a, b) at export: a snapshot with a blank baseline date is refused with ADP-06; one with a baseline date after today is refused with DATA-02 on the baseline date and no second message about the adoption date',async()=>{
+  const a=await a10a(null,'ADOPT();S.adoption.snapshot.state.asOf="";return {rr:exportRefusals(R,S.id).map(function(x){return x.code+"|"+x.msg;})};');
+  const b=await a10a(null,'ADOPT();S.adoption.snapshot.state.asOf="2999-01-01";return {rr:exportRefusals(R,S.id).map(function(x){return x.code+"|"+x.msg;})};');
+  return (a.rr.some(x=>/^date\|ADP-06: the baseline "as of" date is not entered in the snapshot/.test(x))&&b.rr.length>=1&&/^date\|DATA-02: the baseline "as of" date 2999-01-01 in the snapshot is after today/.test(b.rr[0]))||{a,b}; });
+await ta('T11 R-9 (b): with a baseline "as of" date after today, exportRefusals, adoptionRefusals and the validation findings each name only the baseline date, never the adoption-date comparison; with a real earlier-than case the comparison is still reported (the check can fail)',async()=>{
+  const r=await a10a(null,'ADOPT();var ex0=exportRefusals(R,S.id).filter(function(x){return x.code==="date";}).map(function(x){return x.msg;});'
+    +'S.adoption.snapshot.state.asOf="2999-01-01";var ex=exportRefusals(R,S.id).filter(function(x){return x.code==="date";}).map(function(x){return x.msg;});'
+    +'R.baseline.asOf="2999-01-01";var vf=validate(R).filter(function(f){return f.rule==="DATA-02";}).map(function(f){return f.msg;});'
+    +'S.adoption.snapshot.state.asOf="2026-12-13";S.adoption.date="2026-12-01";var ex2=exportRefusals(R,S.id).filter(function(x){return x.code==="date";}).map(function(x){return x.msg;});'
+    +'var R2=normalizeRecord(JSON.parse(REC));var S2=createScenario(R2,"Draft adoption test");R2.baseline.asOf="2999-01-01";var ar=adoptionRefusals(R2,S2.id,IN).map(function(x){return x.msg;});return {ex0:ex0,ex:ex,vf:vf,ex2:ex2,ar:ar};');
+  const cmp=/earlier than the baseline date/;
+  return (r.ex0.length===0&&r.ex.length===1&&/baseline "as of" date 2999-01-01/.test(r.ex[0])&&!r.ex.some(m=>cmp.test(m))
+    &&r.vf.length>=1&&r.vf.some(m=>/baseline "as of" date 2999-01-01/.test(m))&&!r.vf.some(m=>cmp.test(m))
+    &&r.ar.some(m=>/2999-01-01/.test(m))&&!r.ar.some(m=>cmp.test(m))
+    &&r.ex2.some(m=>cmp.test(m)))||r; });
+
+/* ─────────── T12 / T13. OD-18 (R-1): the stored snapshot is never rewritten or erased; an unreadable one is shown with its reason on every view, refused for export and next baseline, and removed only by Reopen ─────────── */
+H('T12. Re-check OD-18: an unreadable stored snapshot survives an unrelated edit and a save, byte for byte');
+const od18=async(edit,id)=>pgx(SNP,SNAP_PRE+'var g=G();'+edit+'R.id='+JSON.stringify(id||'od18-rec')+';var raw=JSON.parse(JSON.stringify(R));raw.scenarios[0].adoption.snapshot=g;return {raw:raw,orig:JSON.parse(JSON.stringify(g)),sid:S.id,name:R.entity.legalName};');
+const OD18_CASES=[['an outcome class from a later release (outside the schema)','g.outcome.cls="adds-from-a-later-release";',/snapshot\.outcome/],['snapshot.version 2, made by a later release','g.version=2;g.release="9.9.9";',/made by a later release \(9\.9\.9\)/]];
+const CH_STUB="window.__CHOICE='full';window.__CHOOSE_LOG=[];window.uiChoose=async function(m,c){window.__CHOOSE_LOG.push({m:String(m),c:c.map(function(x){return x.id+'|'+x.label;})});return window.__CHOICE;};";
+for(const [label,edit,re] of OD18_CASES){
+  await ta('T12 OD-18 (R-1): '+label+': the scenario is opened, an unrelated field is edited and saved, and the stored snapshot still deep-equals the original; the scenario stays adopted and no reason is stored',async()=>{
+    const {raw,orig}=await od18(edit); const U=await openScnPage(newIdb(),raw);
+    const st0=await pgx(U,'return (await storeGet("od18-rec")).scenarios[0].adoption.snapshot;');
+    U.typeIn('f-entity-operatingName','Renamed Fictional Co'); await U.E('flushSave()'); U.typeIn('f-entity-address','2 Changed Road'); await U.E('flushSave()');
+    const rec1=await pgx(U,'return await storeGet("od18-rec");'); const ck=U.J('(function(){var c=snapshotCheck(CUR.scenarios[0]);return {ok:c.ok,reason:c.reason||null};})()'); const mem=U.J('CUR.scenarios[0].adoption.snapshot'); U.close();
+    const sc=rec1.scenarios[0], ad=sc.adoption;
+    return (sameDeep(st0,orig)&&sameDeep(ad.snapshot,orig)&&JSON.stringify(ad.snapshot)===JSON.stringify(orig)&&sameDeep(mem,orig)&&rec1.entity.operatingName==='Renamed Fictional Co'&&rec1.entity.address==='2 Changed Road'&&sc.status==='adopted'&&!('snapshotRefused' in ad)&&ad.date===raw.scenarios[0].adoption.date&&ck.ok===false&&re.test(ck.reason))||{same0:sameDeep(st0,orig),same1:sameDeep(ad.snapshot,orig),snapNull:ad.snapshot===null,ck,status:sc.status,keys:Object.keys(ad)}; }); }
+await ta('T12 OD-18 (R-1): a readable snapshot that carries a key this release does not know keeps that key in storage after an edit and a save; the checked copy (in memory) drops it, and the scenario still exports',async()=>{
+  const {raw,orig}=await od18('g.futureKey={a:[1,2],b:"kept"};g.evaluation.futureNote="kept too";','od18-known'); const U=await openScnPage(newIdb(),raw);
+  U.typeIn('f-entity-operatingName','Renamed Fictional Co'); await U.E('flushSave()'); const rec=await pgx(U,'return await storeGet("od18-known");');
+  const ck=U.J('(function(){var s=CUR.scenarios[0];var c=snapshotCheck(s);return {ok:c.ok,hasKey:c.ok&&("futureKey" in c.snapshot),rr:exportRefusals(CUR,s.id).map(function(x){return x.code;})};})()'); U.close();
+  return (sameDeep(rec.scenarios[0].adoption.snapshot,orig)&&rec.scenarios[0].adoption.snapshot.futureKey.b==='kept'&&ck.ok===true&&ck.hasKey===false&&ck.rr.length===0)||{ck,kept:rec.scenarios[0].adoption.snapshot.futureKey}; });
+await ta('T12 OD-18 (R-1): no write path rewrites an unreadable snapshot: the normalizing read (normalizeRecord), a second read of the result, and putting and getting it back all leave it deep-equal; only a snapshot already null stays null',async()=>{
+  const {raw,orig}=await od18('g.outcome.cls="adds-from-a-later-release";'); const r=await pgx(SNP,'var n1=normalizeRecord('+JSON.stringify(raw)+');var n2=normalizeRecord(JSON.parse(JSON.stringify(n1)));await storePut(n2);var back=await storeGet("od18-rec");return {a:n1.scenarios[0].adoption.snapshot,b:n2.scenarios[0].adoption.snapshot,c:back.scenarios[0].adoption.snapshot};');
+  const sgl=await pgx(SNP,'var x='+JSON.stringify(raw)+';x.scenarios[0].adoption.snapshot=null;var n=normalizeRecord(x);return n.scenarios[0].adoption.snapshot;');
+  return (sameDeep(r.a,orig)&&sameDeep(r.b,orig)&&sameDeep(r.c,orig)&&sgl===null)||r; });
+
+H('T13. Re-check OD-18: the reason is shown on the list, the result, the compare view, the print view and the export dialog, and nothing from the snapshot is rendered or exported');
+const OD18_HOSTILE='g.outcome.cls="adds-from-a-later-release";g.state.entity.legalName="<i id=hz>Hostile Snap Name</i>";g.scenario.name="<img id=hx src=x onerror=alert(1)>";g.evaluation.items["1"].label="<b id=hb>x</b>";g.factors.baseline[0].text="<u id=hu>x</u>";';
+await ta('T13 OD-18: an unreadable snapshot shows its reason on the scenario list card, the result page, the compare view ("Not shown"), the print view and the export dialog; no outcome class, tier or snapshot value is shown, and a hostile string in the snapshot appears in no view',async()=>{
+  const {raw,orig,sid}=await od18(OD18_HOSTILE,'od18-views'); const U=await openScnPage(newIdb(),raw); U.w.print=function(){}; U.w.scrollTo=function(){};
+  const labels=U.J('Object.keys(OUTCOME_CLASSES).map(function(k){return OUTCOME_CLASSES[k].label;})'); const reason=U.J('snapshotCheck(CUR.scenarios[0]).reason'); const want=U_TXT(reason); const out={};
+  const dbg=[]; const noHostile=()=>{ const a=['hx','hz','hb','hu'].every(i=>!U.D.getElementById(i)), b=!/<(img|i|b|u)\s+id=["']?(hx|hz|hb|hu)\b/.test(U.D.body.innerHTML), c=!/Hostile Snap Name/.test(U.D.body.innerHTML); if(!(a&&b&&c)) dbg.push([a,b,c,(U.D.body.innerHTML.match(/<(img|i|b|u)\s+id=[^>]*>/)||[])[0]]); return a&&b&&c; };
+  U.byId('navScenarios').click(); await sleep(20); const card=U.D.querySelector('#scnList [data-scn="'+sid+'"]'); const cu=card&&card.querySelector('[data-scn-unreadable]');
+  out.list=!!cu&&cu.textContent.includes(want)&&!labels.some(l=>card.textContent.includes(l))&&noHostile();
+  card.querySelector('[data-act="sopen"]').click(); await waitFor(()=>U.D.getElementById('scnTabResult'),'the scenario page'); U.byId('scnTabResult').click(); await sleep(20);
+  const rb=U.D.getElementById('resSnapshotRefused'); out.result=!!rb&&rb.getAttribute('data-snapshot-unreadable')==='1'&&rb.textContent.includes(want)&&/not the adopted result/.test(rb.textContent)&&noHostile();
+  U.byId('btnPrintResult').click(); await sleep(20); const pb=U.D.querySelector('#printArea #prtSnapshotRefused'); out.print=!!pb&&pb.textContent.includes(want)&&noHostile();
+  U.byId('scnBack').click(); await sleep(10); U.byId('navCompare').click(); await sleep(30); const cv=U.D.getElementById('compareView'); const cells=[...cv.querySelectorAll('td[data-scn="'+sid+'"]')];
+  out.compare=cells.length>=11&&cells.every(c=>/Not shown/.test(c.textContent))&&cells.some(c=>c.getAttribute('data-answer')==='unreadable')&&cells.some(c=>c.getAttribute('data-class')==='unreadable')&&!!cv.querySelector('th[data-scn="'+sid+'"] [data-scn-unreadable]')&&cv.textContent.includes(want)&&noHostile();
+  U.byId('navScenarios').click(); await sleep(10); U.D.querySelector('#scnList [data-scn="'+sid+'"] [data-act="sopen"]').click(); await waitFor(()=>U.D.getElementById('scnTabResult'),'the scenario page'); U.byId('scnTabResult').click(); await sleep(20);
+  const dl0=U.E('window.__lastDownload===undefined'); U.byId('btnExport').click(); await waitFor(()=>U.D.getElementById('exportDialog'),'the export dialog');
+  const eu=U.D.getElementById('expUnreadable'), er=U.D.getElementById('expReasons'); out.exportDlg=!!eu&&eu.textContent.includes(want)&&!!er&&er.textContent.includes(want)&&!U.D.getElementById('expSummaryTable')&&noHostile();
+  U.byId('expDownload').click(); await sleep(60); out.noFile=dl0===true&&U.E('window.__lastDownload===undefined')&&!!U.D.getElementById('exportDialog'); U.byId('expCancel').click(); await sleep(20);
+  const st=await pgx(U,'return (await storeGet("od18-views")).scenarios[0].adoption.snapshot;'); out.kept=sameDeep(st,orig); U.close();
+  return Object.values(out).every(v=>v===true)||{out,dbg,want:want.slice(0,200)}; });
+await ta('T12 OD-18: export and next baseline are refused with the reason, in the functions and through the buttons; no record is created and no file is written',async()=>{
+  const {raw,orig,sid}=await od18('g.outcome.cls="adds-from-a-later-release";','od18-refuse'); const U=await openScnPage(newIdb(),raw);
+  const fn=await pgx(U,'var s=CUR.scenarios[0];var rr=exportRefusals(CUR,s.id);var ex=await exportScenario(CUR,s.id);var nb=nextBaselineRecord(CUR,s.id);return {rr:rr,ex:{ok:ex.ok,keys:Object.keys(ex),reasons:ex.reasons},nb:nb,reason:snapshotCheck(s).reason};');
+  const want=U_TXT(fn.reason); U.byId('navScenarios').click(); U.D.querySelector('#scnList [data-scn="'+sid+'"] [data-act="sopen"]').click(); await waitFor(()=>U.D.getElementById('scnTabResult'),'the scenario page'); U.byId('scnTabResult').click(); await sleep(20);
+  const n0=await ncount(U); U.byId('btnNextBaseline').click(); await sleep(60); const toast=U.byId('toast').textContent; const n1=await ncount(U);
+  const st=await pgx(U,'return (await storeGet("od18-refuse")).scenarios[0].adoption.snapshot;'); U.close();
+  return (fn.rr.some(x=>x.code==='snapshot'&&x.msg===want)&&fn.rr.length===1&&fn.ex.ok===false&&JSON.stringify(fn.ex.keys.slice().sort())==='["ok","reasons"]'&&fn.ex.reasons[0].msg===want&&fn.nb.ok===false&&fn.nb.reasons[0].code==='snapshot'&&fn.nb.reasons[0].msg===want&&toast.includes(want)&&n0===1&&n1===1&&sameDeep(st,orig))||{fn,toast,n0,n1}; });
+await ta('T12 OD-18: an adopted scenario with an unreadable snapshot is read-only in every change API: set aside, delete, rename, a new change, an answer, a confirmation and a second adoption all refuse and leave the snapshot deep-equal',async()=>{
+  const {raw,orig}=await od18('g.version=2;g.release="9.9.9";','od18-ro'); const r=await pgx(SNP,'var R=normalizeRecord('+JSON.stringify(raw)+');var s=R.scenarios[0];var o={aside:setAsideScenario(R,s.id,true),del:deleteScenario(R,s.id),ren:renameScenario(R,s.id,"New"),add:scenarioAddOp(R,s.id,{op:"set",path:"entity.address",value:"x"}),ans:setScAnswer(R,s.id,"SC-1","yes"),conf:confirmSubstanceCheck(R,s.id),again:adoptScenario(R,s.id,{date:todayIso(),confirmed:true,byName:"A",byTitle:"B"}).ok};return {o:o,n:R.scenarios.length,snap:s.adoption.snapshot,status:s.status};');
+  const bad=Object.entries(r.o).filter(([k,v])=>v!==null&&v!==false); return (!bad.length&&r.n===1&&r.status==='adopted'&&sameDeep(r.snap,orig))||{bad,r}; });
+await ta('T12 OD-18: Reopen as draft is the only discard: its confirmation says the snapshot will be discarded from this record and that a backup made before reopening still holds it, and names the reason; Cancel leaves the snapshot; OK clears the adoption, and the audit entry on the scenario and on the record records the discard and the reason',async()=>{
+  const {raw,orig,sid}=await od18('g.outcome.cls="adds-from-a-later-release";','od18-reopen'); const U=await openScnPage(newIdb(),raw); const reason=U.J('snapshotCheck(CUR.scenarios[0]).reason'); U.byId('navScenarios').click(); U.D.querySelector('#scnList [data-scn="'+sid+'"] [data-act="sopen"]').click(); await waitFor(()=>U.D.getElementById('scnTabResult'),'the scenario page'); U.byId('scnTabResult').click(); await sleep(20);
+  U.w.__CONFIRM=false; U.w.__CONFIRM_LOG.length=0; U.byId('btnReopen').click(); await sleep(40); const msg=U.J('window.__CONFIRM_LOG')[0]||''; const cancelled=U.E('CUR.scenarios[0].status')==='adopted'&&sameDeep(U.J('CUR.scenarios[0].adoption.snapshot'),orig);
+  U.w.__CONFIRM=true; U.byId('btnReopen').click(); await waitFor(()=>U.E('CUR.scenarios[0].status')==='draft','the reopen'); await U.E('flushSave()'); const rec=await pgx(U,'return await storeGet("od18-reopen");'); U.close();
+  const sa=rec.scenarios[0].audit.map(a=>a.action+'|'+a.detail), ra=rec.audit.map(a=>a.action+'|'+a.detail);
+  return (msg.includes(U_TXT(reason))&&/discards the snapshot from this record/.test(msg)&&/a backup made before reopening still holds it/.test(msg)&&cancelled&&rec.scenarios[0].adoption===null&&rec.scenarios[0].status==='draft'
+    &&sa.some(x=>/^Reopened as draft\|.*the frozen snapshot, which this release could not read \(.+\), was discarded/.test(x)&&x.includes(reason))&&ra.some(x=>/^Scenario reopened as draft\|.*was discarded/.test(x)&&x.includes(reason)))||{msg,cancelled,sa,ra}; });
+await ta('T12 OD-18: reopening a scenario with a readable snapshot says nothing about a discard of an unreadable one (the audit entries have no "could not read" and no "was discarded")',async()=>{
+  const r=await a10a(null,'ADOPT();var ok=reopenScenario(R,S.id);return {ok:ok,sa:S.audit.map(function(a){return a.action+"|"+a.detail;}),ra:R.audit.map(function(a){return a.action+"|"+a.detail;})};');
+  return (r.ok&&!r.sa.concat(r.ra).some(x=>/could not read|was discarded/.test(x)))||r; });
+
+H('T12. Re-check OD-18: a full backup of an unreadable snapshot offers three choices; each choice writes what it says; a replace import over one names it and asks');
+const mkBadStore=async(U,id,edit)=>{ const x=await od18(edit||'g.outcome.cls="adds-from-a-later-release";',id); await U.E('storePut(normalizeRecord('+JSON.stringify(x.raw)+'))'); return x; };
+await ta('T12 OD-18 backup: the dialog names the record, the scenario and the reason, says this release will refuse to import a full backup and that one without the records can be imported, and offers exactly "Write full backup", "Write backup without these records" and "Cancel"; with no unreadable snapshot it is not asked',async()=>{
+  const U=await openPage(newIdb()); U.w.eval(CH_STUB); await pgx(U,'await storePut(normalizeRecord('+JSON.stringify(FULL)+'));'); const t0=await U.E('backupAll()'); const askedNone=U.J('window.__CHOOSE_LOG.length')===0&&JSON.parse(t0).count===1;
+  const bad=await mkBadStore(U,'od18-bk-a'); const reason=U.J('snapshotCheck(normalizeRecord('+JSON.stringify(bad.raw)+').scenarios[0]).reason'); U.w.__CHOICE='cancel'; await U.E('backupAll()'); const log=U.J('window.__CHOOSE_LOG'); U.close();
+  const m=(log[0]||{}).m||'';
+  return (askedNone&&log.length===1&&JSON.stringify(log[0].c)==='["full|Write full backup","without|Write backup without these records","cancel|Cancel"]'&&/record \d+ /.test(m)&&m.includes(bad.name)&&m.includes('scenario “Backup scenario”')&&m.includes(reason)&&/refuse to import that file/.test(m)&&/this release can import it/.test(m))||{askedNone,log}; });
+await ta('T12 OD-18 backup: "Write full backup" writes every record as stored (the snapshot deep-equals the original), and importing that file into this release is refused whole, naming the record and the scenario, storing nothing',async()=>{
+  const U=await openPage(newIdb()); U.w.eval(CH_STUB); await pgx(U,'await storePut(normalizeRecord('+JSON.stringify(FULL)+'));'); const bad=await mkBadStore(U,'od18-bk-b'); U.w.__CHOICE='full'; const text=await U.E('backupAll()'); const dl=U.J('({name:window.__lastDownload&&window.__lastDownload.name})'); const file=JSON.parse(text);
+  const r2=file.records.find(r=>r.id==='od18-bk-b'); const P=await openPage(newIdb()); const imp=await P.E('importBackupText('+JSON.stringify(text)+')'); const n=await ncount(P); const log=P.J('window.__CONFIRM_LOG'); P.close(); U.close();
+  return (file.count===2&&file.records.length===2&&sameDeep(r2.scenarios[0].adoption.snapshot,bad.orig)&&/^FOCI_Prep_Tool_backup_\d{8}\.json$/.test(dl.name)&&typeof imp.refused==='string'&&/The backup was not imported: the frozen snapshot in record \d+ /.test(imp.refused)&&/scenario “Backup scenario”/.test(imp.refused)&&n===0&&log.length===1&&log[0]===imp.refused)||{count:file.count,imp,n,dl}; });
+await ta('T12 OD-18 backup: "Write backup without these records" leaves out the records holding an unreadable snapshot (not altered, not rewritten), imports cleanly into this release, and changes nothing in storage',async()=>{
+  const U=await openPage(newIdb()); U.w.eval(CH_STUB); await pgx(U,'await storePut(normalizeRecord('+JSON.stringify(FULL)+'));'); const bad=await mkBadStore(U,'od18-bk-c'); const before=await pgx(U,'return await storeAll();'); U.w.__CHOICE='without'; const text=await U.E('backupAll()'); const after=await pgx(U,'return await storeAll();'); const file=JSON.parse(text);
+  const P=await openPage(newIdb()); const imp=await P.E('importBackupText('+JSON.stringify(text)+')'); const n=await ncount(P); P.close(); const toast=U.byId('toast').textContent; U.close();
+  return (file.count===1&&file.records.length===1&&file.records[0].id==='s11-full'&&!file.records.some(r=>r.id==='od18-bk-c')&&!imp.refused&&imp.add===1&&n===1&&sameDeep(before,after)&&after.length===2&&sameDeep(after.find(r=>r.id==='od18-bk-c').scenarios[0].adoption.snapshot,bad.orig)&&/1 record left out/.test(toast))||{file:file.records.map(r=>r.id),imp,n,toast}; });
+await ta('T12 OD-18 backup: "Cancel" (and Escape, which answers null) writes no file and changes nothing in storage',async()=>{
+  const U=await openPage(newIdb()); U.w.eval(CH_STUB); const bad=await mkBadStore(U,'od18-bk-d'); const before=await pgx(U,'return await storeAll();'); const res=[];
+  for(const c of ['cancel',null]){ U.w.__CHOICE=c; U.E('window.__lastDownload=undefined'); res.push([await U.E('backupAll()'),U.E('window.__lastDownload===undefined')]); }
+  const after=await pgx(U,'return await storeAll();'); U.close(); return (res.every(x=>x[0]===null&&x[1]===true)&&sameDeep(before,after)&&sameDeep(after[0].scenarios[0].adoption.snapshot,bad.orig))||{res}; });
+await ta('T12 OD-18 replace import: a replace over a stored record that holds an unreadable snapshot names the record, says the stored snapshot cannot be read and will be lost, and asks; Cancel stores nothing (the stored record is unchanged); confirming replaces it; a replace that touches no such record asks nothing extra',async()=>{
+  const U=await openPage(newIdb()); const good=await od18('','od18-rp'); const bad=await mkBadStore(U,'od18-rp'); const before=await pgx(U,'return await storeGet("od18-rp");');
+  const fileRec=JSON.parse(JSON.stringify(good.raw)); fileRec.updated='2999-01-01T00:00:00.000Z'; fileRec.entity.legalName='Newer Fictional Name'; const text=await pgx(U,'return await makeBackup([JSON.parse('+JSON.stringify(JSON.stringify(fileRec))+')]);');
+  const stub=(second)=>U.w.eval("window.__CONFIRM_LOG=[];window.__OPTS=[];window.uiConfirm=async function(m,o){window.__CONFIRM_LOG.push(String(m));window.__OPTS.push(o||{});return String(m).indexOf('Replacing these records')===0?"+second+":true;};");
+  stub('false'); const r1=await U.E('importBackupText('+JSON.stringify(text)+')'); const log1=U.J('window.__CONFIRM_LOG'), opts1=U.J('window.__OPTS'); const after1=await pgx(U,'return await storeGet("od18-rp");'); const cnt1=await ncount(U);
+  stub('true'); const r2=await U.E('importBackupText('+JSON.stringify(text)+')'); const after2=await pgx(U,'return await storeGet("od18-rp");');
+  const U2=await openPage(newIdb()); await pgx(U2,'await storePut(normalizeRecord('+JSON.stringify(good.raw)+'));'); const text2=await pgx(U2,'return await makeBackup([JSON.parse('+JSON.stringify(JSON.stringify(fileRec))+')]);'); U2.w.eval("window.__CONFIRM_LOG=[];"); const r3=await U2.E('importBackupText('+JSON.stringify(text2)+')'); const log3=U2.J('window.__CONFIRM_LOG');
+  const r4=await U2.E('importBackupText('+JSON.stringify(text2)+')'); const log4=U2.J('window.__CONFIRM_LOG'); U2.close(); U.close();
+  return (r1.cancelled===true&&log1.length===2&&/^Backup from /.test(log1[0])&&/Replacing these records will lose a stored frozen snapshot that this build cannot read/.test(log1[1])&&log1[1].includes('“'+bad.name+'”')&&/The stored snapshot will be lost\./.test(log1[1])&&opts1[1].cancel==='Cancel'&&sameDeep(after1,before)&&cnt1===1
+    &&r2.replace===1&&after2.entity.legalName==='Newer Fictional Name'&&after2.scenarios[0].adoption.snapshot&&after2.scenarios[0].adoption.snapshot.version===1&&r3.replace===1&&log3.length===1)||{r1,log1,same:sameDeep(after1,before),r2,log3,r4,log4}; });
+/* uiConfirm focusCancel (DESIGN.md 2.7): a destructive confirmation opens with Cancel focused, so Enter cancels; a non-destructive one still focuses OK. */
+const openReal=async(rec)=>{ const U=await openPage(newIdb(),null,{realDialogs:true}); await U.E('storePut(normalizeRecord('+JSON.stringify(rec)+'))'); await U.E('renderDashboard()'); U.cards().find(c=>c.dataset.id===rec.id).querySelector('[data-act="open"]').click(); await waitFor(()=>U.E('CUR')&&U.D.getElementById('navScenarios'),'the entity view'); return U; };
+const askDialog=async(U,re)=>{ const box=await waitFor(()=>{ const m=U.D.querySelector('.modal-body'); return m&&re.test(m.textContent)?U.D.querySelector('.modal-actions'):null; },'the dialog '+re); const f=U.D.activeElement; return {box,focused:f?f.textContent:'(none)',btns:[...box.querySelectorAll('button')].map(b=>b.textContent),el:f}; };
+/* Enter on a focused button: a keydown first (nothing should answer on it), then the click that Enter performs. */
+const pressEnter=async(U,d)=>{ d.el.dispatchEvent(new U.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true})); await sleep(10); const stillOpen=!!U.D.querySelector('.modal-actions'); d.el.click(); await sleep(20); return stillOpen; };
+const FOCUS_CANCEL_CASES=[
+  ['delete entity',async()=>{ const rec=(await od18('','fc-del')).raw; const U=await openReal(rec); const p=U.E('deleteRecord("fc-del")'); const d=await askDialog(U,/^Delete “/); const so=await pressEnter(U,d); const r=await p; const n=await ncount(U); U.close(); return {d,so,r,n,okC:d.btns[0]==='Keep it'&&d.focused==='Keep it'&&so===true&&r===false&&n===1}; }],
+  ['delete scenario',async()=>{ const x=await od18('','fc-dsc'); const rec=x.raw; rec.scenarios[0].status='draft'; rec.scenarios[0].adoption=null; const U=await openReal(rec); U.byId('navScenarios').click(); await sleep(20); U.D.querySelector('#scnList [data-scn="'+x.sid+'"] [data-act="sdel"]').click(); const d=await askDialog(U,/^Delete the scenario/); const so=await pressEnter(U,d); await sleep(20); const n=U.J('CUR.scenarios.length'); U.close(); return {d,so,n,okC:d.btns[0]==='Keep it'&&d.focused==='Keep it'&&so===true&&n===1}; }],
+  ['reopen an adopted scenario',async()=>{ const x=await od18('','fc-reo'); const U=await openReal(x.raw); U.byId('navScenarios').click(); U.D.querySelector('#scnList [data-scn="'+x.sid+'"] [data-act="sopen"]').click(); await waitFor(()=>U.D.getElementById('scnTabResult'),'the scenario page'); U.byId('scnTabResult').click(); await sleep(20); U.byId('btnReopen').click(); const d=await askDialog(U,/^Reopen “/); const so=await pressEnter(U,d); await sleep(20); const st=U.E('CUR.scenarios[0].status'); const kept=!!U.J('CUR.scenarios[0].adoption'); U.close(); return {d,so,st,kept,okC:d.btns[0]==='Keep it adopted'&&d.focused===d.btns[0]&&so===true&&st==='adopted'&&kept}; }],
+  ['reopen an adopted scenario whose snapshot cannot be read',async()=>{ const x=await od18('g.outcome.cls="adds-from-a-later-release";','fc-reo2'); const U=await openReal(x.raw); U.byId('navScenarios').click(); U.D.querySelector('#scnList [data-scn="'+x.sid+'"] [data-act="sopen"]').click(); await waitFor(()=>U.D.getElementById('scnTabResult'),'the scenario page'); U.byId('scnTabResult').click(); await sleep(20); U.byId('btnReopen').click(); const d=await askDialog(U,/^Reopen “/); const so=await pressEnter(U,d); await sleep(20); const sn=U.J('CUR.scenarios[0].adoption.snapshot'); U.close(); return {d,so,okC:d.btns[0]==='Keep it adopted'&&d.focused===d.btns[0]&&so===true&&sameDeep(sn,x.orig)}; }],
+  ['import that replaces records',async()=>{ const good=await od18('','fc-imp'); const U=await openPage(newIdb(),null,{realDialogs:true}); await U.E('storePut(normalizeRecord('+JSON.stringify(good.raw)+'))'); const before=await pgx(U,'return await storeGet("fc-imp");'); const fr=JSON.parse(JSON.stringify(good.raw)); fr.updated='2999-01-01T00:00:00.000Z'; fr.entity.legalName='Newer Fictional Name'; const text=await pgx(U,'return await makeBackup([JSON.parse('+JSON.stringify(JSON.stringify(fr))+')]);'); const p=U.E('importBackupText('+JSON.stringify(text)+')'); const d=await askDialog(U,/^Backup from/); const so=await pressEnter(U,d); const r=await p; const after=await pgx(U,'return await storeGet("fc-imp");'); U.close(); return {d,so,r,okC:d.btns[0]==='Cancel'&&d.focused==='Cancel'&&so===true&&r.cancelled===true&&sameDeep(before,after)}; }],
+  ['replace import over an unreadable snapshot ("Replace and lose the snapshot")',async()=>{ const good=await od18('','fc-lose'); const bad=await od18('g.outcome.cls="adds-from-a-later-release";','fc-lose'); const U=await openPage(newIdb(),null,{realDialogs:true}); await U.E('storePut(normalizeRecord('+JSON.stringify(bad.raw)+'))'); const fr=JSON.parse(JSON.stringify(good.raw)); fr.updated='2999-01-01T00:00:00.000Z'; const text=await pgx(U,'return await makeBackup([JSON.parse('+JSON.stringify(JSON.stringify(fr))+')]);');
+    const p=U.E('importBackupText('+JSON.stringify(text)+')'); const d1=await askDialog(U,/^Backup from/); d1.box.querySelectorAll('button')[1].click(); const d=await askDialog(U,/Replacing these records/); const so=await pressEnter(U,d); const r=await p; const stored=await pgx(U,'return (await storeGet("fc-lose")).scenarios[0].adoption.snapshot;'); U.close();
+    return {d,so,r,okC:d.btns[0]==='Cancel'&&d.btns[1]==='Replace and lose the snapshot'&&d.focused==='Cancel'&&so===true&&r.cancelled===true&&sameDeep(stored,bad.orig)}; }]];
+for(const [label,fn] of FOCUS_CANCEL_CASES){
+  await ta('T12 OD-18 / DESIGN 2.7 focusCancel: the confirmation for "'+label+'" opens with Cancel focused, Enter on it cancels, and nothing changes',async()=>{ const r=await fn(); return r.okC===true||{d:r.d&&{focused:r.d.focused,btns:r.d.btns},so:r.so,r:r.r,n:r.n,st:r.st}; }); }
+await ta('T12 DESIGN 2.7 focusCancel: a non-destructive confirmation still focuses OK: "Start a next baseline" opens with OK focused, an import that only adds records opens with OK focused, and cancelling each changes nothing',async()=>{
+  const x=await od18('','fc-nb'); const U=await openReal(x.raw); U.byId('navScenarios').click(); U.D.querySelector('#scnList [data-scn="'+x.sid+'"] [data-act="sopen"]').click(); await waitFor(()=>U.D.getElementById('scnTabResult'),'the scenario page'); U.byId('scnTabResult').click(); await sleep(20);
+  const n0=await ncount(U); U.byId('btnNextBaseline').click(); const d=await askDialog(U,/^Start a next baseline/); const okFocus=d.focused===d.btns[1]&&d.btns[1]!=='Cancel'&&d.btns[0]!==d.focused; d.box.querySelectorAll('button')[0].click(); await sleep(30); const n1=await ncount(U); U.close();
+  const P=await openPage(newIdb(),null,{realDialogs:true}); const other=JSON.parse(JSON.stringify(x.raw)); other.id='fc-add'; const text=await pgx(P,'return await makeBackup([JSON.parse('+JSON.stringify(JSON.stringify(other))+')]);'); const p=P.E('importBackupText('+JSON.stringify(text)+')'); const d2=await askDialog(P,/^Backup from/); const okFocus2=d2.focused===d2.btns[1]&&d2.btns[1]==='Import'; d2.box.querySelectorAll('button')[0].click(); const r=await p; const n2=await ncount(P); P.close();
+  return (okFocus&&n0===1&&n1===1&&okFocus2&&r.cancelled===true&&n2===0)||{d:d.focused,btns:d.btns,d2:d2.focused,btns2:d2.btns,n0,n1,n2,r}; });
+
+/* ─────────── T10. Nothing in the new messages, labels, banners or dialogs suggests a change ─────────── */
+H('T10. Re-check: the new messages, labels, hints, the unreadable-snapshot banner and the backup, reopen and replace dialogs suggest nothing');
+await ta('T10 re-check: the DATA-07, ADP-06 and amended DATA-02, Q4-D7, Q4-03 and SC-10 (SC-3) messages, the labels and hints of 2.3, the unreadable-snapshot banner and the backup, reopen and replace dialogs carry none of the suggestion phrases, and none says "should", "must" or "please"',async()=>{
+  const texts=[]; const add=(label,arr)=>arr.forEach(x=>texts.push([label,String(x)]));
+  add('DATA-07',findings(fx(c=>{ c.baseline.owners[0].country='Unknown'; c.baseline.people[0].citizenship='n/a'; c.baseline.parents[0].country='TBD'; })).filter(x=>/^(DATA-07|DATA-05|Q1-05)$/.test(x.rule)).map(x=>x.msg));
+  add('DATA-02',findings(fx(c=>{ c.baseline.asOf='2999-01-01'; c.scenarios[0].adoption.date='2999-02-01'; })).filter(x=>x.rule==='DATA-02').map(x=>x.msg));
+  add('Q4-D7, Q4-01, Q4-03',findings(fx(bmp(c=>{ addPer(c,{roles:R('officer','manager'),appointedByForeign:true}); }))).filter(x=>/^Q4-(D7|01|03)$/.test(x.rule)).map(x=>x.msg));
+  add('SC-10 SC-3',scRun(c=>{ addPer(c,{roles:R('observer'),foreignRole:'Adviser to a foreign fund'}); },SC_NO).filter(x=>x.rule==='SC-10').map(x=>x.msg));
+  const r=await a10a(c=>{ c.baseline.asOf=''; },'NO();return adoptionRefusals(R,S.id,IN).map(function(x){return x.msg;});'); add('ADP-06',r);
+  Object.values(F23).forEach(w=>add('field text',[w.l].concat(w.h?[w.h]:[])));
+  const {raw,sid}=await od18('g.outcome.cls="adds-from-a-later-release";','od18-lint'); const U=await openScnPage(newIdb(),raw); U.w.eval(CH_STUB); U.w.__CHOICE='cancel'; U.w.print=function(){};
+  const reason=U.J('snapshotCheck(CUR.scenarios[0]).reason'); add('unreadable text',[U_TXT(reason)]);
+  U.byId('navScenarios').click(); U.D.querySelector('#scnList [data-scn="'+sid+'"] [data-act="sopen"]').click(); await waitFor(()=>U.D.getElementById('scnTabResult'),'the scenario page'); U.byId('scnTabResult').click(); await sleep(20); add('banner',[U.byId('resSnapshotRefused').textContent]);
+  U.w.__CONFIRM=false; U.w.__CONFIRM_LOG.length=0; U.byId('btnReopen').click(); await sleep(30); add('reopen dialog',U.J('window.__CONFIRM_LOG'));
+  await U.E('backupAll()'); add('backup dialog',U.J('window.__CHOOSE_LOG').map(x=>x.m).concat(U.J('window.__CHOOSE_LOG')[0].c.map(c=>c.split('|')[1]))); U.close();
+  add('replace dialog',['Replacing these records will lose a stored frozen snapshot that this build cannot read:\n\n• “x”\n\nThe stored snapshot will be lost. A backup made before importing still holds it. Replace them anyway?']);
+  const bad=texts.filter(([l,x])=>SUGGEST_BR.some(re=>re.test(x))).map(([l,x])=>l+': '+x.slice(0,80));
+  return (texts.length>=14&&!bad.length)||{n:texts.length,bad}; });
+
+/* ─────────── T15. Workflow pins (DESIGN.md 13) ─────────── */
+H('T15. Workflow pins: every uses: line names a 40-character commit SHA with the tag in a trailing comment');
+const WFDIR=path.join(HERE,'..','.github','workflows');
+const usesLines=f=>fs.readFileSync(path.join(WFDIR,f),'utf8').split(/\r?\n/).map((l,i)=>[i+1,l]).filter(([n,l])=>/^\s*(-\s+)?uses\s*:/.test(l));
+const pinOk=l=>/^\s*(-\s+)?uses:\s+[A-Za-z0-9._-]+\/[A-Za-z0-9._\/-]+@[0-9a-f]{40}\s+#\s*\S.*$/.test(l);
+t('T15 the workflow checker can fail: a tag, a branch, a 39-character and an uppercase "SHA", a SHA with no comment, a SHA with an empty comment and a local path are each refused; a pinned line with a tag comment passes',()=>{
+  const sha='3d3c42e5aac5ba805825da76410c181273ba90b1'; const bad=['- uses: actions/checkout@v7','- uses: actions/checkout@main','- uses: actions/checkout@'+sha.slice(1)+' # v7','- uses: actions/checkout@'+sha.toUpperCase()+' # v7','- uses: actions/checkout@'+sha,'- uses: actions/checkout@'+sha+' #','uses: ./local-action'];
+  return (bad.every(l=>!pinOk(l))&&pinOk('      - uses: actions/checkout@'+sha+' # v7.0.1')&&pinOk('        uses: actions/setup-node@'+sha+' # v7'))||bad.filter(pinOk); });
+const WFS=fs.readdirSync(WFDIR).filter(f=>/\.ya?ml$/i.test(f));
+t('T15 there is at least one workflow, and each has at least one uses: line',()=>(WFS.length>=1&&WFS.every(f=>usesLines(f).length>=1))||WFS);
+WFS.forEach(f=>{
+  t('T15 '+f+': every uses: line names a full 40-character hexadecimal commit SHA followed by a comment naming the tag (a tag or branch alone fails)',()=>{ const bad=usesLines(f).filter(([n,l])=>!pinOk(l)).map(([n,l])=>n+': '+l.trim()); return !bad.length||bad; });
+  t('T15 '+f+': no action is referenced by a tag or branch (no "@v1", "@main", "@master", "@latest" outside a comment)',()=>{ const txt=fs.readFileSync(path.join(WFDIR,f),'utf8').replace(/#.*$/gm,''); const m=txt.match(/@(v\d[^\s]*|main|master|latest|stable)\b/); return !m||m[0]; }); });
+
+
 
 H('About: the Settings view shows the release, form edition, storage mode and research basis from the build constants');
 await ta('About: aboutRelease, aboutFormEdition, aboutStorage, aboutResearchDate, aboutLibraryRelease and aboutResearchNote show the constants as text; aboutGlossary and the statements are there too',async()=>{

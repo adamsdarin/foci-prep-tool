@@ -222,7 +222,7 @@ class CDP {
       window.__pwn=0;
       const r=blankRecord(); r.id='smoke-crafted'; r.entity.legalName='Crafted Example Co (fictitious)'; r.entity.clearance='cleared';
       r.baseline.complete={L1:true,L2:true,L3:true,L5:true,L7:true,L8:true,L9:true,OTHER:true};
-      r.baseline.revenue={fiscalYear:'2025',totalForeignPct:'0',sources:[]}; r.baseline.board={votingSeats:'5'};
+      r.baseline.revenue={fiscalYear:'2025',totalForeignPct:'0',sources:[]}; r.baseline.board={votingSeats:'5'}; r.baseline.asOf='2020-01-01';
       const sc=createScenario(r,'Crafted scenario','');
       ['SC-1','SC-2','SC-3','SC-4','SC-5','SC-6','SC-7','SC-8'].forEach(q=>setScAnswer(r,sc.id,q,'no'));
       confirmSubstanceCheck(r,sc.id);

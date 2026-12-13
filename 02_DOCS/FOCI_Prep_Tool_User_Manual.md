@@ -89,7 +89,7 @@ year end, organization type, whether publicly traded, **clearance status**
 for a cleared entity whether it is the highest cleared entity in its
 organization; whether it is a subcontractor; existing mitigation; whether it
 requires or expects access to proscribed information; and the date of its last
-SF 328. The profile also has the baseline "as of" date, the date the baseline describes; an adoption date cannot be earlier than it. The clearance status decides whether you see reporting warnings or
+SF 328. The profile also has the baseline "as of" date, the date the baseline describes. It must be entered before a scenario can be adopted, it cannot be after today, and an adoption date cannot be earlier than it. The clearance status decides whether you see reporting warnings or
 eligibility notes (section 8).
 
 ### The nine levers and other factors
@@ -112,7 +112,15 @@ own grouping, not a source's.
 
 "Foreign only" tables (owners, rights, debt, arrangements) hold foreign
 persons only. A blank country or citizenship is treated as unknown, never as
-U.S. A dual national who holds U.S. citizenship is not treated as foreign.
+U.S. So is a placeholder: "Unknown", "TBD", "N/A", "NA", "None", "Various",
+"Multiple", "Other" or "Foreign" (in any case, with spaces around it), and "?"
+or "-". The tool reads each of these exactly as a blank, wherever a country or
+citizenship is read: it forms no same-country group, it is not a non-U.S.
+country, and it leaves the answer that depends on it Undetermined. A note
+(DATA-07) names each placeholder it found. The text you typed is never changed.
+"Ruritania (TBD)" is not a placeholder. ("NA" is also the code for Namibia: type
+the country's name.) A dual national who holds U.S. citizenship is not treated
+as foreign.
 
 **Foreign owners.** Enter each owner's citizenship or country of registration,
 and every percentage you know. Holdings from the same country, or in the same
@@ -120,7 +128,9 @@ affiliated group, are added together for Question 1. If an owner's country is
 blank and a blank could bring the total from one country to 5% or more,
 Question 1 is Undetermined until you enter it; a warning (Q1-05) asks for every
 blank owner country. If an owner holds an option, warrant, conversion right or
-buy-back, describe it and enter "% if the right is exercised". The tool reads
+buy-back, describe it and enter "% held in total after exercise": the total
+the holder would hold once the right is exercised, counting what it holds now,
+not the increase (a holder at 3% with a right to 3% more enters 6). The tool reads
 a right that would give 5% or more on exercise as subscribing to that
 percentage, so Question 1 is Yes (Q1-D4). That is the tool's own reading: no
 source defines "subscribe to". With a right described and no percentage on
@@ -128,13 +138,19 @@ exercise, Question 1 is Undetermined. A conversion right recorded only on a
 debt is not counted in Question 1; a warning (Q1-03) says so.
 
 **People.** For a person who takes direction from, or needs the approval of, a
-foreign person, enter that foreign person's name and country. For a director or
-other governing-body member appointed by a foreign person, enter the
-appointer's name and country. Where the person is an entity controlled by a
-foreign person, enter the controller's country. A director appointed by a
-foreign person makes Question 4 Yes (Q4-D7); an officer or manager appointed by
-a foreign person does not by itself, and a warning (Q4-01) asks for the
-matching right. A warning (Q4-03) asks for any name or country left blank.
+foreign person, enter that foreign person's name and country. Tick "A foreign
+person can appoint or remove this person now" when a foreign person, or an
+entity a foreign person controls, holds that power today, whether or not it has
+used it; leave it clear when the person was appointed by a foreign person that
+no longer holds the power. Then enter the name of the person who holds the power
+and its country. Where that person is an entity controlled by a foreign person,
+enter the controller's country. The power counts for any management position:
+a director, committee member, officer, manager, SMO, FSO, ITPSO or other key
+management person. Any of them makes Question 4 Yes (Q4-D7), because the form
+asks about power over the election, appointment or tenure of the governing
+body "or other management positions". An observer only is not in a management
+position. A warning (Q4-01) asks for the matching right to be recorded, and a
+warning (Q4-03) asks for any name or country left blank.
 
 **Totals.** The check that foreign equity and foreign voting total 100% or less
 adds only direct holdings: owners not marked "held indirectly" and foreign
@@ -227,7 +243,15 @@ informal or oral understanding; SC-2, a foreign veto or consent right (waived
 or not); SC-4, an owner marked as held by a nominee or proxy; SC-6, a person
 recorded as taking direction from a foreign person; SC-8, an option, warrant,
 conversion or other right recorded on an owner (including by its percentage on
-exercise) or on a debt. SC-3, SC-5 and SC-7 have no test, and a No stands.
+exercise) or on a debt; SC-3, a person whose roles include observer and who has
+a position with or representation of a foreign person recorded (the capacity or
+the foreign person's name), a foreign power to appoint or remove the observer
+recorded, or a reporting line to a foreign person recorded. An observer with
+none of these, and an observer right recorded in L2 alone, do not contradict an
+SC-3 No. SC-5 and SC-7 have no test, and a No stands. Taken with the SC-3
+requirement that a Yes needs an observer right and a Question 4 or 9 Yes, a
+scenario that keeps an observer with one of those ties can be adopted only with
+Question 4 or 9 Yes, or after the record changes.
 
 A Yes to SC-6 is reflected only when a person is recorded as taking direction
 from a foreign person, or a person in a management position is recorded as
@@ -309,7 +333,9 @@ A scenario becomes final only when you **adopt** it. The Adopt dialog asks for:
 
 - the **adoption date**, which cannot be in the future and cannot be earlier
   than the baseline's own date (an equal date is accepted), because the
-  baseline records the structure as of that date;
+  baseline records the structure as of that date. The baseline's date must be
+  entered, and it cannot be after today: adoption is refused without it
+  (ADP-06, DATA-02);
 - your **name** and **title**;
 - the **attestation**, with its checkbox. Its text (version 1) is stored with
   the record:
@@ -324,12 +350,28 @@ warning says so).
 **Reopen as draft** clears the adoption, with an audit entry, so you can edit
 again. **Set aside** marks a scenario you are not pursuing.
 
+**A snapshot this release cannot read.** The frozen snapshot is saved once, at
+adoption, and every later save writes it back exactly as it was: the tool never
+rebuilds it or drops anything from it. Each time it is read, the tool checks it
+in memory. If this release cannot read it (for example, it was made by a later
+release, which the message names, or a value is outside what this release
+allows), the scenario stays Adopted and read-only, the list card and result
+page say "The frozen snapshot of this adoption cannot be read by this release"
+with the reason, no outcome class or tier is shown for it, and export and "Start
+next baseline" are refused with that reason. Nothing from it is shown or
+exported. **Reopen as draft** is the only action that discards it; its
+confirmation says so, and that a backup made before reopening still holds it.
+
 ## 10. Export
 
 The Export button exists only on an adopted scenario. The export refuses
 unless all of these hold: the scenario is adopted; the adoption date is a valid
-date, not after today and not earlier than the baseline date; the attestation is confirmed with a name and title; and
-the snapshot has no open error and no Undetermined item. Each refusal names its
+date, not after today and not earlier than the baseline date; the baseline date is entered, real and not
+after today; the attestation is confirmed with a name and title; the snapshot
+can be read by this release; and the snapshot has no open error and no
+Undetermined item. The answers are checked against the facts in the snapshot by
+rule and row, not by message wording, so rewording a message in a later release
+does not refuse an older adoption. Each refusal names its
 reason. The export reads only the frozen snapshot, never the live record.
 
 The file is a JSON handoff for the SF 328 tool, with form edition
@@ -340,9 +382,14 @@ when you export.
 
 What the export carries for the new entries: a person who takes direction from a
 foreign person becomes a control row carrying that foreign person's name and
-country; a director appointed by a foreign person, with no matching right
-recorded, becomes a control row naming the appointer and its country, so a
+country; a person in any management position whom a foreign person can appoint
+or remove, with no matching right recorded, becomes a control row naming the
+appointer and its country, and its text names the position (for example "Holds
+the power to appoint or remove this person (officer or executive)"), so a
 Question 4 Yes that rests only on the appointment is not exported without one.
+The substance check in the export carries, for each question, whether the record
+contradicts a No answer (never true in an export, because adoption is blocked
+while it is).
 Foreign holdings (affiliates organized abroad) carry the affiliate's own
 country, where it is organized. When Question 1 is Yes only because of a right
 on exercise, the export adds a short factual explanation built from the
@@ -392,11 +439,23 @@ The integrity check catches damage only. Anyone who edits a file can
 recompute the hash, so it does not detect a deliberate edit and it does not
 show who made the file. It is not a signature: import only backups you made
 or received through a channel you trust. As a further check, the frozen
-snapshot of each adopted scenario in a backup is rebuilt from the tool's own
-schema as the file is read; a file holding a snapshot that fails (an answer
+snapshot of each adopted scenario in a backup is checked against the tool's own
+schema as the file is read (it is shown only through a checked copy); a file holding a snapshot that fails (an answer
 outside Yes, No and Undetermined, a number that is not a finite number, a list
 of the wrong shape) is refused, and the message names the record and the
 scenario.
+
+**Backups and a snapshot this release cannot read.** A backup writes each
+frozen snapshot exactly as stored, whether this release can read it or not. If
+any adopted scenario holds a snapshot this release cannot read, **Full backup**
+first names each one (the record, the scenario and the reason) and offers three
+choices: **Write full backup** (every record as stored; this release cannot
+import that file, and a release that can read those snapshots can);
+**Write backup without these records** (the records holding such a snapshot are
+left out of the file and are not changed in this browser; this release can
+import that file); or **Cancel**. **Import backup** still refuses a file that
+holds a snapshot this release cannot read.
+If an import would replace a stored record that holds such a snapshot, the tool names the record and asks again, because the stored snapshot would be lost; Cancel leaves everything as it was.
 
 ## 13. Form edition and research basis
 

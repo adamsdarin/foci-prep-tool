@@ -68,6 +68,7 @@ Sections are labeled with the test-plan numbers of `docs/DESIGN.md` section 14.
 | T12 | Storage and backup: round trip, reload, hash and count refusal, tampered file refused, prototype keys stripped, oversize file refused |
 | T13 | Escaping: hostile text typed into text fields renders as text everywhere |
 | T14 | No network: the jsdom walk-through ends with zero network calls (the browser half is `browser_smoke.js`) |
+| T15 | Workflow pins: every `uses:` in `.github/workflows/` names a full commit SHA with the tag in a comment |
 
 T2 is also what keeps `docs/design/rules.md` and the shipped code in step:
 change a rule's ID or severity in only one of them and the suite fails.

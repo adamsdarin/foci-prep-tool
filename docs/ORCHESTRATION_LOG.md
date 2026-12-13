@@ -60,3 +60,8 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-13 | Review fixes batch 1: escaping sweep, snapshot schema validation, hash-based CSP, M-5, M-7, m-1, m-2, m-4, N-2, N-3, N-5, N-6 | implementer | sonnet | done, about 256k tokens | none |
 | 2026-12-13 | Review fixes batch 2: rule amendments built (Q4-D7, SC-10, Q1-D4, Q1-05, Q4-03, DATA-02/03/06 and others); baseline as-of input | implementer | sonnet | done, about 360k tokens | none |
 | 2026-12-13 | Tests for the review fixes: fixtures repaired, new rule and hostile-snapshot tests (1885 pass) | test-writer | sonnet | done, about 164k tokens | none |
+| 2026-12-13 | Re-check of the build review: 20 findings closed; M-2 residual, m-6, N-3 open; new R-1 to R-10 | reviewer | opus | done, about 125k tokens | none |
+| 2026-12-13 | Owner decisions OD-16 (any foreign-appointed management position makes Q4 Yes), OD-17 (recorded observer ties contradict an SC-3 No), OD-18 (an unreadable snapshot is kept untouched), DQ-9 (confirmed; ties only) | owner | - | decided | none |
+| 2026-12-13 | Re-check design amendments: 106 rules, DATA-07, ADP-06, section 15.2; replace-import rule added by the orchestrator | architect | opus | done, about 297k tokens | none |
+| 2026-12-13 | Re-check fixes batch 3 and replace-import guard; CI actions pinned by commit SHA; Cancel default on destructive confirms; R-9(b) | implementer | sonnet | done, about 440k tokens | none |
+| 2026-12-13 | Tests for the re-check fixes (2109 pass) | test-writer | sonnet | done, about 160k tokens | none |

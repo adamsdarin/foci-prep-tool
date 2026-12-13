@@ -125,6 +125,52 @@ warnings, 51 notes).
   record before adopting, so its frozen baseline does not change afterwards.
 - **Baseline "as of" date input.** The entity profile now has the date field (id `baselineAsOf`), so a first baseline can record its date.
 
+**Design amendments after the re-check (2026-12-13), batch 3.** Built to
+`docs/DESIGN.md` and `docs/design/rules.md` as amended (owner decisions OD-16,
+OD-17, OD-18). The tool now has 106 rules (26 errors, 28 warnings, 52 notes).
+
+- **Appointment to any management position (OD-16, R-10).** Q4-D7 now covers a
+  director, committee member, officer, manager, SMO, FSO, ITPSO or other key
+  management person whom a foreign person can appoint or remove, not only a
+  director. A non-director gives the "other control" tier fact, not board
+  representation. Q4-01 and Q4-03 follow, and the export control row names the
+  position. The field is labelled and explained as present power ("A foreign
+  person can appoint or remove this person now"), and its name and country
+  fields say who holds the power.
+- **SC-3 has a record test (OD-17, R-8).** An observer who has a position with
+  or representation of a foreign person, a foreign power to appoint or remove
+  the observer, or a reporting line to a foreign person recorded contradicts an
+  SC-3 No; SC-10 covers it. `contradicted` is null only for SC-5 and SC-7.
+- **A snapshot this release cannot read is never rewritten or erased (OD-18,
+  R-1).** Every save writes the frozen snapshot exactly as read. Readers use a
+  checked copy built in memory. An unreadable snapshot (including one with a
+  higher `version`) stays in storage; the scenario list, result, compare and
+  print views and the export dialog say that it cannot be read and why, and show
+  no class or tier from it; export and "Start next baseline" are refused;
+  Reopen as draft is the only way to discard it. A full backup writes snapshots
+  as stored and, when one is unreadable, offers a full backup, a backup without
+  those records, or cancel. Import still refuses a file holding one.
+- **Placeholder country text is read as blank (R-2).** "Unknown", "TBD", "N/A",
+  "None", "Various", "Multiple", "Other" and "Foreign" (any case) behave exactly
+  as a blank country or citizenship; new note DATA-07 names each one.
+- **Baseline hash (R-3).** The hash is taken over a canonical form that leaves
+  out blank members, so a field added later with a blank default does not raise
+  ADP-04. Records adopted by earlier unreleased builds may show ADP-04 once.
+- **Export re-derivation (R-4, R-5).** The comparison uses rule IDs and finding
+  keys, not message text; snapshot reasons carry their key. The export's
+  substance check carries `contradicted`.
+- **Labels (R-6).** "% held in total after exercise", with a hint that it is the
+  total, not the increase.
+- **Baseline date (R-9).** New error ADP-06: adoption and export need the
+  baseline "as of" date. DATA-02 flags a baseline date after today on its own
+  field and holds back the adoption-date comparison while it does.
+- **CI (m-6).** The workflow's actions are pinned by full commit SHA with the
+  tag in a trailing comment. The workflow is still not pushed.
+- **Import replace (OD-18).** Replacing a stored record that holds an unreadable snapshot names it and needs a second confirmation.
+- **Confirmations and R-9 (b).** Confirmations whose OK destroys data (delete entity, delete scenario, reopen an adopted scenario, replace import, replace and lose snapshot) now focus Cancel; when the baseline date is after today, the adoption-date comparison is held back in the export refusals so only the baseline date is flagged.
+- **Smoke test.** The crafted-backup fixture now has a baseline date, which
+  adoption requires.
+
 **Safeguards.** The substance check, the required result statements, and
 export gating (Adopted, adoption date, attestation) are product safeguards and
 are tested.
