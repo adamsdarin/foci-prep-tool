@@ -1,9 +1,13 @@
 # Changelog
 
-## v0.1.0 (unreleased)
+## v0.1.0 (released 2026-12-13)
 
-First version, built in twelve slices (S1 to S12). Nothing is released or
-published yet; this describes what the build contains.
+First version, built in twelve slices (S1 to S12), released on 2026-12-13.
+This describes what the build contains.
+
+OD-7 re-check (2026-12-13): the rule list was checked against DCSA's FOCI web
+pages; no rule changed, and the About note now states what was read and what was
+not.
 
 **What it is.** One offline HTML file for preparing a foreign ownership,
 control or influence review. You record an entity's baseline structure, then

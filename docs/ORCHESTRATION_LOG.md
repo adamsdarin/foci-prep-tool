@@ -66,3 +66,7 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-13 | Re-check fixes batch 3 and replace-import guard; CI actions pinned by commit SHA; Cancel default on destructive confirms; R-9(b) | implementer | sonnet | done, about 440k tokens | none |
 | 2026-12-13 | Tests for the re-check fixes (2109 pass) | test-writer | sonnet | done, about 160k tokens | none |
 | 2026-12-13 | Final check of the re-check fixes: no Blocker, Major or Minor open; 2 new Notes (F-1 "NA" read as blank, accepted; F-2 wording, fixed); verdict ready for Gate 2 | reviewer | opus | done, about 233k tokens | none |
+| 2026-12-13 | OD-7: owner chose to read the DCSA FOCI pages in the desktop app's built-in browser; the orchestrator captured 14 pages | owner / orchestrator | - | done | none |
+| 2026-12-13 | OD-7 re-check of 106 rules against the DCSA pages (S20): A 0, B 7, C 21, D 78; no rule change needed; docs/research/od7_recheck_2026-12-13.md | regulatory-researcher | sonnet | done, about 133k tokens | none |
+| 2026-12-13 | Gate 2 approved by the owner: full release (public MIT repository, merge build/v1 into main, push, tag v0.1.0, GitHub release with the tool and the demo), conditional on the OD-7 re-check changing no rule (it changed none) | owner | - | approved | none |
+| 2026-12-13 | Pre-release: OD-7 wording in the app, manual, DESIGN.md and HANDOFF; local paths removed from tracked files; CHANGELOG 0.1.0 dated | implementer | sonnet | done, about 54k tokens | none |

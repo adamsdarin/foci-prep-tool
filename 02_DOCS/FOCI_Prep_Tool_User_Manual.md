@@ -465,13 +465,14 @@ accepts it is unknown, and the SF 328 tool is expected to refuse an export for
 a different edition.
 
 The research behind the rules was done on **2026-12-12**, against library
-release `policy-nisp-20261210-fr-2026-25027`. **Known gap (G1, OD-7):** DCSA's
-own FOCI and mitigation web pages and the news article on the updated SF 328
-could not be read (HTTP 403 on 2026-12-12). DCSA's web guidance on mitigation
-instruments, durations and fees, and any DCSA statement on material change, is
-therefore not represented, except through library copies. **Settings → About**
-shows the research date and this gap. Before any release, the owner is to save
-those pages into the library and have the rule list re-checked.
+release `policy-nisp-20261210-fr-2026-25027`. On **2026-12-13** DCSA's FOCI web
+pages (read in a desktop browser after the site's 2026-11-30 redesign) were read
+and the rule list was checked against them; the check found no rule that a page
+contradicts. The pages are guidance and cite the superseded 2006 NISPOM; where
+they differ from 32 CFR Part 117, Part 117 governs. The documents the pages link
+to were not opened. The pages give no cost figure, no definition of material
+change and no day count for changed-condition reports. **Settings → About**
+shows the research date and this note.
 
 ## 14. Settings and where the data goes
 

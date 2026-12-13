@@ -15,7 +15,7 @@
      opened directly. style-src allows 'unsafe-inline' because the page
      uses style attributes. Dynamic code is not allowed and the tool has
      none. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-xHvC2uSw5lwRd7H5N88QOgCCJQwwYHlV31lAUx6scFA='; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-a3V/hFLUpFtrUBqZd+Mlp0emH3emb4alakepAoXbiaM='; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FOCI Prep Tool v0.1.0</title>
 <style>
@@ -2239,7 +2239,7 @@ async function startNextBaseline(scenarioId){
 /* ── export for the SF 328 tool (DESIGN.md section 10) ─────────────────────────────────────────────────────────────── */
 const EXPORT_FORMAT='foci-prep-sf328-handoff', EXPORT_FORMAT_VERSION=1;
 const RESEARCH_BASIS={date:'2026-12-12',libraryRelease:'policy-nisp-20261210-fr-2026-25027',
-  note:'DCSA web pages returned HTTP 403 and could not be read, so DCSA guidance on instruments, durations, fees, material change and changed-condition reporting is not represented.'};
+  note:'DCSA\'s FOCI web pages were read on 2026-12-13 and the rules were checked against them. They are DCSA guidance and cite the superseded 2006 NISPOM; where they differ from 32 CFR Part 117, Part 117 governs. The documents those pages link to (templates, the SF 328 PDF, handbook, guidelines) were not opened. The pages give no cost figure, no definition of material change and no day count for changed-condition reports.'};
 /* The ten items from a snapshot's own state, as evaluate() derives them. Every area counts as confirmed: the snapshot holds no confirmations, and an item that is Yes or No
    in a snapshot can only have been so with its areas confirmed (an unconfirmed area makes a would-be No Undetermined). null when the derivation throws. */
 function snapshotItemsRederived(sn){
@@ -3186,7 +3186,7 @@ async function showSettings(){
     +'<button class="btn" type="button" id="setBack">Back to dashboard</button></div>'
     +'<div class="card"><h2>About this build</h2><table class="sum"><tr><td>Release</td><td id="aboutRelease">'+esc(PRODUCT)+' v'+esc(RELEASE_VERSION)+'</td></tr><tr><td>Form edition</td><td id="aboutFormEdition">'+esc(FORM_EDITION)+'</td></tr>'
     +'<tr><td>Storage</td><td id="aboutStorage">'+(DB.ls?'localStorage (IndexedDB unavailable)':'IndexedDB, this browser only')+'</td></tr>'
-    +'<tr><td>Research date</td><td id="aboutResearchDate">'+esc(RESEARCH_BASIS.date)+'</td></tr>'
+    +'<tr><td>Research date (library)</td><td id="aboutResearchDate">'+esc(RESEARCH_BASIS.date)+'</td></tr>'
     +'<tr><td>Library release</td><td id="aboutLibraryRelease">'+esc(RESEARCH_BASIS.libraryRelease)+'</td></tr></table>'
     +'<p class="small" id="aboutResearchNote">'+esc(RESEARCH_BASIS.note)+'</p></div>'
     +'<div class="card"><p class="small" id="aboutGlossary">'+esc(AGENCY_GLOSSARY)+'</p></div>'
