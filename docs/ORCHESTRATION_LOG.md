@@ -51,3 +51,6 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-13 | S11 backup and restore (hash, count, 20 MB limit, prototype keys), escaping sweep (no raw interpolation found), next baseline from an adopted scenario, Q5 explanation in the export for the Q5-D5-only case | implementer | sonnet | done, about 148k tokens | none |
 | 2026-12-13 | S11 tests: T12 completed, T13 sweep across about 60 views, next baseline, Q5-D5 export with cross-tool check (1603 pass; 10 product mutants all caught) | test-writer | sonnet | done | none |
 | 2026-12-13 | S11 verify and commit; DESIGN.md 2.8 and 10.3 record the S11 choices (confirmations reset on next baseline; explain['5'] for the Q5-D5-only case) | mechanic | haiku | done | none |
+| 2026-12-13 | S12 tooling: browser smoke (Chrome, CSP blocks fetch), demo build with --check, check_scripts, CI workflow (written, not pushed), RUN_TESTS, CHANGELOG, SECURITY.md | implementer | sonnet | done, about 118k tokens | none |
+| 2026-12-13 | S12 documents: user manual and security fact sheet; fix: About shows the research basis (DESIGN.md 12.12) | implementer | sonnet | done | none |
+| 2026-12-13 | S12 tests: T14 no-network walk-through, About, DOCS verbatim-quote checks (1643 pass) | test-writer | sonnet | done | none |

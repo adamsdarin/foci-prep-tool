@@ -1,0 +1,118 @@
+<script>
+/* ── DEMONSTRATION BUILD ─────────────────────────────────────────
+   Identical to the shipped tool except for this block, which make_demo.py
+   appends to it. An empty dashboard is seeded with one fictitious entity
+   and two scenarios, so the workflow can be shown without anyone typing a
+   company's ownership first:
+
+     Quillon Demo Systems LLC (fictitious)
+       baseline   a foreign owner at 18%, a foreign board seat, foreign debt,
+                  a foreign supply contract and 12% foreign revenue, so
+                  several of the ten items are Yes; every area confirmed
+       scenario   "Reduce the Freedonian stake": adopted, with every
+                  substance-check question answered and confirmed
+       scenario   "Proposed second investment round": a draft, substance
+                  check not started
+
+   Every value here is invented. "Freedonia" is a made-up country, and no
+   company, person, address or CAGE code refers to a real one. This build
+   must not be used for a real facility.
+
+   The scenarios are built by calling the tool's own functions (the ones the
+   screens call), so the adopted scenario carries the tool's own frozen
+   snapshot and not a hand-written copy of one.
+
+   Seeding happens only when the store is empty, so anything typed during a
+   demonstration survives a reload instead of being overwritten.
+
+   Dates are computed from today, so the adoption date is never in the
+   future. */
+(function(){
+  /* Page globals this block relies on, all from the application script:
+     storeAll, storePut, normalizeRecord, blankRecord, createScenario,
+     scenarioAddOp, setScAnswer, setScNote, confirmSubstanceCheck,
+     adoptScenario, renderDashboard, todayIso, CUR. */
+  function day(n){ const d=new Date(); d.setDate(d.getDate()+n); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+  function roles(o){ return Object.assign({director:false,committee:false,officer:false,manager:false,smo:false,fso:false,itpso:false,otherKmp:false,observer:false},o); }
+
+  function quillon(){
+    const r=blankRecord();
+    r.id='demo-quillon';
+    r.created=day(-60)+'T14:00:00.000Z'; r.updated=day(-1)+'T16:00:00.000Z';
+    r.entity=Object.assign(r.entity,{legalName:'Quillon Demo Systems LLC (fictitious)',operatingName:'Quillon Demo',address:'1 Example Lane\nSampletown, XX 00000',
+      cage:'0DEMO',natureOfBusiness:'Invented example business for demonstration',fyEnd:'31 December',orgType:'Limited liability company',publiclyTraded:'No',
+      clearance:'cleared',highestCleared:false,existingMitigation:'None'});
+    const b=r.baseline;
+    b.asOf=day(-30);
+    b.complete={L1:true,L2:true,L3:true,L5:true,L7:true,L8:true,L9:true,OTHER:true};
+    b.board={votingSeats:'5'};
+    b.owners=[{id:'demo-own1',name:'Freedonian Capital Partners Ltd (fictitious)',kind:'Company',country:'Freedonia',pctEquity:'18',pctVoting:'18'}];
+    b.rights=[{id:'demo-right1',holder:'Freedonian Capital Partners Ltd (fictitious)',country:'Freedonia',kind:'Elect or appoint directors',seats:'1',
+      basis:'Governance documents',acts:'Alone'}];
+    b.people=[
+      {id:'demo-ppl1',name:'Alex Placeholder',title:'Chief Executive Officer',citizenship:'United States',roles:roles({director:true,officer:true,smo:true})},
+      {id:'demo-ppl2',name:'Sam Sample',title:'Facility Security Officer',citizenship:'United States',roles:roles({officer:true,fso:true,itpso:true})},
+      {id:'demo-ppl3',name:'Jordan Example',title:'Director',citizenship:'United States',roles:roles({director:true})}
+    ];
+    b.debts=[{id:'demo-debt1',creditor:'Freedonia National Demo Bank (fictitious)',country:'Freedonia',kind:'Financial institution',role:'Borrower',
+      amount:'2000000',collateral:'None'}];
+    b.arrangements=[{id:'demo-arr1',party:'Freedonian Demo Supply Co (fictitious)',country:'Freedonia',address:'2 Invented Road, Freedonia',kind:'Supply',form:'Written',
+      nature:'Supplier of invented parts, since 2024',pctIncome:'6',tech:'Invented parts'}];
+    b.revenue={fiscalYear:'2025',totalForeignPct:'12',sources:[{id:'demo-src1',name:'Freedonian Demo Supply Co (fictitious)',country:'Freedonia',address:'2 Invented Road, Freedonia',pct:'12',nature:'Resale of invented parts'}]};
+    r.audit=[{ts:day(-60)+'T14:00:00.000Z',action:'Created',detail:'Demonstration record'}];
+    return r;
+  }
+
+  /* Reduce the stake and end the board seat; adopted, substance check complete. */
+  function addAdopted(r){
+    const s=createScenario(r,'Reduce the Freedonian stake','Demonstration: the foreign owner sells down and its board seat ends.');
+    scenarioAddOp(r,s.id,{op:'update',list:'owners',rowId:'demo-own1',fields:{pctEquity:'3',pctVoting:'3'},note:'Stake sold down to 3%.'});
+    scenarioAddOp(r,s.id,{op:'remove',list:'rights',rowId:'demo-right1',note:'Board seat ended.'});
+    scenarioAddOp(r,s.id,{op:'remove',list:'debts',rowId:'demo-debt1',note:'Loan repaid.'});
+    scenarioAddOp(r,s.id,{op:'update',list:'arrangements',rowId:'demo-arr1',fields:{pctIncome:'2'},note:'Contract reduced.'});
+    scenarioAddOp(r,s.id,{op:'update',list:'revenue.sources',rowId:'demo-src1',fields:{pct:'3'},note:'Resale reduced.'});
+    scenarioAddOp(r,s.id,{op:'set',path:'revenue.fiscalYear',value:'2026',note:'The next fiscal year, once completed.'});
+    scenarioAddOp(r,s.id,{op:'set',path:'revenue.totalForeignPct',value:'3',note:'Actual foreign share after the change.'});
+    scenarioAddOp(r,s.id,{op:'set',path:'revenue.basis',value:'Actual',note:'The figure is actual, not projected.'});
+    ['SC-1','SC-2','SC-3','SC-4','SC-5','SC-6','SC-7','SC-8'].forEach(function(q){ setScAnswer(r,s.id,q,'no'); });
+    confirmSubstanceCheck(r,s.id);
+    return s;
+  }
+
+  function addDraft(r){
+    const s=createScenario(r,'Proposed second investment round','Demonstration: a draft that has not been checked or adopted.');
+    scenarioAddOp(r,s.id,{op:'add',list:'owners',fields:{name:'Northern Demo Fund (fictitious)',kind:'Fund',country:'Freedonia',pctEquity:'7',pctVoting:'7'},note:'A new investor is proposed.'});
+    return s;
+  }
+
+  async function seed(){
+    await window.FOCI_READY;
+    const have=await storeAll();
+    /* Leave any existing data alone; a reload must not undo a demonstration. */
+    if(have.length){ window.FOCI_DEMO_SEEDED=0; return 0; }
+    const r=quillon();
+    const a=addAdopted(r);
+    const res=adoptScenario(r,a.id,{date:day(-2),confirmed:true,byName:'Alex Placeholder (fictitious)',byTitle:'Chief Executive Officer (fictitious)'});
+    if(!res.ok) window.FOCI_DEMO_ADOPT_REFUSED=res.reasons.map(function(x){ return x.msg; });
+    addDraft(r);
+    await storePut(normalizeRecord(r));
+    window.FOCI_DEMO_SEEDED=1;
+    /* Redraw only if the dashboard is still showing; someone who has already
+       opened a record keeps it. */
+    if(!CUR) await renderDashboard();
+    return 1;
+  }
+
+  function banner(){
+    if(document.getElementById('demoBanner')) return;
+    const d=document.createElement('div');
+    d.id='demoBanner'; d.className='demo-banner';
+    d.textContent='DEMONSTRATION BUILD: fictitious data only; keeps your changes in this browser until you clear its site data. Not for a real facility.';
+    d.style.cssText='position:sticky;top:0;z-index:9000;';
+    if(document.body.firstChild) document.body.insertBefore(d,document.body.firstChild);
+    else document.body.appendChild(d);
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',banner); else banner();
+  window.FOCI_DEMO_DONE=seed();
+})();
+</script>

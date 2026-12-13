@@ -16,3 +16,4 @@ LICENSE text eol=lf
 01_TOOL/src/foci_app.html -text
 *.pdf binary
 *.png binary
+01_TOOL/demo_seed.html -text

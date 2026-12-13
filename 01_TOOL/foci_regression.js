@@ -40,27 +40,48 @@ const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 console.log('TESTED_FILE '+FILE);
 console.log('TESTED_SHA256 '+sha(fs.readFileSync(FILE)));
 
-/* ── network tripwire: every network API records a call instead of working ── */
+/* ── network tripwire: every network API records a call instead of working ──
+   Recorded before the page parses: fetch, XMLHttpRequest, WebSocket, EventSource, sendBeacon, window.open,
+   navigator.serviceWorker.register, form submission (submit event, submit(), requestSubmit()), a click on a link with an
+   http(s) or protocol-relative href, and an element given an http(s) or protocol-relative src, href or action (property or
+   setAttribute). `sink` is the list calls are recorded in (default: the suite-wide NET_CALLS). */
 const NET_CALLS=[];
-function installTripwire(win){
-  const rec=name=>function(){ NET_CALLS.push(name); throw new Error('network call blocked by test harness: '+name); };
+const isExternalUrl=v=>/^\s*(https?:)?\/\//i.test(String(v==null?'':v));
+function installTripwire(win,sink){
+  sink=sink||NET_CALLS;
+  const rec=name=>function(){ sink.push(name); throw new Error('network call blocked by test harness: '+name); };
   win.fetch=rec('fetch');
-  win.XMLHttpRequest=function(){ NET_CALLS.push('XMLHttpRequest'); throw new Error('network call blocked by test harness: XMLHttpRequest'); };
-  win.WebSocket=function(){ NET_CALLS.push('WebSocket'); throw new Error('network call blocked by test harness: WebSocket'); };
-  win.EventSource=function(){ NET_CALLS.push('EventSource'); throw new Error('network call blocked by test harness: EventSource'); };
+  win.XMLHttpRequest=function(){ sink.push('XMLHttpRequest'); throw new Error('network call blocked by test harness: XMLHttpRequest'); };
+  win.WebSocket=function(){ sink.push('WebSocket'); throw new Error('network call blocked by test harness: WebSocket'); };
+  win.EventSource=function(){ sink.push('EventSource'); throw new Error('network call blocked by test harness: EventSource'); };
+  win.open=rec('window.open');
   try{ Object.defineProperty(win.navigator,'sendBeacon',{value:rec('sendBeacon'),configurable:true}); }catch(e){}
+  try{ Object.defineProperty(win.navigator,'serviceWorker',{value:{register:rec('serviceWorker.register')},configurable:true}); }catch(e){}
+  const note=name=>sink.push(name);
+  [['HTMLImageElement','src'],['HTMLScriptElement','src'],['HTMLIFrameElement','src'],['HTMLEmbedElement','src'],['HTMLObjectElement','data'],['HTMLMediaElement','src'],['HTMLSourceElement','src'],['HTMLLinkElement','href'],['HTMLFormElement','action']].forEach(function(pr){
+    try{ const proto=win[pr[0]].prototype, d=Object.getOwnPropertyDescriptor(proto,pr[1]); if(!d||!d.set) return;
+      Object.defineProperty(proto,pr[1],{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){ if(isExternalUrl(v)) note('element '+pr[0]+'.'+pr[1]+' = '+String(v).slice(0,60)); return d.set.call(this,v); }}); }catch(e){}
+  });
+  try{ const sa=win.Element.prototype.setAttribute;
+    win.Element.prototype.setAttribute=function(n,v){ if(/^(src|href|action|data|poster|srcset)$/i.test(n)&&this.tagName&&this.tagName.toLowerCase()!=='a'&&isExternalUrl(v)) note('setAttribute '+this.tagName.toLowerCase()+' '+n+' = '+String(v).slice(0,60)); return sa.apply(this,arguments); }; }catch(e){}
+  try{ win.HTMLFormElement.prototype.submit=rec('form.submit'); win.HTMLFormElement.prototype.requestSubmit=rec('form.requestSubmit'); }catch(e){}
+  try{ win.addEventListener('submit',function(e){ note('form submit event'); e.preventDefault(); },true); }catch(e){}
+  try{ win.addEventListener('click',function(e){ const a=e.target&&e.target.closest&&e.target.closest('a[href]'); if(a&&isExternalUrl(a.getAttribute('href'))) note('click on a link to '+a.getAttribute('href').slice(0,60)); },true); }catch(e){}
 }
 
 /* jsdom ships no IndexedDB and only stubs of Web Crypto. Both are placed before
    the page scripts run: the store picks its backend at load. `idb` is the
    IDBFactory shared by the windows of one scenario (null = no IndexedDB, to
    exercise the localStorage fallback); `ls` seeds localStorage for a reload. */
-function makeDom(idb,ls){
-  return new JSDOM(HTML,{runScripts:'dangerously',pretendToBeVisual:true,url:'http://localhost/',virtualConsole:new VirtualConsole(),
+function makeDom(idb,ls,hooks){
+  const vc=new VirtualConsole();
+  if(hooks&&hooks.errs){ vc.on('jsdomError',e=>hooks.errs.push('jsdomError: '+(e&&e.message||e))); vc.on('error',(...a)=>hooks.errs.push('console.error: '+a.map(String).join(' '))); }
+  return new JSDOM(HTML,{runScripts:'dangerously',pretendToBeVisual:true,url:'http://localhost/',virtualConsole:vc,
     beforeParse(win){
+      if(hooks&&hooks.errs) win.addEventListener('error',e=>hooks.errs.push('uncaught: '+(e&&e.message||e)));
       try{ Object.defineProperty(win,'crypto',{value:crypto.webcrypto,configurable:true}); }catch(e){}
       win.TextEncoder=TextEncoder; win.TextDecoder=TextDecoder;
-      installTripwire(win);
+      installTripwire(win,hooks&&hooks.sink);
       if(idb){ win.indexedDB=idb; win.IDBKeyRange=fdbMod.IDBKeyRange; }
       else { try{ delete win.indexedDB; }catch(e){} try{ Object.defineProperty(win,'indexedDB',{value:undefined,configurable:true}); }catch(e){} }
       if(ls) Object.keys(ls).forEach(k=>win.localStorage.setItem(k,ls[k]));
@@ -69,17 +90,22 @@ function makeDom(idb,ls){
 const newIdb=()=>new fdbMod.IDBFactory();
 
 let pass=0,fail=0; const failures=[];
-const ok=(n,r)=>{ if(r===true){pass++;console.log('  PASS  '+n);} else {fail++;failures.push(n);console.log('  FAIL  '+n+'  -> '+JSON.stringify(r));} };
-const t=(n,f)=>{ try{ ok(n,f()); }catch(e){ fail++; failures.push(n); console.log('  THROW '+n+'  -> '+(e&&e.stack||e)); } };
+/* Per-section counts for the SUMMARY: a case counts toward the section named by the nearest H() heading above it
+   ("T14. ..." -> T14; a heading with no T number, such as "S11. ..." or "Compare", counts under "other"). */
+let SECTION='other'; const SEC={};
+const secOf=h=>{ const m=String(h).match(/^(T\d+|DOCS)\b/); return m?m[1]:'other'; };
+const secCount=(k)=>{ const x=SEC[SECTION]||(SEC[SECTION]={pass:0,fail:0}); x[k]++; };
+const ok=(n,r)=>{ if(r===true){pass++;secCount('pass');console.log('  PASS  '+n);} else {fail++;secCount('fail');failures.push(n);console.log('  FAIL  '+n+'  -> '+JSON.stringify(r));} };
+const t=(n,f)=>{ try{ ok(n,f()); }catch(e){ fail++; secCount('fail'); failures.push(n); console.log('  THROW '+n+'  -> '+(e&&e.stack||e)); } };
 const ta=async(n,f,limit)=>{ let timer; try{ const r=await Promise.race([f(),new Promise((_,rej)=>{timer=setTimeout(()=>rej(new Error('exceeded '+((limit||30000)/1000)+'s')),limit||30000);})]); ok(n,r); }
-  catch(e){ fail++; failures.push(n); console.log('  THROW '+n+'  -> '+(e&&e.stack||e)); } finally{ clearTimeout(timer); } };
-const H=n=>console.log('\n### '+n);
+  catch(e){ fail++; secCount('fail'); failures.push(n); console.log('  THROW '+n+'  -> '+(e&&e.stack||e)); } finally{ clearTimeout(timer); } };
+const H=n=>{ SECTION=secOf(n); console.log('\n### '+n); };
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const waitFor=async(fn,label,ms=8000)=>{ const end=Date.now()+ms; while(Date.now()<end){ const v=fn(); if(v) return v; await sleep(20); } throw new Error('timed out waiting for '+label); };
 
 /* A page session: one jsdom window plus helpers bound to it. */
-async function openPage(idb,ls){
-  const dom=makeDom(idb,ls); const w=dom.window; const D=w.document;
+async function openPage(idb,ls,hooks){
+  const dom=makeDom(idb,ls,hooks); const w=dom.window; const D=w.document;
   const S={dom,w,D,
     E:s=>w.eval(s),
     J:s=>JSON.parse(w.eval('JSON.stringify('+s+')')),
@@ -91,6 +117,7 @@ async function openPage(idb,ls){
     close(){ w.close(); }
   };
   await w.eval('window.FOCI_READY');
+  if(hooks&&hooks.realDialogs) return S;   /* the walk-through (T14) answers the page's own dialogs */
   /* Dialogs are replaceable so the test answers them; the log shows they were asked. */
   w.eval("window.__CONFIRM=true;window.__CONFIRM_LOG=[];window.uiConfirm=async function(m){window.__CONFIRM_LOG.push(String(m));return window.__CONFIRM;};");
   w.eval("window.__PROMPT=null;window.uiPrompt=async function(m,o){return window.__PROMPT;};");
@@ -4067,12 +4094,183 @@ await ta('T13 (S11) a hostile record imported from a backup renders as text on t
 RW.close();
 
 
+/* ═══════════════ T14. No network: the tripwire, the built file, and one full walk-through ═══════════════ */
+H('T14. No network: the recorders catch every route, the built file holds no network string, and a full UI walk-through ends with zero calls');
+/* The recorders are tested first, in their own window and sink: a tripwire that cannot trip proves nothing. */
+await ta('T14 the recorders work: each network API, window.open, service worker registration, form submission, an external link click and an element given an http(s) or protocol-relative address is recorded; data:, blob: and fragment addresses are not',async()=>{
+  const sink=[]; const P=await openPage(newIdb(),null,{sink,realDialogs:true}); const w=P.w, D=P.D; const n=()=>sink.length;
+  const tryit=f=>{ try{ f(); }catch(e){} };
+  const trips=[
+    ['fetch',()=>w.fetch('https://example.invalid/')],['XMLHttpRequest',()=>new w.XMLHttpRequest()],['WebSocket',()=>new w.WebSocket('wss://example.invalid/')],['EventSource',()=>new w.EventSource('https://example.invalid/')],
+    ['sendBeacon',()=>w.navigator.sendBeacon('https://example.invalid/','x')],['window.open',()=>w.open('https://example.invalid/')],['serviceWorker.register',()=>w.navigator.serviceWorker.register('sw.js')],
+    ['img.src http',()=>{ const i=D.createElement('img'); i.src='https://example.invalid/a.png'; }],['img.src protocol-relative',()=>{ const i=D.createElement('img'); i.src='//example.invalid/a.png'; }],
+    ['new Image().src',()=>{ const i=new w.Image(); i.src='http://example.invalid/a.png'; }],['script.src',()=>{ const e=D.createElement('script'); e.src='https://example.invalid/a.js'; }],['link.href',()=>{ const e=D.createElement('link'); e.href='https://example.invalid/a.css'; }],
+    ['iframe.src',()=>{ const e=D.createElement('iframe'); e.src='https://example.invalid/'; }],['setAttribute src',()=>{ D.createElement('img').setAttribute('src','//example.invalid/a.png'); }],['setAttribute href on link',()=>{ D.createElement('link').setAttribute('href','http://example.invalid/a.css'); }],
+    ['form.submit',()=>D.createElement('form').submit()],['form.requestSubmit',()=>D.createElement('form').requestSubmit()],['form action',()=>{ D.createElement('form').action='https://example.invalid/'; }],
+    ['submit event',()=>{ const f=D.createElement('form'); D.body.appendChild(f); f.dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true})); f.remove(); }],
+    ['link click',()=>{ const a=D.createElement('a'); a.setAttribute('href','https://example.invalid/'); D.body.appendChild(a); a.click(); a.remove(); }]];
+  const missed=[]; for(const [name,f] of trips){ const before=n(); tryit(f); if(n()!==before+1) missed.push(name+' ('+(n()-before)+')'); }
+  const before=n(); tryit(()=>{ const i=D.createElement('img'); i.src='data:image/gif;base64,R0lGODlhAQABAAAAACw='; });
+  tryit(()=>{ const a=D.createElement('a'); a.href='blob:fake/1'; a.download='x.json'; D.body.appendChild(a); a.click(); a.remove(); }); tryit(()=>{ const a=D.createElement('a'); a.setAttribute('href','#top'); D.body.appendChild(a); a.click(); a.remove(); });
+  tryit(()=>{ D.createElement('link').setAttribute('href','data:text/css,a{}'); }); const clean=n()===before;
+  P.close(); return (!missed.length&&clean&&sink.length===trips.length)||{missed,clean,recorded:sink.length}; });
+
+t('T14 the built file holds no string that would issue a network request at run time (complements T1): no network API, no window.open, form, link, image, script, frame or media element, no @import or url(), no location change, no worker, no service worker, no refresh or prefetch hint',()=>{
+  const code=appJs.replace(/\/\*[\s\S]*?\*\//g,'').replace(/(^|[^:\\'"`])\/\/[^\n]*/g,'$1');
+  const pats=[['fetch(',/\bfetch\s*\(/],['XMLHttpRequest',/XMLHttpRequest/],['WebSocket',/WebSocket/],['EventSource',/EventSource/],['sendBeacon',/sendBeacon/],['importScripts',/importScripts/],['serviceWorker',/serviceWorker/],['Worker',/\b(Shared)?Worker\b/],
+    ['window.open',/\bwindow\.open\b|(^|[^\w$.])open\s*\(\s*['"`]/],['location change',/\b(window\.|document\.)?location\s*(\.\s*(href|assign|replace|reload)\b|=[^=])/],['new Image',/new\s+Image\b/],['dynamic import',/(^|[^\w$.])import\s*\(/],
+    ['createElement of a loading element',/createElement\(\s*['"`](script|img|link|iframe|frame|object|embed|video|audio|source|track|form|base|meta)['"`]/i],['form submit',/\.(submit|requestSubmit)\s*\(/],['loading element in markup',/<(script\s[^>]*src|img|link|iframe|frame|object|embed|video|audio|source|track|form|base)\b/i],
+    ['http(s) or protocol-relative address',/(https?:)?\/\/[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}/],['@import or url()',/@import|\burl\s*\(/],['refresh, prefetch or ping',/http-equiv\s*=\s*["']?refresh|rel\s*=\s*["']?(prefetch|preconnect|dns-prefetch|preload|stylesheet)|\bping\s*=/i]];
+  const hits=pats.filter(p=>p[1].test(code)).map(p=>p[0]); const htmlHits=[]; const body=HTML.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'');
+  if(/<(script\s[^>]*src|img|link|iframe|frame|object|embed|video|audio|source|track|form|base)\b/i.test(body)) htmlHits.push('loading element in the page markup'); if(/@import|\burl\s*\((?!\s*['"]?data:)/i.test(body)) htmlHits.push('@import or url() in the style block');
+  return (!hits.length&&!htmlHits.length)||{hits,htmlHits}; });
+
+/* The walk-through: a fresh window, the page's own dialogs, real events only (clicks and typed input; the file chooser's File is handed to the input's change event, as a browser does). */
+const WK={net:[],errs:[],prints:0};
+const wkRejection=r=>WK.errs.push('unhandledRejection: '+(r&&r.message||r)); process.on('unhandledRejection',wkRejection);
+const answerModal=async(S,o)=>{ o=o||{}; const box=await waitFor(()=>S.D.querySelector('.modal-actions')&&S.D.querySelector('.modal'),'a dialog'); const msg=S.D.querySelector('.modal-body').textContent;
+  if(o.text!==undefined){ const inp=box.querySelector('input,textarea'); inp.value=o.text; S.fire(inp,'input'); }
+  const b=[...box.querySelectorAll('.modal-actions button')]; (o.ok===false?b[0]:b[b.length-1]).click(); await waitFor(()=>!S.D.querySelector('.modal'),'the dialog to close'); return msg; };
+const wkClickAdd=(S,lever,list)=>clickAdd(S,lever,list);
+const wkRead=(S,blob)=>new Promise((res,rej)=>{ const fr=new S.w.FileReader(); fr.onload=()=>res(fr.result); fr.onerror=()=>rej(fr.error); fr.readAsText(blob); });
+const wkToday=()=>new Date().toISOString().slice(0,10);
+const WS=await openPage(newIdb(),null,{sink:WK.net,errs:WK.errs,realDialogs:true}); const WSD=WS.D;
+WS.w.print=function(){ WK.prints++; }; WS.w.scrollTo=function(){};   /* jsdom does not implement print or scrollTo */
+WK.downloads=0; { const ac=WS.w.HTMLAnchorElement.prototype.click; WS.w.HTMLAnchorElement.prototype.click=function(){ if(this.hasAttribute('download')){ WK.downloads++; return; } return ac.apply(this,arguments); }; }   /* jsdom cannot "navigate" to a blob: download link; the click is counted instead */ WS.w.eval('window.__BLOBS=[];URL.createObjectURL=function(b){window.__BLOBS.push(b);return "blob:fake/"+window.__BLOBS.length;};URL.revokeObjectURL=function(){};');
+const wkFields=(S,id,o)=>Object.keys(o).forEach(k=>{ const el=S.byId('l-'+id+'-'+k); if(el.type==='checkbox') setCheck(S,'l-'+id+'-'+k,o[k]); else S.typeIn('l-'+id+'-'+k,o[k]); });
+const wkRow=(S,lever,list,idx,fields,path)=>{ wkClickAdd(S,lever,list); const id=S.E('CUR.'+(path||'baseline.'+list)+'['+idx+'].id'); wkFields(S,id,fields); return id; };
+let wkId, wkRows={}, wkA, wkB;
+
+await ta('T14 walk-through 1: the page loads in a fresh window with the recorders in place; the dashboard is empty and the disclaimer shows',async()=>{
+  return (WS.cards().length===0&&/not affiliated/i.test(WS.byId('disclaimer').textContent)&&WS.E('DB.ls')===false&&WK.net.length===0)||{n:WS.cards().length,net:WK.net}; });
+await ta('T14 walk-through 2: + New entity opens the profile; every profile field is filled through its control',async()=>{
+  WS.byId('btnNew').click(); await waitFor(()=>WS.E('CUR')&&WSD.getElementById('f-entity-legalName'),'the new entity view'); wkId=WS.E('CUR.id');
+  WS.typeIn('f-entity-legalName','Walkthrough Test Systems LLC'); WS.typeIn('f-entity-operatingName','Walkthrough Test'); WS.typeIn('f-entity-address','1 Sample Road, Testville'); WS.typeIn('f-entity-cage','1ABC2');
+  WS.typeIn('f-entity-natureOfBusiness','Fictional testing services'); WS.typeIn('f-entity-fyEnd','December 31'); WS.typeIn('f-entity-orgType','Corporation'); WS.typeIn('f-entity-publiclyTraded','No'); WS.typeIn('f-entity-clearance','cleared');
+  setCheck(WS,'f-entity-highestCleared',true); setCheck(WS,'f-entity-isSubcontractor',false); WS.typeIn('f-entity-lastSf328Date','2025-06-30');
+  const e=WS.J('CUR.entity'); return (e.legalName==='Walkthrough Test Systems LLC'&&e.cage==='1ABC2'&&e.orgType==='Corporation'&&e.clearance==='cleared'&&e.highestCleared===true&&e.lastSf328Date==='2025-06-30'&&!rulesInPanel(WS).includes('ENT-02'))||e; });
+await ta('T14 walk-through 3: L1 owners and L5 parents and affiliates are filled and each area is confirmed',async()=>{
+  WS.byId('step-L1').click();
+  wkRows.o1=wkRow(WS,'L1','owners',0,{name:'Alpine Fictional Holdings',country:'Ruritania',pctEquity:'40',pctVoting:'20%',pctOnExercise:'0'});
+  wkRows.o2=wkRow(WS,'L1','owners',1,{name:'Birch Sample Fund',country:'Freedonia',pctEquity:'30',pctVoting:'10'}); setCheck(WS,'complete-L1',true);
+  WS.byId('step-L5').click(); wkRows.pa1=wkRow(WS,'L5','parents',0,{name:'Northwind Fictional Parent',country:'Ruritania',pctOfEntity:'60'});
+  wkRows.af1=wkRow(WS,'L5','affiliates',0,{name:'Cedar Test Ltd',country:'Freedonia',pctOwned:'8',relation:'Subsidiary'}); setCheck(WS,'complete-L5',true);
+  const c=WS.J('CUR.baseline.complete'); return (WS.E('CUR.baseline.owners.length')===2&&WS.E('CUR.baseline.parents.length')===1&&WS.E('CUR.baseline.affiliates.length')===1&&c.L1===true&&c.L5===true)||c; });
+await ta('T14 walk-through 4: L2 rights and voting seats, L3 people (with the U.S. SMO, FSO and ITPSO) are filled and confirmed; L4 shows the SMO',async()=>{
+  WS.byId('step-L2').click(); WS.typeIn('f-baseline-board-votingSeats','5');
+  wkRows.rt1=wkRow(WS,'L2','rights',0,{holder:'Alpine Fictional Holdings',country:'Ruritania',kind:'Information right',basis:'Governance documents'}); setCheck(WS,'complete-L2',true);
+  WS.byId('step-L3').click();
+  wkRows.p1=wkRow(WS,'L3','people',0,{name:'Pat Example',citizenship:'US',residesUS:'Yes','roles-officer':true,'roles-smo':true}); wkRows.p2=wkRow(WS,'L3','people',1,{name:'Quinn Sample',citizenship:'US',residesUS:'Yes','roles-fso':true,'roles-itpso':true}); setCheck(WS,'complete-L3',true);
+  WS.byId('step-L4').click(); const smo=/Pat Example/.test(WS.byId('smoTable').textContent)&&WSD.querySelectorAll('#smoTable [data-smo]').length===1;
+  return (smo&&WS.E('CUR.baseline.rights.length')===1&&WS.E('CUR.baseline.people.length')===2&&WS.E('CUR.baseline.complete.L2')===true&&WS.E('CUR.baseline.complete.L3')===true&&WS.E('CUR.baseline.board.votingSeats')==='5')||{smo}; });
+await ta('T14 walk-through 5: L6 segments, L7 debt, L8 revenue, L9 arrangements and Other factors are filled; L7, L8, L9 and Other are confirmed (L6 has no confirmation)',async()=>{
+  WS.byId('step-L6').click(); wkRows.sg1=wkRow(WS,'L6','segments',0,{name:'Test Division',kind:'Division'}); const noBox=!WSD.getElementById('complete-L6');
+  WS.byId('step-L7').click(); wkRows.d1=wkRow(WS,'L7','debts',0,{creditor:'Delta Sample Bank',country:'Freedonia',conversionPct:'0'}); setCheck(WS,'complete-L7',true);
+  WS.byId('step-L8').click(); WS.typeIn('f-baseline-revenue-fiscalYear','2025'); WS.typeIn('f-baseline-revenue-totalForeignPct','8'); wkRows.rs1=wkRow(WS,'L8','revenue.sources',0,{name:'Eastern Sample Buyer',country:'Ruritania',pct:'3'},'baseline.revenue.sources'); setCheck(WS,'complete-L8',true);
+  WS.byId('step-L9').click(); wkRows.ar1=wkRow(WS,'L9','arrangements',0,{party:'Echo Fictional Partners',country:'Freedonia',pctIncome:'2'}); setCheck(WS,'complete-L9',true);
+  WS.byId('step-OTHER').click(); wkRows.of1=wkRow(WS,'OTHER','otherFactors',0,{description:'A fictional informal influence',party:'Foxtrot Sample Co',country:'Ruritania'}); setCheck(WS,'complete-OTHER',true);
+  const c=WS.J('CUR.baseline.complete'); return (noBox&&['L1','L2','L3','L5','L7','L8','L9','OTHER'].every(k=>c[k]===true)&&WS.E('CUR.baseline.segments.length')===1&&WS.E('CUR.baseline.revenue.sources.length')===1)||{noBox,c}; });
+await ta('T14 walk-through 6: the baseline evaluation shows the ten items, the statements and the disclaimer, and no Error finding is open',async()=>{
+  WS.byId('step-eval').click(); const keys=[...WSD.querySelectorAll('#evalTable tbody tr')].map(r=>r.dataset.item); const got=[...WSD.querySelectorAll('#evalStatements [data-statement]')].map(p=>[p.dataset.statement,p.textContent]);
+  const errs=WS.J('validate(CUR).filter(function(f){return f.sev==="error";}).map(function(f){return f.rule+": "+f.msg;})'); await WS.E('flushSave()');
+  return (JSON.stringify(keys)==='["1","2","3","4","5","6","7a","7b","8","9"]'&&JSON.stringify(got)===JSON.stringify(WANT_STM)&&!errs.length)||{keys,errs}; });
+
+await ta('T14 walk-through 7: scenario 1 is created through the name prompt; Remove, Change and a note give a remove op and an update op; the diff shows the change',async()=>{
+  WS.byId('navScenarios').click(); WS.byId('btnNewScn').click(); await answerModal(WS,{text:'Walk-through scenario one'}); await waitFor(()=>WSD.getElementById('scnName'),'the scenario editor'); wkA=WS.E('CUR.scenarios[0].id');
+  WS.byId('srow-'+wkRows.o2).querySelector('[data-act="srem"]').click(); await waitFor(()=>WS.E('CUR.scenarios[0].ops.some(function(o){return o.op==="remove";})'),'the remove op');
+  WS.byId('srow-'+wkRows.o1).querySelector('[data-act="schange"]').click(); WS.typeIn('s-'+wkRows.o1+'-pctEquity','4'); WS.typeIn('s-'+wkRows.o1+'-pctVoting','4');
+  const ops=WS.J('CUR.scenarios[0].ops.map(function(o){return o.op;})'); WS.typeIn('snote-'+WS.E('CUR.scenarios[0].ops[0].id'),'A fictional real-world change');
+  return (JSON.stringify(ops)==='["remove","update"]'&&WSD.querySelectorAll('#diffTable tbody tr').length===10)||ops; });
+await ta('T14 walk-through 8: scenario 2 is created; Add foreign debt, Change an affiliate and Remove a segment give an add, an update and a remove op',async()=>{
+  WS.byId('scnBack').click(); WS.byId('btnNewScn').click(); await answerModal(WS,{text:'Walk-through scenario two'}); await waitFor(()=>WSD.getElementById('scnName'),'the scenario editor'); wkB=WS.E('CUR.scenarios[1].id');
+  WSD.querySelector('#slist-debts [data-act="sadd"]').click(); await waitFor(()=>WS.E('CUR.scenarios[1].ops.length')===1,'the add op'); const rid=WS.E('CUR.scenarios[1].ops[0].rowId'); WS.typeIn('s-'+rid+'-creditor','Golf Fictional Bank'); WS.typeIn('s-'+rid+'-country','Freedonia');
+  WS.byId('srow-'+wkRows.af1).querySelector('[data-act="schange"]').click(); WS.typeIn('s-'+wkRows.af1+'-pctOwned','9');
+  WS.byId('srow-'+wkRows.sg1).querySelector('[data-act="srem"]').click(); await waitFor(()=>WS.E('CUR.scenarios[1].ops.some(function(o){return o.op==="remove";})'),'the remove op');
+  const ops=WS.J('CUR.scenarios[1].ops.map(function(o){return o.op;})'); return (JSON.stringify(ops)==='["add","update","remove"]'&&WS.E('CUR.baseline.debts.length')===1&&WS.E('CUR.baseline.segments.length')===1)||ops; });
+await ta('T14 walk-through 9: the substance check of scenario 2 is answered (all No) and confirmed; the result page shows the outcome, the statements and the disclaimer',async()=>{
+  pickAll(WS); await confirmSc(WS); const st=WS.J('substanceCheck(CUR,CUR.scenarios[1])'); WS.byId('scnTabResult').click();
+  return (st.complete===true&&WS.byId('resClass').textContent.length>0&&stmOk(WS,'#resStatements')&&/SF 328 \(Rev\. 7\/2026\)|7\/2026/.test(WS.byId('resEdition').textContent))||{complete:st.complete,cls:WS.byId('resClass').textContent}; });
+await ta('T14 walk-through 10: scenario 1 is opened; a confirmed substance-check Yes blocks "Negated" (the safeguard), then every question is answered No and confirmed',async()=>{
+  WS.byId('scnBack').click(); WSD.querySelector('#scnList [data-scn="'+wkA+'"] [data-act="sopen"]').click(); await waitFor(()=>WSD.getElementById('scnSC'),'the substance check');
+  pickAll(WS,{'SC-1':'yes'}); await confirmSc(WS); const y=WS.J('substanceCheck(CUR,CUR.scenarios[0])'); WS.byId('scnTabResult').click(); const clsYes=WS.byId('resClass').textContent;
+  WS.byId('scnTabEdit').click(); pickAll(WS); await confirmSc(WS); const st=WS.J('substanceCheck(CUR,CUR.scenarios[0])'); WS.byId('scnTabResult').click(); const a=WS.byId('resClass').textContent;
+  return (y.blocksNegated===true&&clsYes!=='Negated'&&st.complete===true&&st.blocksNegated===false&&a.length>0&&stmOk(WS,'#resStatements'))||{yesBlocks:y.blocksNegated,clsYes,complete:st.complete,a}; });
+await ta('T14 walk-through 11: Print report (window.print stubbed) and the compare view show the statements; the print area is filled',async()=>{
+  WS.byId('btnPrintResult').click(); await sleep(30); const printed=WK.prints===1&&stmOk(WS,'#printArea');
+  WS.byId('navCompare').click(); await sleep(20); const cmp=stmOk(WS,'#compareView')&&/Walk-through scenario one/.test(WS.byId('compareView').textContent)&&/Walk-through scenario two/.test(WS.byId('compareView').textContent);
+  WS.byId('navScenarios').click(); const lnk=WSD.querySelector('#scnList [data-scn="'+wkA+'"] [data-act="sopen"]'); if(lnk) lnk.click(); await waitFor(()=>WSD.getElementById('scnTabResult'),'the scenario page'); WS.byId('scnTabResult').click();
+  return (printed&&cmp)||{printed,cmp,prints:WK.prints}; });
+await ta('T14 walk-through 12: Mark adopted opens the dialog; an empty entry is refused with reasons; a valid entry adopts scenario 1 through the dialog',async()=>{
+  WS.byId('btnAdopt').click(); await waitFor(()=>WSD.getElementById('adoptDialog'),'the adopt dialog'); WS.byId('adoptConfirm').click(); await sleep(20);
+  const refused=!!WSD.getElementById('adoptReasons')&&WS.E('CUR.scenarios[0].status')==='draft'; WS.byId('adoptDate').value=wkToday(); WS.byId('adoptName').value='Ann Example'; WS.byId('adoptTitle').value='Senior Official'; WS.byId('adoptAttest').checked=true;
+  WS.byId('adoptConfirm').click(); await waitFor(()=>!WSD.getElementById('adoptDialog'),'the dialog to close'); await sleep(30);
+  return (refused&&WS.E('CUR.scenarios[0].status')==='adopted'&&WS.E('CUR.scenarios[0].adoption.attest.confirmed')===true&&!!WSD.getElementById('btnExport')&&stmOk(WS,'#resStatements'))||{refused,status:WS.E('CUR.scenarios[0].status'),reasons:reasonsOf(WS,'adoptReasons')}; });
+await ta('T14 walk-through 13: the export dialog opens, Download writes one JSON file through a Blob (URL.createObjectURL stubbed) and the dialog closes',async()=>{
+  WS.byId('btnExport').click(); await waitFor(()=>WSD.getElementById('exportDialog'),'the export dialog'); const stm=stmOk(WS,'#expStatements'); const n0=WS.E('window.__BLOBS.length');
+  WS.byId('expDownload').click(); await waitFor(()=>WS.E('window.__BLOBS.length')===n0+1&&!WSD.getElementById('exportDialog'),'the download'); const e=JSON.parse(await wkRead(WS,WS.w.__BLOBS[n0]));
+  return (stm&&e.format==='foci-prep-sf328-handoff'&&/\.json$/.test(WS.E('window.__lastDownload.name')))||{stm,format:e.format}; });
+await ta('T14 walk-through 14: Reopen as draft (the page\'s own confirmation) returns scenario 1 to a draft; Mark adopted adopts it again through the dialog',async()=>{
+  WS.byId('btnReopen').click(); const msg=await answerModal(WS,{ok:true}); await waitFor(()=>WS.E('CUR.scenarios[0].status')==='draft','the reopen'); await sleep(20); WS.byId('scnTabResult').click();
+  WS.byId('btnAdopt').click(); await waitFor(()=>WSD.getElementById('adoptDialog'),'the adopt dialog'); WS.byId('adoptDate').value=wkToday(); WS.byId('adoptName').value='Ann Example'; WS.byId('adoptTitle').value='Senior Official'; WS.byId('adoptAttest').checked=true;
+  WS.byId('adoptConfirm').click(); await waitFor(()=>!WSD.getElementById('adoptDialog'),'the dialog to close'); await sleep(30);
+  return (msg.length>0&&WS.E('CUR.scenarios[0].status')==='adopted'&&WS.E('CUR.audit.filter(function(a){return a.action==="Scenario adopted";}).length')===2)||{msg,status:WS.E('CUR.scenarios[0].status'),reasons:reasonsOf(WS,'adoptReasons')}; });
+await ta('T14 walk-through 15: Start next baseline (the page\'s own confirmation) creates and opens a second record whose areas are unconfirmed',async()=>{
+  WS.byId('btnNextBaseline').click(); const msg=await answerModal(WS,{ok:true}); await waitFor(()=>WS.E('CUR&&CUR.parentId')===wkId,'the new record to open'); await sleep(20);
+  return (/next baseline/i.test(msg)&&Object.values(WS.J('CUR.baseline.complete')).every(v=>v===false)&&WS.E('CUR.scenarios.length')===0)||msg; });
+await ta('T14 walk-through 16: Full backup writes the backup Blob; Import backup with that file shows the page\'s own confirmation and restores',async()=>{
+  WS.byId('btnEntBack').click(); await waitFor(()=>WS.cards().length===2,'the dashboard with two records'); const n0=WS.E('window.__BLOBS.length');
+  WS.byId('btnBackup').click(); await waitFor(()=>WS.E('window.__BLOBS.length')===n0+1,'the backup'); const txt=await wkRead(WS,WS.w.__BLOBS[n0]); const e=JSON.parse(txt);
+  const inp=WS.byId('impFile'); let clicks=0; inp.click=()=>{ clicks++; }; WS.byId('btnImport').click();
+  Object.defineProperty(inp,'files',{value:[new WS.w.File([txt],'backup.json',{type:'application/json'})],configurable:true}); WS.fire(inp,'change'); const msg=await answerModal(WS,{ok:true}); await sleep(60);
+  return (e.format==='foci-prep-tool-backup'&&e.count===2&&clicks===1&&/integrity check passed/.test(msg)&&WS.cards().length===2&&inp.value==='')||{format:e.format,count:e.count,clicks,msg:msg.slice(0,80),cards:WS.cards().length}; });
+await ta('T14 walk-through 17: Delete on the second record (the page\'s own confirmation) removes it; the first record stays',async()=>{
+  const kid=WS.cards().find(c=>c.dataset.id!==wkId); kid.querySelector('[data-act="del"]').click(); const msg=await answerModal(WS,{ok:true}); await waitFor(()=>WS.cards().length===1,'the record to go');
+  return (/cannot be recovered/.test(msg)&&WS.cards()[0].dataset.id===wkId)||msg; });
+await ta('T14 the walk-through ends with zero recorded network calls and zero uncaught errors, console errors or unhandled rejections; no dialog is left open',async()=>{
+  await sleep(100); const open=!!WSD.querySelector('.modal'); WS.close(); process.removeListener('unhandledRejection',wkRejection);
+  return (WK.net.length===0&&WK.errs.length===0&&!open&&NET_CALLS.length===0&&WK.downloads===2)||{net:WK.net,errs:WK.errs.slice(0,5),open,downloads:WK.downloads}; });
+
+
+/* ═══════════════ About view (DESIGN.md section 12, item 12) ═══════════════ */
+H('About: the Settings view shows the release, form edition, storage mode and research basis from the build constants');
+await ta('About: aboutRelease, aboutFormEdition, aboutStorage, aboutResearchDate, aboutLibraryRelease and aboutResearchNote show the constants as text; aboutGlossary and the statements are there too',async()=>{
+  const A=await openPage(newIdb()); A.byId('navSettings').click(); await waitFor(()=>A.D.getElementById('aboutRelease'),'the About card');
+  const rb=A.J('RESEARCH_BASIS'); const g=id=>A.byId(id).textContent; const kids=['aboutResearchDate','aboutLibraryRelease','aboutResearchNote','aboutRelease','aboutFormEdition','aboutStorage'].reduce((n,id)=>n+A.byId(id).children.length,0);
+  const r={date:g('aboutResearchDate')===rb.date&&rb.date.length>0,lib:g('aboutLibraryRelease')===rb.libraryRelease&&rb.libraryRelease.length>0,note:g('aboutResearchNote')===rb.note&&rb.note.length>0,
+    rel:g('aboutRelease').endsWith('v'+A.E('RELEASE_VERSION'))&&g('aboutRelease')===A.E('PRODUCT')+' v'+A.E('RELEASE_VERSION'),ed:g('aboutFormEdition')===A.E('FORM_EDITION'),st:g('aboutStorage')==='IndexedDB, this browser only',gl:g('aboutGlossary')===A.E('AGENCY_GLOSSARY'),stm:stmOk(A,'#aboutStatements'),kids:kids===0};
+  A.close(); const L=await openPage(null); L.byId('navSettings').click(); await waitFor(()=>L.D.getElementById('aboutStorage'),'the About card (fallback)'); const ls=L.byId('aboutStorage').textContent; L.close();
+  return (Object.values(r).every(v=>v===true)&&/^localStorage/.test(ls))||{r,ls}; });
+
+/* ═══════════════ DOCS: the documents quote the build's constants verbatim ═══════════════ */
+H('DOCS. The user manual and the security fact sheet quote the build verbatim');
+{
+  const ROOT=path.join(HERE,'..'); const MAN=fs.readFileSync(path.join(ROOT,'02_DOCS','FOCI_Prep_Tool_User_Manual.md'),'utf8'); const FS_=fs.readFileSync(path.join(ROOT,'02_DOCS','FOCI_Prep_Tool_Security_Fact_Sheet.md'),'utf8');
+  /* Allowed differences only: line wrapping and runs of whitespace, a blockquote marker at the start of a wrapped line, and a backslash before a Markdown punctuation character. */
+  const norm=x=>String(x).replace(/\r/g,'').replace(/^[ \t]*>[ \t]?/gm,'').replace(/\\([\\`*_{}\[\]()<>#+\-.!|~&"'$%^=:;,?\/@])/g,'$1').replace(/\s+/g,' ').trim();
+  const MN=norm(MAN), FN=norm(FS_);
+  const DP=await openPage(newIdb());
+  const quote=(label,doc,docName,text)=>t('DOCS '+docName+' quotes '+label+' exactly',()=>{ const q=norm(text); if(!q) return 'empty constant'; if(doc.includes(q)) return true;
+    let i=0; while(i<q.length&&doc.includes(q.slice(0,i+1))) i++; return {mismatchAt:i,expected:q.slice(Math.max(0,i-20),i+40),shortest:'the longest prefix found in the document ends at character '+i}; });
+  Object.entries(STATEMENT_TEXT).forEach(([k,v])=>quote('the "'+k+'" statement','' +MN,'manual',v)); quote('the disclaimer',MN,'manual',DISCLAIMER_TEXT);
+  quote('NEGATED_LINE',MN,'manual',DP.E('NEGATED_LINE')); quote('AGENCY_GLOSSARY',MN,'manual',DP.E('AGENCY_GLOSSARY')); quote('the attestation text',MN,'manual',DP.E('ATTEST_TEXT')); quote('the tier notice',MN,'manual',DP.E('TIER_NOTICE'));
+  DP.J('Object.keys(OUTCOME_CLASSES).map(function(k){return OUTCOME_CLASSES[k].label;})').forEach(l=>quote('the outcome class label "'+l+'"',MN,'manual',l));
+  quote('PINNED_CSP (build_release.py)',FN,'fact sheet',PIN);
+  t('DOCS the tier notice begins "Indication only." and the constants above are the ones the page shows',()=>/^Indication only\./.test(DP.E('TIER_NOTICE'))&&DP.E('DISCLAIMER')===DISCLAIMER_TEXT||DP.E('TIER_NOTICE'));
+  [['manual',MAN],['fact sheet',FS_]].forEach(([n,d])=>{
+    t('DOCS the '+n+' contains no number followed by "day" or "days"',()=>{ const m=d.match(/\b\d+\s*[- ]?\s*(calendar\s+|business\s+|working\s+)?days?\b/i); return !m||m[0]; });
+    t('DOCS the '+n+' contains none of the T10 suggestion phrases (to make, would become No, consider removing, you could, instead, try)',()=>{ const m=SUGGEST.map(r=>d.match(r)).filter(Boolean).map(x=>x[0]); return !m.length||m; }); });
+  DP.close();
+}
+
 H('Offline: no network call was attempted by any page in this run');
 t('network tripwire recorded nothing', ()=>NET_CALLS.length===0||NET_CALLS.slice());
 
 }catch(e){ fail++; failures.push('suite error'); console.log('  THROW suite  -> '+(e&&e.stack||e)); }
 
 /* ═══════════════ SUMMARY ═══════════════ */
+console.log('\nPER-SECTION COUNTS (PASS/FAIL; cases under a heading with no T number are counted as "other"):');
+{ const keys=Object.keys(SEC).sort((a,b)=>{ const rk=x=>x==='other'?2e9:x==='DOCS'?1e9:+x.slice(1); const na=rk(a), nb=rk(b); return na-nb; });
+  keys.forEach(k=>console.log('  '+k.padEnd(6)+' PASS '+String(SEC[k].pass).padStart(5)+'   FAIL '+String(SEC[k].fail).padStart(3))); }
 console.log('\nPASS '+pass+'   FAIL '+fail);
 if(fail){ console.log('FAILED: '+failures.join(' | ')); process.exit(1); }
 process.exit(0);

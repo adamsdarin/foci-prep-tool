@@ -2736,8 +2736,11 @@ async function showSettings(){
   el.innerHTML='<div class="card"><h2>Settings</h2>'
     +'<p class="flabel">Theme</p><div class="dashbar"><button class="btn'+(s.theme==='light'?' primary':'')+'" type="button" data-set="theme:light">Light</button><button class="btn'+(s.theme==='dark'?' primary':'')+'" type="button" data-set="theme:dark">Dark</button></div>'
     +'<button class="btn" type="button" id="setBack">Back to dashboard</button></div>'
-    +'<div class="card"><h2>About this build</h2><table class="sum"><tr><td>Release</td><td>'+esc(PRODUCT)+' v'+esc(RELEASE_VERSION)+'</td></tr><tr><td>Form edition</td><td>'+esc(FORM_EDITION)+'</td></tr>'
-    +'<tr><td>Storage</td><td>'+(DB.ls?'localStorage (IndexedDB unavailable)':'IndexedDB, this browser only')+'</td></tr></table></div>'
+    +'<div class="card"><h2>About this build</h2><table class="sum"><tr><td>Release</td><td id="aboutRelease">'+esc(PRODUCT)+' v'+esc(RELEASE_VERSION)+'</td></tr><tr><td>Form edition</td><td id="aboutFormEdition">'+esc(FORM_EDITION)+'</td></tr>'
+    +'<tr><td>Storage</td><td id="aboutStorage">'+(DB.ls?'localStorage (IndexedDB unavailable)':'IndexedDB, this browser only')+'</td></tr>'
+    +'<tr><td>Research date</td><td id="aboutResearchDate">'+esc(RESEARCH_BASIS.date)+'</td></tr>'
+    +'<tr><td>Library release</td><td id="aboutLibraryRelease">'+esc(RESEARCH_BASIS.libraryRelease)+'</td></tr></table>'
+    +'<p class="small" id="aboutResearchNote">'+esc(RESEARCH_BASIS.note)+'</p></div>'
     +'<div class="card"><p class="small" id="aboutGlossary">'+esc(AGENCY_GLOSSARY)+'</p></div>'
     +'<div class="card" id="aboutStatements"><h2>Required statements</h2></div>';
   document.getElementById('aboutStatements').appendChild(statementsEl(true));
