@@ -145,7 +145,7 @@ An adopted scenario is read-only. "Reopen as draft" clears `adoption` with an au
 
 ### 2.8 Next baseline
 
-"Start next baseline from this adopted scenario" creates a new record whose baseline is the adopted snapshot state, with `parentId` set and an audit entry. The earlier record is untouched. This is the SF 328 tool's `startNext()` pattern.
+"Start next baseline from this adopted scenario" creates a new record whose baseline is the adopted snapshot state, with `parentId` set and an audit entry. The earlier record is untouched. This is the SF 328 tool's `startNext()` pattern. Built in slice S11: `asOf` is the adoption date; every completeness confirmation, scenario and reviewed warning is cleared, so each area must be confirmed again for the new date; the earlier audit is not copied; revenue is the Q7 revenue used by the adopted snapshot, as in the export.
 
 ---
 
@@ -349,8 +349,9 @@ The hash follows the SF 328 tool's backup rule (hash of `JSON.stringify` of the 
 | debts[] | L7 rows: {creditor, country, kind, amount, collateral, convertible, conversionPct, inDefault, controlCovenant} |
 | revenue | the revenue used for Q7: {fiscalYear, totalForeignPct, sources[{name, country, address, pct, nature}]} |
 | individuals[] | people in a management position (any role other than observer only) with `foreignRole`, the same set that makes Q8 Yes: {name, title, citizenship, immigration, status, foreignInterest: foreignRoleParty, foreignAddress, jobForeign: foreignRole}; other statement fields blank (OD-6) |
-| explain['9'] | the user's own `otherFactors` descriptions, one per line; no other `explain` key is filled |
-| not exported | id, status, created, updated, other `explain` keys, addressed, docs, financials, remarks, cert, dismissed, audit; rows carry no ids |
+| explain['9'] | the user's own `otherFactors` descriptions, one per line |
+| explain['5'] | only when Q5 is Yes solely through Q5-D5 (joint-venture technology sharing), so no arrangement row exists: a factual statement built from the recorded joint-venture facts (party, country, technology shared), never advice. Added in build slice S11 after the S10 cross-tool run showed the SF 328 tool's Q5-05 warning. No other `explain` key is filled |
+| not exported | id, status, created, updated, `explain` keys other than 9 and 5, addressed, docs, financials, remarks, cert, dismissed, audit; rows carry no ids |
 | all rows | every `country` or `citizenship` field carries the effective country (2.4) |
 
 Fields with no SF 328 counterpart (for example debt `role`, `heldAt`, observer rights) are not put into `sf328Record`; they appear in `evaluation.reasons` where they decided an answer.

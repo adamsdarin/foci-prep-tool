@@ -48,3 +48,6 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-13 | S10 adoption dialog, frozen snapshot, read-only lock and reopen, export envelope and SF 328 mapping, ADP rules | implementer | sonnet | done, about 309k tokens | none |
 | 2026-12-13 | S10 tests: T11 refusals, snapshot, envelope hash, vocabularies, cross-tool run of the SF 328 tool's own validate on the export (none of the required rules fired) (1558 pass) | test-writer | sonnet | done, about 282k tokens | none |
 | 2026-12-13 | S10 verify and commit; DESIGN.md 2.3 and 10.3 record the foreignAddress field added in S4 | mechanic | haiku | done | none |
+| 2026-12-13 | S11 backup and restore (hash, count, 20 MB limit, prototype keys), escaping sweep (no raw interpolation found), next baseline from an adopted scenario, Q5 explanation in the export for the Q5-D5-only case | implementer | sonnet | done, about 148k tokens | none |
+| 2026-12-13 | S11 tests: T12 completed, T13 sweep across about 60 views, next baseline, Q5-D5 export with cross-tool check (1603 pass; 10 product mutants all caught) | test-writer | sonnet | done | none |
+| 2026-12-13 | S11 verify and commit; DESIGN.md 2.8 and 10.3 record the S11 choices (confirmations reset on next baseline; explain['5'] for the Q5-D5-only case) | mechanic | haiku | done | none |

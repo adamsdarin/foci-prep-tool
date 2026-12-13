@@ -135,6 +135,9 @@ table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text
   <section id="dashView">
     <div class="dashbar">
       <button class="btn primary" type="button" id="btnNew">+ New entity</button>
+      <button class="btn" type="button" id="btnBackup">Full backup</button>
+      <button class="btn" type="button" id="btnImport">Import backup</button>
+      <input type="file" id="impFile" class="hidden" accept=".json,application/json" aria-label="Choose a backup file">
       <input type="search" id="dashSearch" placeholder="Search name or CAGE" aria-label="Search entities">
     </div>
     <div id="dashCards"></div>
@@ -422,6 +425,54 @@ async function sha256Hex(data){
   const bytes=(typeof data==='string')?new TextEncoder().encode(data):data;
   try{ if(window.crypto&&window.crypto.subtle&&window.crypto.subtle.digest){ const d=await window.crypto.subtle.digest('SHA-256',bytes); return hexOf(new Uint8Array(d)); } }catch(e){}
   return sha256Js(bytes);
+}
+
+/* ── backup and restore (DESIGN.md 11; reused from the SF 328 tool's makeBackup/readBackup/importBackupText) ─────────────
+   A backup carries a SHA-256 of its records and their count. A file changed after it was made is refused before anything is shown,
+   let alone imported. New here: a file over 20 MB is refused before it is parsed (the SF 328 tool sets no limit; DESIGN.md 11 does). */
+const BACKUP_FORMAT='foci-prep-tool-backup';
+const MAX_IMPORT_BYTES=20*1024*1024;
+async function makeBackup(records){
+  const body=JSON.stringify(records);
+  return JSON.stringify({format:BACKUP_FORMAT,formatVersion:1,release:RELEASE_VERSION,created:nowIso(),count:records.length,sha256:await sha256Hex(body),records:records},null,1);
+}
+/* tooBig(n) is true when a size in bytes is over the limit. */
+function tooBig(n){ return typeof n==='number'&&n>MAX_IMPORT_BYTES; }
+function sizeRefusal(){ return 'This file is larger than '+(MAX_IMPORT_BYTES/1048576)+' MB, which is more than a backup from this tool is expected to be. It was not read.'; }
+async function readBackup(text){
+  if(typeof text!=='string') throw new Error('This is not a backup file (it is not text).');
+  if(tooBig(text.length)||(text.length*3>MAX_IMPORT_BYTES&&tooBig(new TextEncoder().encode(text).length))) throw new Error(sizeRefusal());
+  let p; try{ p=JSON.parse(text); }catch(e){ throw new Error('This is not a backup file (it is not JSON).'); }
+  if(!p||p.format!==BACKUP_FORMAT) throw new Error('This is not a FOCI Prep Tool backup.');
+  if(!Array.isArray(p.records)) throw new Error('The backup has no records.');
+  if(p.count!==p.records.length) throw new Error('The backup says it holds '+p.count+' records but holds '+p.records.length+'.');
+  if(await sha256Hex(JSON.stringify(p.records))!==p.sha256) throw new Error('The backup failed its integrity check: it has been changed since it was made.');
+  return p;
+}
+async function backupAll(){ await flushSave(); const all=await storeAll(); const text=await makeBackup(all);
+  downloadBytes(new TextEncoder().encode(text),'FOCI_Prep_Tool_backup_'+todayIso().replace(/-/g,'')+'.json','application/json'); toast('Backed up '+plural(all.length,'record')+'.'); return text; }
+/* importBackupText(text) -> {add, replace, skip}, {refused: message} or {cancelled:true}. Every record goes through normalizeRecord (which strips prototype keys);
+   a record whose id is itself a prototype key is given a new id. A record is added when new, replaces yours only when its `updated` is later, and is otherwise left alone. */
+async function importBackupText(text){
+  let p; try{ p=await readBackup(text); }catch(e){ await window.uiConfirm(e.message,{ok:'OK',cancel:'Close'}); return {refused:e.message}; }
+  const mine=await storeAll(); const byId=Object.create(null); mine.forEach(function(r){ byId[r.id]=r; });
+  const plan=p.records.map(normalizeRecord).map(function(r){ if(BAD_KEYS[r.id]) r.id=uid('foci'); const have=byId[r.id];
+    return {r:r,act:!have?'add':(String(r.updated)>String(have.updated)?'replace':'skip')}; });
+  const n={add:0,replace:0,skip:0}; plan.forEach(function(x){ n[x.act]++; });
+  const ok=await window.uiConfirm('Backup from '+String(p.created).slice(0,10)+' (release '+String(p.release)+'), integrity check passed.\n\n'
+    +n.add+' new record(s) will be added.\n'+n.replace+' record(s) are newer than yours and will replace them.\n'+n.skip+' record(s) are the same age or older than yours and will be left alone.',{ok:'Import',cancel:'Cancel'});
+  if(!ok) return {cancelled:true};
+  for(const x of plan){ if(x.act==='skip') continue; addAudit(x.r,'Imported from backup',String(p.created).slice(0,10)+' · '+x.act); await storePut(x.r); }
+  await renderDashboard(); toast('Imported '+(n.add+n.replace)+' record(s).');
+  return n;
+}
+/* importBackupFile(file): the size is checked from the file's own size before a byte is read. */
+async function importBackupFile(file){
+  if(!file) return {cancelled:true};
+  if(tooBig(file.size)){ await window.uiConfirm(sizeRefusal(),{ok:'OK',cancel:'Close'}); return {refused:sizeRefusal()}; }
+  const text=await new Promise(function(res,rej){ const fr=new FileReader(); fr.onload=function(){ res(String(fr.result)); }; fr.onerror=function(){ rej(fr.error); }; fr.readAsText(file); }).catch(function(){ return null; });
+  if(text==null){ const m='The file could not be read.'; await window.uiConfirm(m,{ok:'OK',cancel:'Close'}); return {refused:m}; }
+  return importBackupText(text);
 }
 
 /* ── required statements and disclaimer (DESIGN.md section 9) ────────
@@ -1774,6 +1825,36 @@ function reopenScenario(record,scenarioId){
   return true;
 }
 
+/* ── next baseline (DESIGN.md 2.8; the SF 328 tool's startNext() pattern) ───────────────────────────────────────────────
+   nextBaselineRecord(record, scenarioId) -> {ok:true, record} or {ok:false, reasons}. It builds a new record from the adopted scenario's frozen
+   snapshot and changes nothing on the earlier record. Copied: the entity profile and every lever list, the board figure and the revenue figures that
+   counted for Question 7 (as the export does), all from the snapshot state. Reset: a new id and dates, `parentId` set to the earlier record, no scenarios,
+   no reviewed warnings, every completeness confirmation unchecked (the user confirms the new baseline's areas again), `asOf` set to the adoption date.
+   The earlier record's own audit trail is not copied. Only an adopted scenario with a readable snapshot qualifies. */
+function nextBaselineRecord(record,scenarioId){
+  const s=findScenario(record,scenarioId);
+  if(!s) return {ok:false,reasons:[{code:'scenario',msg:'The scenario was not found.'}]};
+  if(s.status!=='adopted') return {ok:false,reasons:[{code:'status',msg:'A next baseline can be started only from an adopted scenario; this scenario is '+(SCN_STATUS_LABEL[s.status]||s.status).toLowerCase()+'.'}]};
+  const sn=frozenOf(s);
+  if(!sn) return {ok:false,reasons:[{code:'snapshot',msg:'The adoption has no readable frozen snapshot.'}]};
+  const st=clone(sn.state), t=nowIso(), base={asOf:validIso(txt(s.adoption.date))?txt(s.adoption.date):'',complete:{L1:false,L2:false,L3:false,L5:false,L7:false,L8:false,L9:false,OTHER:false},board:plainObj(st.board)?st.board:{votingSeats:''}};
+  LIST_PATHS.forEach(function(p){ const k=p.slice('baseline.'.length); base[k]=Array.isArray(st[k])?st[k]:[]; });
+  base.revenue=plainObj(st.revenueQ7)?st.revenueQ7:(plainObj(st.revenue)?st.revenue:{fiscalYear:'',totalForeignPct:'',sources:[]});
+  const r=normalizeRecord({id:uid('foci'),schema:SCHEMA_VERSION,created:t,updated:t,parentId:record.id,entity:plainObj(st.entity)?st.entity:{},baseline:base,scenarios:[],dismissed:{},
+    audit:[{ts:t,action:'Created',detail:'Next baseline from the adopted scenario “'+(txt(s.name)||'unnamed scenario')+'” (adopted '+txt(s.adoption.date)+') of “'+(txt(record.entity&&record.entity.legalName)||'unnamed entity')+'” '+record.id}]});
+  return {ok:true,record:r};
+}
+/* On the user's click: confirm, store the new record, open it. The earlier record is not written. */
+async function startNextBaseline(scenarioId){
+  if(!CUR) return {ok:false,reasons:[{code:'record',msg:'No entity is open.'}]};
+  const res=nextBaselineRecord(CUR,scenarioId); if(!res.ok){ toast(res.reasons[0].msg); return res; }
+  const s=findScenario(CUR,scenarioId);
+  const ok=await window.uiConfirm('Start a next baseline from “'+(txt(s.name)||'unnamed scenario')+'”?\n\nA new entity record is created whose baseline is the structure frozen when this scenario was adopted. The completeness confirmations are cleared, so each area is confirmed again. This record and its scenarios are not changed.',{ok:'Start next baseline',cancel:'Cancel'});
+  if(!ok) return {ok:false,cancelled:true};
+  await flushSave(); await storePut(res.record); await openRecord(res.record.id); toast('Next baseline started.');
+  return res;
+}
+
 /* ── export for the SF 328 tool (DESIGN.md section 10) ─────────────────────────────────────────────────────────────── */
 const EXPORT_FORMAT='foci-prep-sf328-handoff', EXPORT_FORMAT_VERSION=1;
 const RESEARCH_BASIS={date:'2026-12-12',libraryRelease:'policy-nisp-20261210-fr-2026-25027',
@@ -1812,6 +1893,16 @@ function effC(x){ return effCountry(x)||txt(x.country); }
 /* Right bases the SF 328 tool does not have map to its own: a debt covenant is an investor-rights style contract; an informal or oral understanding is "Other" and says so. */
 function sfBasis(b){ return b==='Debt covenant'?'Contract, side letter or investor rights':(b==='Informal or oral understanding'?'Other':txt(b)); }
 function sfRoles(p){ return roleNames(p).map(function(k){ return ROLE_LABEL[k]; }).join(', '); }
+/* Question 5 explanation when Yes rests only on joint-venture technology or IP sharing (rule Q5-D5): the export then has no arrangement row, and the SF 328 tool's Q5-05 asks for a
+   row or a description. The text is built only from the recorded facts (the venture, its country, its purpose and controlling partner as entered); the tool records that technology
+   is shared, not what it is, and says so. It is never filled when an arrangement row exists, and states nothing else. */
+function q5JointVentureText(rec,answers,arrangements){
+  if(answers['5']!=='yes'||arrangements.length) return '';
+  return rows(rec,'baseline.affiliates').filter(function(a){ return a.relation==='Joint venture'&&a.techShare===true; }).map(function(a){
+    const c=effC(a);
+    return 'Joint venture '+(txt(a.name)||'(unnamed joint venture)')+(c?' ('+c+')':'')+': technology or IP is shared with a partner; no description of the technology is recorded.'
+      +(txt(a.purpose)?' Purpose of the venture as recorded: '+txt(a.purpose)+'.':'')+(txt(a.controlling)?' Controlling partner as recorded: '+txt(a.controlling)+'.':''); }).join('\n');
+}
 /* buildSf328Record(snapshot) -> the sf328Record of DESIGN.md 10.3, from the frozen state only. Rows carry no ids; the certification, documents, financials,
    remarks, other explanations and the audit trail are not exported. */
 function buildSf328Record(sn){
@@ -1854,6 +1945,7 @@ function buildSf328Record(sn){
     .concat(rows(rec,'baseline.segments').filter(function(x){ return x.cleared===true&&(x.kind==='Division'||x.kind==='Branch office'); }).map(function(x){ return {name:txt(x.name),cage:txt(x.cage),relation:x.kind}; }));
   const nine=rows(rec,'baseline.otherFactors').map(function(x){ return txt(x.description); }).filter(Boolean).join('\n');
   const explain={}; if(nine) explain['9']=nine;
+  const q5=q5JointVentureText(rec,answers,arrangements); if(q5) explain['5']=q5;
   return {schema:SCHEMA_VERSION,
     org:{legalName:txt(ent.legalName),cage:txt(ent.cage),address:txt(ent.address),orgType:txt(ent.orgType),publiclyTraded:txt(ent.publiclyTraded),fyEnd:txt(ent.fyEnd),natureOfBusiness:txt(ent.natureOfBusiness),csa:'DCSA'},
     submission:{reason:'',consolidated:false,covered:covered,priorDate:validIso(txt(ent.lastSf328Date))?txt(ent.lastSf328Date):'',changeExplanation:''},
@@ -2335,7 +2427,8 @@ function adoptionBlockHtml(s,pre){
 function resultActionsHtml(s){
   if(s.status==='draft') return '<div class="scn-actions" id="resActions"><button class="btn primary" type="button" id="btnAdopt" data-act="sadopt">Mark adopted…</button></div>';
   if(s.status==='adopted') return adoptionBlockHtml(s,'res')+'<div class="scn-actions" id="resActions"><button class="btn primary" type="button" id="btnExport" data-act="sexport">Export for the SF 328 tool…</button>'
-    +'<button class="btn" type="button" id="btnReopen" data-act="sreopen">Reopen as draft</button></div>';
+    +'<button class="btn" type="button" id="btnReopen" data-act="sreopen">Reopen as draft</button>'
+    +'<button class="btn" type="button" id="btnNextBaseline" data-act="snext">Start next baseline from this scenario…</button></div>';
   return '';
 }
 function resultHtml(s,res){
@@ -2586,6 +2679,7 @@ async function onScnClick(e){
   if(!s) return;
   if(act==='sadopt'){ if(s.status!=='draft') return; const dr=await openAdoptDialog(s.id); if(dr&&dr.ok){ touch(); SCN_TAB='result'; renderScenarios(); toast('Marked adopted.'); } return; }
   if(act==='sexport'){ if(s.status!=='adopted') return; await openExportDialog(s.id); return; }
+  if(act==='snext'){ if(s.status!=='adopted') return; await startNextBaseline(s.id); return; }
   if(act==='sreopen'){
     if(s.status!=='adopted') return;
     const ok=await window.uiConfirm('Reopen “'+(txt(s.name)||'unnamed scenario')+'” as a draft?\n\nThe adoption date, the attestation and the frozen snapshot are cleared, and the scenario can be edited again. The record keeps an audit entry. A file already exported is not affected.',{ok:'Reopen as draft',cancel:'Keep it adopted'});
@@ -2657,6 +2751,9 @@ function bindGlobal(){
   document.getElementById('navSettings').onclick=showSettings;
   document.getElementById('btnEntBack').onclick=showDashboard;
   document.getElementById('btnNew').onclick=newRecord;
+  document.getElementById('btnBackup').onclick=backupAll;
+  document.getElementById('btnImport').onclick=function(){ document.getElementById('impFile').click(); };
+  document.getElementById('impFile').addEventListener('change',async function(e){ const f=e.target.files&&e.target.files[0]; e.target.value=''; if(f) await importBackupFile(f); });
   document.getElementById('dashSearch').oninput=renderDashboard;
   document.getElementById('dashCards').addEventListener('click',async function(e){
     const b=e.target.closest('[data-act]'); const card=e.target.closest('.dcard'); if(!b||!card) return; const id=card.dataset.id;

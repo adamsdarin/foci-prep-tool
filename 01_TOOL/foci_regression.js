@@ -2961,6 +2961,7 @@ const ALLOWED_CTL={
   /* S8 */ 'stab:edit':'scenario page bar: Changes (S8)','stab:result':'scenario page bar: Result (S8)','sprint':'Print report (S8)',
   /* S10 */ 'act:sadopt':'Mark adopted (opens the adopt dialog; adopting writes no op)','act:sexport':'Export (opens the export dialog; writes no op)','act:sreopen':'Reopen as draft (confirmation declined; reopening writes no op)',
   'button:#adoptConfirm':'adopt dialog: Mark adopted','button:#adoptCancel':'adopt dialog: Cancel','input:#adoptAttest':'adopt dialog: attestation checkbox','button:#expDownload':'export dialog: Download','button:#expCancel':'export dialog: Close',
+  /* S11 */ 'button:#btnBackup':'Full backup (writes a file, no op)','button:#btnImport':'Import backup (opens the file chooser, no op)','input:#impFile':'Import backup file chooser (no op)','act:snext':'Start next baseline (confirmation declined; a new entity record, never an op)',
   /* settings */ 'set:theme':'theme','set:layout':'layout'};
 function ctlKey(el){
   const d=el.dataset, tag=el.tagName.toLowerCase(), type=(el.type||'').toLowerCase();
@@ -3387,8 +3388,9 @@ Object.keys(EX).forEach(k=>{
   t('T11 envelope ('+k+'): the certification is not in the file, and nor are the record id, status, audit, documents, financials, remarks, addressed notes, dismissed warnings or any row id',()=>{ const sf=PX[k].payload.sf328Record; const dk=deepKeys(sf);
     const gone=['cert','id','audit','docs','financials','remarks','addressed','dismissed','annualUnchanged'].filter(x=>dk.includes(x)).concat(['id','status','created','updated','submittedDate','parentId'].filter(x=>x in sf)); const top=Object.keys(sf);   // (status is a field of a foreign person's row, so only the record's own status is looked for at the top)
     return (!gone.length&&!('cert' in sf)&&sameKeys(sf,['schema','org','submission','answers','explain','owners','holdings','mgmtForeign','controls','arrangements','debts','revenue','individuals'])&&!deepKeys(PX[k].payload.scenario).includes('confirmed')&&!/"cert"/.test(EX[k].text.replace(/"certif[a-z]*"/gi,'')))||{gone,top}; });
-  t('T11 envelope ('+k+'): the answers in sf328Record are the ten items as yes or no, equal to the evaluation (Yes stays Yes, everything else is No), and no explain key except 9 is filled',()=>{ const e=PX[k].payload; const a=e.sf328Record.answers, v=e.evaluation.answers;
-    return (sameSet(a,['1','2','3','4','5','6','7a','7b','8','9'])&&Object.keys(a).every(q=>a[q]===(v[q]==='yes'?'yes':'no'))&&Object.keys(e.sf328Record.explain).every(q=>q==='9'))||{a,v}; });
+  t('T11 envelope ('+k+'): the answers in sf328Record are the ten items as yes or no, equal to the evaluation (Yes stays Yes, everything else is No), and no explain key except 9 is filled, and 5 only when Q5 is Yes with no arrangement row (DESIGN.md 10.3)',()=>{ const e=PX[k].payload; const a=e.sf328Record.answers, v=e.evaluation.answers, x=e.sf328Record.explain;
+    const five=a['5']==='yes'&&e.sf328Record.arrangements.length===0;
+    return (sameSet(a,['1','2','3','4','5','6','7a','7b','8','9'])&&Object.keys(a).every(q=>a[q]===(v[q]==='yes'?'yes':'no'))&&Object.keys(x).every(q=>q==='9'||(q==='5'&&five&&typeof x[q]==='string'&&x[q].length>0))&&(!five||k!=='jv'||'5' in x))||{a,v,x}; });
 });
 t('T11 the reason hint: cleared entities are material, uncleared are initial; neither is placed in the SF 328 record (the reason and explanation stay blank for the importer)',()=>{
   const c=PX.clean.payload, u=PX.unc.payload; return (c.evaluation.reasonHint==='material'&&u.evaluation.reasonHint==='initial'&&[c,u].every(p=>p.sf328Record.submission.reason===''&&p.sf328Record.submission.consolidated===false&&p.sf328Record.submission.changeExplanation===''))||[c.evaluation.reasonHint,u.evaluation.reasonHint]; });
@@ -3606,7 +3608,9 @@ await ta('T11 UI: no network call was made by the adopt, export, download and re
 /* ═══════════════ T10 (S10): the new controls create no scenario op ═══════════════ */
 H('T10 (S10). Mark adopted, Export, Reopen as draft and the dialogs create no scenario op');
 const S10_KEYS=['act:sadopt','act:sexport','act:sreopen','button:#adoptConfirm','button:#adoptCancel','input:#adoptAttest','button:#expDownload','button:#expCancel'];
+const S11_KEYS=['button:#btnBackup','button:#btnImport','input:#impFile','act:snext'];
 t('T10 (S10) the allowed list names the S10 controls: Mark adopted, Export, Reopen as draft, and the adopt and export dialog buttons and checkbox',()=>S10_KEYS.every(k=>ALLOWED_CTL[k])||S10_KEYS.filter(k=>!ALLOWED_CTL[k]));
+t('T10 (S11) the allowed list names the S11 controls: Full backup, Import backup, the backup file chooser and Start next baseline',()=>S11_KEYS.every(k=>ALLOWED_CTL[k])||S11_KEYS.filter(k=>!ALLOWED_CTL[k]));
 await ta('T10 (S10) dynamic: every control of the adopted result page, the adopted editor, the scenario list, a draft result page, the adopt dialog and the export dialog is on the allowed list; each S10 control, clicked, calls no op function and leaves every scenario\'s ops as they were (confirmations declined)',async()=>{
   const S=await openScnPage(newIdb(),S10_UI); S.w.print=function(){}; S.w.__CONFIRM=false; S.w.__PROMPT=null;
   const made=S.E('(function(){var a=createScenario(CUR,"T10 adopted");scenarioAddOp(CUR,a.id,{op:"remove",list:"owners",rowId:"oA"});SC_IDS.forEach(function(q){setScAnswer(CUR,a.id,q,"no");});confirmSubstanceCheck(CUR,a.id);var r=adoptScenario(CUR,a.id,{date:todayIso(),confirmed:true,byName:"Ann Example",byTitle:"Senior Official"});createScenario(CUR,"T10 draft");return r.ok;})()');
@@ -3625,16 +3629,16 @@ await ta('T10 (S10) dynamic: every control of the adopted result page, the adopt
     for(let i=0;i<n;i++){
       reset(); await enter(); const el=ctlList(S)[i]; if(!el) continue; const key=ctlKey(el); seen[key]=(seen[key]||0)+1;
       if(!ALLOWED_CTL[key]){ problems.push(name+' #'+i+': not on the allowed list: '+key); continue; }
-      if(!S10_KEYS.includes(key)) continue;
+      if(!S10_KEYS.includes(key)&&!S11_KEYS.includes(key)) continue;
       const before=S.E('JSON.stringify(CUR.scenarios.map(function(s){return s.ops;}))'); S.w.eval('window.__CALLS=[]');
       try{ el.click(); }catch(e){ problems.push(name+' '+key+': threw '+e.message); } await sleep(25); const calls=S.J('window.__CALLS'); const after=S.E('JSON.stringify(CUR.scenarios.map(function(s){return s.ops;}))'); esc();
       if(calls.length||before!==after) problems.push(name+' #'+i+' '+key+': calls '+JSON.stringify(calls)+(before!==after?', ops changed':'')); clicked++; } }
-  const must=['act:sadopt','act:sexport','act:sreopen','button:#adoptConfirm','button:#adoptCancel','input:#adoptAttest','button:#expDownload','button:#expCancel']; const missing=must.filter(k=>!seen[k]); S.close();
-  return (!problems.length&&!missing.length&&clicked>=8)||{problems:problems.slice(0,6),np:problems.length,missing,clicked}; },300000);
+  const must=['act:sadopt','act:sexport','act:sreopen','button:#adoptConfirm','button:#adoptCancel','input:#adoptAttest','button:#expDownload','button:#expCancel','button:#btnBackup','button:#btnImport','act:snext']; const missing=must.filter(k=>!seen[k]); S.close();
+  return (!problems.length&&!missing.length&&clicked>=11)||{problems:problems.slice(0,6),np:problems.length,missing,clicked}; },300000);
 t('T10 (S10) static: adoptScenario, reopenScenario, exportScenario and the two dialogs never call scenarioAddOp, scenarioUpdateOp or scenarioRemoveOp, and push no op',()=>{
   const bad=['adoptionRefusals','adoptScenario','reopenScenario','snapshotOf','exportRefusals','exportScenario','runExport','buildSf328Record','buildEvaluationExport','openAdoptDialog','openExportDialog'].map(n=>[n,fnSrc(n)]).filter(([n,s])=>!s||/\b(scenarioAddOp|scenarioUpdateOp|scenarioRemoveOp)\b|\.ops\.(push|splice|unshift)\b|\.ops\s*=[^=]/.test(s)).map(x=>x[0]); return !bad.length||bad; });
 
-/* ═══════════════ T12. Storage round trip (backup and restore: see TODO) ═══════════════ */
+/* ═══════════════ T12. Storage round trip; the backup and restore cases (S11) follow the localStorage fallback ═══════════════ */
 H('T12. Storage: IndexedDB round trip and reload');
 const IDB=newIdb();   // one fake IndexedDB shared by every window below = "the same browser profile"
 const A=await openPage(IDB);
@@ -3712,8 +3716,356 @@ await ta('fallback: delete removes the entity across reload', async()=>{
   const F3=await openPage(null,after);
   const empty=F3.cards().length===0&&/No entities yet/.test(F3.byId('dashCards').textContent); F3.close(); return empty||'entity reappeared'; });
 
-/* TODO(S11): backup and restore cases belong here: backup hash and count refusal; tampered file refused;
-   prototype keys stripped; newer replaces older; over-size file refused (DESIGN.md section 14, T12). */
+/* ═══════════════ T12 (S11). Backup and restore ═══════════════ */
+/* DESIGN.md 11 and 14 (T12): format, SHA-256 and count, refusal before anything is shown, prototype keys, newer replaces older, the 20 MB limit. Fictitious data only. */
+H('T12 (S11). Backup and restore: format, round trip, integrity and count refusal, tampering, prototype keys, newer replaces older, the 20 MB limit');
+const MAXB=20*1024*1024;
+const sha256=s=>crypto.createHash('sha256').update(s).digest('hex');
+const resign=o=>{ o.count=o.records.length; o.sha256=sha256(JSON.stringify(o.records)); return o; };   // a file edited and signed again: what a careful forger would write
+const pgx=(S,body)=>S.E('(async function(){'+body+'})().then(function(x){return JSON.stringify(x===undefined?null:x);})').then(JSON.parse);
+const stripVol=o=>{ o=JSON.parse(JSON.stringify(o)); delete o.audit; delete o.updated; return JSON.stringify(o); };
+const FULL=F5(RICH_MUT); FULL.id='s11-full';
+const S11PRE='var REC='+JSON.stringify(JSON.stringify(FULL))+';var R=normalizeRecord(JSON.parse(REC));var S=createScenario(R,"Backup scenario");scenarioAddOp(R,S.id,{op:"update",list:"owners",rowId:"o1",fields:{pctEquity:"3",pctVoting:"3"},note:"A fictional holder sold shares"});'
+ +'SC_IDS.forEach(function(x){setScAnswer(R,S.id,x,"no");});confirmSubstanceCheck(R,S.id);var IN={date:todayIso(),confirmed:true,byName:"Ann Example",byTitle:"Senior Official"};';
+const ncount=S=>S.E('storeAll()').then(a=>a.length);
+const logOf=S=>S.J('window.__CONFIRM_LOG.slice()');
+
+const B1=await openPage(newIdb());
+t('T12 (S11) the backup format string and the size limit are as designed, and tooBig is true only above the limit (not at it, not for a non-number)',()=>{
+  return (B1.E('BACKUP_FORMAT')==='foci-prep-tool-backup'&&B1.E('MAX_IMPORT_BYTES')===MAXB&&B1.E('tooBig(MAX_IMPORT_BYTES)')===false&&B1.E('tooBig(MAX_IMPORT_BYTES+1)')===true&&B1.E('tooBig(0)')===false&&B1.E('tooBig("21000000")')===false&&B1.E('tooBig(undefined)')===false)||'constants'; });
+let BK, BEFORE;
+await ta('T12 (S11) a backup of a full record (scenarios, an adopted snapshot, a confirmed substance check) and a second record: the envelope has the format, count and SHA-256 of the records, the file is written once with the dated name',async()=>{
+  const pre=await pgx(B1,S11PRE+'var a=adoptScenario(R,S.id,IN);var D=createScenario(R,"Draft kept");scenarioAddOp(R,D.id,{op:"remove",list:"owners",rowId:"o2",note:"A fictional fund exited"});R.id="s11-full";await storePut(R);'
+    +'await storePut(normalizeRecord({id:"s11-second",entity:{legalName:"Second Fictional Co"}}));return {ok:a.ok,adopted:S.status,snap:!!(S.adoption&&S.adoption.snapshot),complete:substanceCheck(R,S).complete,n:(await storeAll()).length};');
+  if(!(pre.ok&&pre.adopted==='adopted'&&pre.snap&&pre.complete&&pre.n===2)) return pre;
+  BEFORE=await pgx(B1,'return {a:await storeGet("s11-full"),b:await storeGet("s11-second")};');
+  BK=await B1.E('backupAll()'); const e=JSON.parse(BK); const dl=B1.J('({name:window.__lastDownload.name,type:window.__lastDownload.type})');
+  return (e.format==='foci-prep-tool-backup'&&e.formatVersion===1&&e.release===B1.E('RELEASE_VERSION')&&e.count===2&&e.records.length===2&&/^[0-9a-f]{64}$/.test(e.sha256)&&e.sha256===sha256(JSON.stringify(e.records))
+    &&/^FOCI_Prep_Tool_backup_\d{8}\.json$/.test(dl.name)&&dl.type==='application/json'&&e.records.some(r=>r.id==='s11-full'&&r.scenarios.some(s=>s.status==='adopted'&&s.adoption&&s.adoption.snapshot)))||{e:Object.keys(e),dl}; });
+await ta('T12 (S11) restore into an empty store: both records come back equal (the baseline, scenarios, adoption with its frozen snapshot, substance check), an audit entry says it was imported, the adopted scenario still exports, and the dashboard lists both',async()=>{
+  await B1.E('(async function(){await storeDel("s11-full");await storeDel("s11-second");})()'); B1.E('window.__CONFIRM_LOG.length=0');
+  const n=await B1.E('importBackupText('+JSON.stringify(BK)+')'); const after=await pgx(B1,'return {a:await storeGet("s11-full"),b:await storeGet("s11-second")};');
+  const re=await pgx(B1,'var R=await storeGet("s11-full");var s=R.scenarios.find(function(x){return x.status==="adopted";});var sc=substanceCheck(R,s);var x=await exportScenario(R,s.id);return {complete:sc.complete,stale:sc.stale,exp:x.ok,reasons:x.reasons};');
+  const log=logOf(B1);
+  return (n.add===2&&n.replace===0&&n.skip===0&&stripVol(after.a)===stripVol(BEFORE.a)&&stripVol(after.b)===stripVol(BEFORE.b)&&JSON.stringify(after.a.scenarios)===JSON.stringify(BEFORE.a.scenarios)&&after.a.audit.some(a=>a.action==='Imported from backup')
+    &&re.complete===true&&re.stale===false&&re.exp===true&&B1.cards().length===2&&log.length===1&&/integrity check passed/.test(log[0])&&/2 new record/.test(log[0]))||{n,re,log,same:stripVol(after.a)===stripVol(BEFORE.a)}; });
+await ta('T12 (S11) importing the same backup again changes nothing: every record is the same age or older, so all are skipped',async()=>{
+  const n=await B1.E('importBackupText('+JSON.stringify(BK)+')'); return (n.add===0&&n.replace===0&&n.skip===2)||n; });
+await ta('T12 (S11) newer replaces older: a file record with a later updated time replaces yours and is audited; a record of the same age is left alone',async()=>{
+  const o=JSON.parse(BK); const r=o.records.find(x=>x.id==='s11-second'); r.entity.legalName='Newer Fictional Name'; r.updated='2999-01-01T00:00:00.000Z'; resign(o);
+  const n=await B1.E('importBackupText('+JSON.stringify(JSON.stringify(o))+')'); const rec=await pgx(B1,'return await storeGet("s11-second");');
+  return (n.add===0&&n.replace===1&&n.skip===1&&rec.entity.legalName==='Newer Fictional Name'&&rec.audit.some(a=>a.action==='Imported from backup'&&/replace/.test(a.detail)))||{n,name:rec.entity.legalName}; });
+await ta('T12 (S11) older does not replace newer: a file record with an earlier updated time is skipped and your record keeps its text',async()=>{
+  const o=JSON.parse(BK); const r=o.records.find(x=>x.id==='s11-second'); r.entity.legalName='Older Fictional Name'; r.updated='2000-01-01T00:00:00.000Z'; resign(o);
+  const n=await B1.E('importBackupText('+JSON.stringify(JSON.stringify(o))+')'); const rec=await pgx(B1,'return await storeGet("s11-second");');
+  return (n.replace===0&&n.skip===2&&n.add===0&&rec.entity.legalName==='Newer Fictional Name')||{n,name:rec.entity.legalName}; });
+await ta('T12 (S11) the user may decline: Cancel on the confirmation imports nothing (the dialog says what would change first)',async()=>{
+  const o=JSON.parse(BK); o.records.push(Object.assign(JSON.parse(JSON.stringify(o.records[1])),{id:'s11-extra'})); resign(o); const c0=await ncount(B1); B1.E('window.__CONFIRM=false'); B1.E('window.__CONFIRM_LOG.length=0');
+  const n=await B1.E('importBackupText('+JSON.stringify(JSON.stringify(o))+')'); B1.E('window.__CONFIRM=true'); const log=logOf(B1);
+  return (n.cancelled===true&&(await ncount(B1))===c0&&log.length===1&&/1 new record/.test(log[0]))||{n,log}; });
+B1.close();
+
+const B2=await openPage(newIdb());
+await ta('T12 (S11) integrity: one byte changed in a record is refused with the integrity message, the refusal is the only thing shown (no count of records to add), and nothing is imported',async()=>{
+  await pgx(B2,S11PRE+'R.id="s11-full";await storePut(R);await storePut(normalizeRecord({id:"s11-second",entity:{legalName:"Second Fictional Co"}}));'); const text=await B2.E('backupAll()'); await B2.E('storeDel("s11-second")'); await B2.E('storeDel("s11-full")');
+  B2.E('window.__CONFIRM_LOG.length=0'); const c0=await ncount(B2);
+  const bad=text.replace('Second Fictional Co','Second Fictional Cp'); if(bad===text||bad.length!==text.length) return 'the tampered text is not one byte different';
+  const r=await B2.E('importBackupText('+JSON.stringify(bad)+')'); const log=logOf(B2);
+  return (/integrity check/.test(r.refused)&&log.length===1&&log[0]===r.refused&&!/new record|will be added/.test(log[0])&&(await ncount(B2))===c0&&c0===0)||{r,log,c0}; });
+await ta('T12 (S11) count: a file whose count differs from the records it holds is refused, whether the count or the records were edited, even when the hash still matches the records',async()=>{
+  const ok1=JSON.parse(BK); const mk=f=>{ const o=JSON.parse(BK); f(o); return JSON.stringify(o); };
+  const cases=[['count raised',mk(o=>{ o.count=5; })],['count lowered',mk(o=>{ o.count=1; })],['count as text',mk(o=>{ o.count='2'; })],['count removed',mk(o=>{ delete o.count; })],
+    ['a record dropped, count kept (hash then fails too)',mk(o=>{ o.records.pop(); })],['a record dropped and count fixed, hash kept',mk(o=>{ o.records.pop(); o.count=1; })],['a record dropped, count and hash fixed: valid, one record',mk(o=>{ o.records.pop(); resign(o); })]];
+  const out=[]; for(const [label,txt] of cases){ B2.E('window.__CONFIRM_LOG.length=0'); const c0=await ncount(B2); B2.E('window.__CONFIRM=false'); const r=await B2.E('importBackupText('+JSON.stringify(txt)+')'); B2.E('window.__CONFIRM=true'); const log=logOf(B2); out.push({label,refused:r.refused||null,cancelled:r.cancelled||false,n:log.length,same:(await ncount(B2))===c0}); }
+  const refusedAll=out.slice(0,6).every(x=>x.refused&&x.n===1&&x.same); const countMsg=out.slice(0,4).every(x=>/holds/.test(x.refused)); const lastOk=out[6].cancelled===true&&!out[6].refused;
+  return (refusedAll&&countMsg&&lastOk&&ok1.count===2)||out; });
+await ta('T12 (S11) hash: a changed hash, a lowercase-to-uppercase hash, a missing hash and a changed record id are each refused; so are a wrong format, no records array, text that is not JSON and a value that is not text; each shows only the refusal and stores nothing',async()=>{
+  const mk=f=>{ const o=JSON.parse(BK); f(o); return JSON.stringify(o); };
+  const flip=h=>(h[0]==='0'?'1':'0')+h.slice(1);
+  const cases=[['hash flipped',mk(o=>{ o.sha256=flip(o.sha256); }),/integrity/],['hash upper case',mk(o=>{ o.sha256=o.sha256.toUpperCase(); }),/integrity/],['hash removed',mk(o=>{ delete o.sha256; }),/integrity/],
+    ['record id changed',mk(o=>{ o.records[0].id='s11-renamed'; }),/integrity/],['wrong format',mk(o=>{ o.format='foci-prep-tool-backup-x'; }),/not a FOCI Prep Tool backup/],['SF 328 tool format',mk(o=>{ o.format='sf328-backup'; }),/not a FOCI Prep Tool backup/],
+    ['records not an array',mk(o=>{ o.records={}; }),/no records/],['not JSON','{"format":',/not JSON/],['empty text','',/not JSON/],['an array','[]',/not a FOCI Prep Tool backup/],['null JSON','null',/not a FOCI Prep Tool backup/]];
+  const out=[]; for(const [label,txt,re] of cases){ B2.E('window.__CONFIRM_LOG.length=0'); const r=await B2.E('importBackupText('+JSON.stringify(txt)+')'); const log=logOf(B2); out.push({label,ok:re.test(String(r.refused))&&log.length===1&&log[0]===r.refused,msg:r.refused}); }
+  B2.E('window.__CONFIRM_LOG.length=0'); const r2=await B2.E('importBackupText(null)'); const r3=await B2.E('importBackupText(12345)'); const log=logOf(B2);
+  const bad=out.filter(x=>!x.ok); return (!bad.length&&/not text/.test(r2.refused)&&/not text/.test(r3.refused)&&log.length===2&&(await ncount(B2))===0)||{bad,r2,r3}; });
+await ta('T12 (S11) readBackup itself refuses a tampered file by throwing (the check is in the reader, not only in the dialog), and returns the parsed backup for an intact one',async()=>{
+  const bad=BK.replace('Second Fictional Co','Second Fictional Cp'); const r=await pgx(B2,'var o={};try{await readBackup('+JSON.stringify(bad)+');o.bad="no throw";}catch(e){o.bad=e.message;}var p=await readBackup('+JSON.stringify(BK)+');o.ok=p.count;return o;');
+  return (/integrity/.test(r.bad)&&r.ok===2)||r; });
+await ta('T12 (S11) prototype keys: a backup whose records carry __proto__, constructor and prototype keys at several depths (the record, the entity, the baseline, a row, a scenario and its operation) imports with none of them stored, and nothing is polluted',async()=>{
+  const rec='{"id":"s11-hp","entity":{"legalName":"Proto Fictional Co","__proto__":{"polluted":"deep"}},"__proto__":{"polluted":"yes"},"constructor":{"c1":1},"prototype":{"p1":1},'
+    +'"baseline":{"constructor":{"x":1},"owners":[{"id":"z","name":"N","prototype":{"y":1},"__proto__":{"q":1}}]},'
+    +'"scenarios":[{"id":"sx","name":"S","__proto__":{"z":1},"ops":[{"id":"op1","op":"add","list":"owners","row":{"__proto__":{"r":1},"constructor":{"c":1},"id":"nr"}}]}]}';
+  const r=await pgx(B2,'var names0=Object.getOwnPropertyNames(Object.prototype).sort().join();var recs=JSON.parse(\'['+rec.replace(/\\/g,'\\\\').replace(/'/g,"\\'")+']\');var t=await makeBackup(recs);var n=await importBackupText(t);var s=await storeGet("s11-hp");'
+    +'var bad=[];(function walk(o,p){if(Array.isArray(o)){o.forEach(function(x,i){walk(x,p+"["+i+"]");});}else if(o&&typeof o==="object"){Object.keys(o).forEach(function(k){if(k==="__proto__"||k==="constructor"||k==="prototype")bad.push(p+"."+k);walk(o[k],p+"."+k);});}})(s,"rec");'
+    +'return {raw:t.indexOf("__proto__")>=0&&t.indexOf("\\"prototype\\"")>=0&&t.indexOf("\\"constructor\\"")>=0,n:n,bad:bad,name:s.entity.legalName,pol:[({}).polluted,({}).q,({}).z,({}).r,({}).c,({}).c1,({}).p1,({}).y].filter(function(v){return v!==undefined;}),proto:Object.getOwnPropertyNames(Object.prototype).sort().join()===names0,ownProto:Object.prototype.hasOwnProperty.call(s,"__proto__")};');
+  return (r.raw&&r.n.add===1&&!r.bad.length&&r.name==='Proto Fictional Co'&&!r.pol.length&&r.proto&&!r.ownProto)||r; });
+await ta('T12 (S11) a record whose id is itself a prototype key (__proto__, constructor, prototype) is given a new id and imported as a new record; no stored id is a prototype key',async()=>{
+  const r=await pgx(B2,'var recs=JSON.parse(\'[{"id":"__proto__","entity":{"legalName":"Id Proto A"}},{"id":"constructor","entity":{"legalName":"Id Proto B"}},{"id":"prototype","entity":{"legalName":"Id Proto C"}}]\');var t=await makeBackup(recs);var n=await importBackupText(t);var all=await storeAll();'
+    +'return {n:n,ids:all.map(function(x){return x.id;}),names:all.filter(function(x){return /^Id Proto/.test(x.entity.legalName);}).map(function(x){return x.entity.legalName;}).sort()};');
+  return (r.n.add===3&&JSON.stringify(r.names)==='["Id Proto A","Id Proto B","Id Proto C"]'&&!r.ids.some(i=>['__proto__','constructor','prototype'].includes(i)))||r; });
+B2.close();
+
+const B3=await openPage(newIdb());
+const BIG=Array(MAXB+2).join('x');   // 20 MB + 1 characters
+await ta('T12 (S11) size, text: text over 20 MB is refused before it is parsed (JSON.parse is never called on it), shows only the size refusal, and stores nothing; text of exactly 20 MB is not refused for size',async()=>{
+  B3.w.__BIG=BIG; B3.E('window.__CONFIRM_LOG.length=0;window.__JP=0;window.__jpOrig=JSON.parse;JSON.parse=function(){window.__JP++;return window.__jpOrig.apply(JSON,arguments);};');
+  const r=await B3.E('importBackupText(window.__BIG)'); const jp=B3.E('window.__JP'); const log=logOf(B3); B3.E('JSON.parse=window.__jpOrig;');
+  const exact=await B3.E('importBackupText(window.__BIG.slice(1))'); const log2=logOf(B3);
+  return (BIG.length===MAXB+1&&/larger than 20 MB/.test(r.refused)&&jp===0&&log.length===1&&log[0]===r.refused&&(await ncount(B3))===0&&/not JSON/.test(exact.refused)&&!/larger than/.test(exact.refused)&&log2.length===2)||{r,jp,exact:exact.refused}; });
+await ta('T12 (S11) size, bytes: text under the limit in characters but over it in bytes (multi-byte characters) is refused for size; the same count of characters that fits in 20 MB is not',async()=>{
+  B3.w.__MB=Array(7*1000*1000+1).join('\u20ac'); B3.w.__MS=Array(6*1000*1000+1).join('\u20ac'); B3.E('window.__CONFIRM_LOG.length=0');
+  const big=await B3.E('importBackupText(window.__MB)'); const small=await B3.E('importBackupText(window.__MS)'); delete B3.w.__MB; delete B3.w.__MS;
+  return (/larger than 20 MB/.test(big.refused)&&/not JSON/.test(small.refused))||{big:big.refused,small:small.refused}; });
+await ta('T12 (S11) size, file: a file over 20 MB is refused from its size alone: the reader is never started and nothing is read, parsed or stored',async()=>{
+  B3.E('window.__CONFIRM_LOG.length=0;window.__FRUSED=0;window.__FR=window.FileReader;window.FileReader=function(){window.__FRUSED++;throw new Error("FileReader used");};');
+  B3.w.__FF={size:MAXB+1,text:function(){ throw new Error('read'); }}; const r=await B3.E('importBackupFile(window.__FF)'); const used=B3.E('window.__FRUSED'); const log=logOf(B3);
+  B3.w.__FF={size:MAXB,type:'application/json'}; const ok=await B3.E('importBackupFile(window.__FF)').catch(e=>({threw:String(e)})); const used2=B3.E('window.__FRUSED');
+  B3.E('window.FileReader=window.__FR;');
+  return (/larger than 20 MB/.test(r.refused)&&used===0&&log.length===1&&log[0]===r.refused&&used2===1&&(await ncount(B3))===0&&!(ok&&ok.refused&&/larger than/.test(ok.refused)))||{r,used,used2,ok}; });
+await ta('T12 (S11) importBackupFile with nothing chosen does nothing',async()=>{ const r=await B3.E('importBackupFile(null)'); return r.cancelled===true||r; });
+B3.close();
+
+H('T12 (S11). Backup and restore through real events: Full backup writes a Blob, Import backup reads a chosen File');
+const B4=await openPage(newIdb());
+await ta('T12 (S11) UI: Full backup (button) writes one JSON Blob through a stubbed URL.createObjectURL: its text is the envelope with the right count and SHA-256, and no network call is made',async()=>{
+  await pgx(B4,S11PRE+'adoptScenario(R,S.id,IN);R.id="s11-ui-a";await storePut(R);await storePut(normalizeRecord({id:"s11-ui-b",entity:{legalName:"File Fictional Co"}}));await renderDashboard();');
+  B4.E('window.__BLOBS=[];URL.createObjectURL=function(b){window.__BLOBS.push(b);return "blob:fake/1";};URL.revokeObjectURL=function(){};');
+  B4.byId('btnBackup').click(); await waitFor(()=>B4.E('window.__BLOBS.length')===1,'the backup download');
+  const blob=B4.w.__BLOBS[0]; const txt=await new Promise((res,rej)=>{ const fr=new B4.w.FileReader(); fr.onload=()=>res(fr.result); fr.onerror=()=>rej(fr.error); fr.readAsText(blob); }); const e=JSON.parse(txt);
+  return (blob.type==='application/json'&&blob.size===Buffer.byteLength(txt)&&e.format==='foci-prep-tool-backup'&&e.count===2&&e.sha256===sha256(JSON.stringify(e.records))&&/^FOCI_Prep_Tool_backup_\d{8}\.json$/.test(B4.E('window.__lastDownload.name'))&&NET_CALLS.length===0)||{type:blob.type,count:e.count}; });
+await ta('T12 (S11) UI: Import backup (button) opens the file chooser; choosing a File restores both records (the input changes), the dashboard lists them, and the chooser is cleared for the next choice',async()=>{
+  const txt=await new Promise(res=>{ const fr=new B4.w.FileReader(); fr.onload=()=>res(fr.result); fr.readAsText(B4.w.__BLOBS[0]); });
+  await B4.E('(async function(){await storeDel("s11-ui-a");await storeDel("s11-ui-b");await renderDashboard();})()'); const empty=B4.cards().length===0;
+  const inp=B4.byId('impFile'); let clicks=0; inp.click=()=>{ clicks++; }; B4.byId('btnImport').click();
+  const File=B4.w.File; Object.defineProperty(inp,'files',{value:[new File([txt],'backup.json',{type:'application/json'})],configurable:true}); B4.fire(inp,'change');
+  await waitFor(()=>B4.cards().length===2,'the restored records'); const a=await pgx(B4,'return await storeGet("s11-ui-a");');
+  return (empty&&clicks===1&&a&&a.scenarios.some(s=>s.status==='adopted')&&inp.value==='')||{empty,clicks,a:!!a}; });
+await ta('T12 (S11) UI: a tampered File chosen through Import is refused with only the refusal shown and nothing changes; an oversize File is refused from its size without being read',async()=>{
+  const txt=B4.w.__BLOBS[0]&&await new Promise(res=>{ const fr=new B4.w.FileReader(); fr.onload=()=>res(fr.result); fr.readAsText(B4.w.__BLOBS[0]); });
+  const bad=txt.replace('File Fictional Co','File Fictional Cp'); const inp=B4.byId('impFile'); const File=B4.w.File; B4.E('window.__CONFIRM_LOG.length=0');
+  const before=await pgx(B4,'return JSON.stringify(await storeAll());');
+  Object.defineProperty(inp,'files',{value:[new File([bad],'bad.json')],configurable:true}); B4.fire(inp,'change'); await waitFor(()=>B4.E('window.__CONFIRM_LOG.length')===1,'the refusal'); await sleep(30);
+  const log1=logOf(B4);
+  B4.E('window.__FRUSED=0;window.__FR=window.FileReader;window.FileReader=function(){window.__FRUSED++;throw new Error("FileReader used");};');
+  Object.defineProperty(inp,'files',{value:[new File([new Uint8Array(MAXB+1)],'big.json')],configurable:true}); B4.fire(inp,'change'); await waitFor(()=>B4.E('window.__CONFIRM_LOG.length')===2,'the size refusal'); await sleep(30);
+  const log2=logOf(B4), used=B4.E('window.__FRUSED'); B4.E('window.FileReader=window.__FR;'); const after=await pgx(B4,'return JSON.stringify(await storeAll());');
+  return (/integrity check/.test(log1[0])&&!/will be added/.test(log1[0])&&/larger than 20 MB/.test(log2[1])&&used===0&&before===after)||{log1,log2,used,same:before===after}; });
+B4.close();
+
+
+/* ═══════════════ S11. Next baseline (DESIGN.md 2.8 as built) ═══════════════ */
+H('S11. Next baseline: only from an adopted scenario; the new record, the earlier record untouched, areas to confirm again');
+const NB_LISTS=['owners','rights','people','parents','affiliates','segments','debts','arrangements','otherFactors'];
+const NB_COMPLETE_ALL='{L1:true,L2:true,L3:true,L5:true,L7:true,L8:true,L9:true,OTHER:true}';
+await ta('S11 next baseline refused (nextBaselineRecord): from a draft, from a set-aside scenario, from a scenario reopened as a draft and from an unknown scenario; each names a reason, builds no record, and changes nothing on the earlier record',async()=>{
+  const r=await a10(RICH_MUT,'var T=function(id){var b=JSON.stringify(R);var r=nextBaselineRecord(R,id);return {r:r,same:b===JSON.stringify(R)};};var d=T(S.id);setAsideScenario(R,S.id,true);var sa=T(S.id);setAsideScenario(R,S.id,false);var un=T("nope");'
+    +'var ad=ADOPT();var okA=T(S.id);reopenScenario(R,S.id);var re=T(S.id);var nul=nextBaselineRecord({scenarios:[]},"x");return {d:d,sa:sa,un:un,re:re,nul:nul,ad:ad.ok,okA:okA.r.ok,okSame:okA.same,reStatus:S.status};');
+  const all=[r.d,r.sa,r.un,r.re]; const bad=all.map(x=>x.r).concat([r.nul]).filter(x=>x.ok!==false||x.record||!x.reasons||!x.reasons.length||!x.reasons[0].msg);
+  return (!bad.length&&all.every(x=>x.same)&&r.ad&&r.okA===true&&r.okSame&&r.reStatus==='draft'&&r.d.r.reasons[0].code==='status'&&/draft/.test(r.d.r.reasons[0].msg)&&/set aside/i.test(r.sa.r.reasons[0].msg)&&r.re.r.reasons[0].code==='status'&&r.un.r.reasons[0].code==='scenario')||r; });
+await ta('S11 next baseline refused: an adopted scenario whose frozen snapshot is gone or unreadable is refused with the snapshot reason, not thrown',async()=>{
+  const r1=await a10(RICH_MUT,'ADOPT();delete S.adoption.snapshot;return nextBaselineRecord(R,S.id);');
+  const r2=await a10(RICH_MUT,'ADOPT();delete S.adoption.snapshot.state;return nextBaselineRecord(R,S.id);');
+  return ([r1,r2].every(x=>x.ok===false&&x.reasons[0].code==='snapshot'&&!x.record))||[r1,r2]; });
+let NB;
+await ta('S11 next baseline from an adopted scenario: a new record with parentId and one audit entry; the baseline is the snapshot state (not the live record edited since); asOf is the adoption date; every completeness confirmation, scenario and reviewed warning is cleared; the earlier audit is not copied; the revenue is the snapshot\'s; the earlier record is untouched',async()=>{
+  NB=await a10(RICH_MUT,'ADOPT();R.dismissed={"fake-warning":{note:"A reviewed fictional warning",ts:"2026-01-01T00:00:00.000Z"}};var snap=JSON.parse(JSON.stringify(S.adoption.snapshot));'
+    +'R.baseline.owners=[];R.baseline.revenue={fiscalYear:"2031",totalForeignPct:"90",sources:[]};R.entity.legalName="Live Edit After Adoption";R.baseline.complete='+NB_COMPLETE_ALL+';R.audit.push({ts:"2026-02-02T00:00:00.000Z",action:"Earlier action",detail:"kept on the earlier record only"});'
+    +'var b0=JSON.stringify(R);var res=nextBaselineRecord(R,S.id);var b1=JSON.stringify(R);var N=res.record;var Nc=JSON.parse(JSON.stringify(N));'
+    +'var ans=function(it){var o={};Object.keys(it).forEach(function(k){o[k]=it[k].answer;});return o;};'
+    +'var a0=ans(evaluateBaseline(N).items);var lev0=validate(N).filter(function(f){return /^LEV-0[12]$/.test(f.rule);}).map(function(f){return f.rule;});'
+    +'N.baseline.complete='+NB_COMPLETE_ALL+';var a1=ans(evaluateBaseline(N).items);var lev1=validate(N).filter(function(f){return /^LEV-0[12]$/.test(f.rule);}).map(function(f){return f.rule;});'
+    +'return {ok:res.ok,untouched:b0===b1,Rid:R.id,N:Nc,snap:snap.state,snapAns:ans(snap.evaluation.items),sname:S.name,adoptDate:S.adoption.date,a0:a0,a1:a1,lev0:lev0,lev1:lev1,Rkeep:R.audit.length};');
+  const N=NB.N, sn=NB.snap; const emptyComplete=Object.keys(N.baseline.complete).length===8&&Object.values(N.baseline.complete).every(v=>v===false);
+  const lists=NB_LISTS.every(k=>JSON.stringify(N.baseline[k])===JSON.stringify(sn[k]));
+  const rev=sn.revenueQ7||sn.revenue; const revOk=JSON.stringify(N.baseline.revenue)===JSON.stringify(rev)&&N.baseline.revenue.fiscalYear!=='2031';
+  const audit=N.audit.length===1&&N.audit[0].action==='Created'&&N.audit[0].detail.includes(NB.sname)&&N.audit[0].detail.includes(NB.adoptDate)&&N.audit[0].detail.includes(NB.Rid)&&!N.audit.some(a=>/Earlier action|adopted|Scenario/.test(a.action));
+  return (NB.ok&&NB.untouched&&N.id&&N.id!==NB.Rid&&N.parentId===NB.Rid&&Array.isArray(N.scenarios)&&N.scenarios.length===0&&Object.keys(N.dismissed).length===0&&emptyComplete&&N.baseline.asOf===NB.adoptDate&&/^\d{4}-\d\d-\d\d$/.test(N.baseline.asOf)&&audit&&lists&&revOk
+    &&N.entity.legalName==='Harbor Test Systems LLC'&&N.baseline.owners.find(o=>o.id==='o1').pctEquity==='3'&&N.baseline.owners.length===sn.owners.length&&NB.Rkeep>1)||{ok:NB.ok,untouched:NB.untouched,parent:N.parentId,scn:N.scenarios.length,dism:Object.keys(N.dismissed).length,emptyComplete,asOf:N.baseline.asOf,audit:N.audit,lists:NB_LISTS.filter(k=>JSON.stringify(N.baseline[k])!==JSON.stringify(sn[k])),rev:N.baseline.revenue,revOk,name:N.entity.legalName}; });
+const NB_EVAL='ADOPT();var snap=JSON.parse(JSON.stringify(S.adoption.snapshot));var N=nextBaselineRecord(R,S.id).record;var ans=function(it){var o={};Object.keys(it).forEach(function(k){o[k]=it[k].answer;});return o;};'
+  +'var lv=function(){return validate(N).filter(function(f){return /^LEV-0[12]$/.test(f.rule);}).map(function(f){return f.rule;});};var a0=ans(evaluateBaseline(N).items);var l0=lv();N.baseline.complete='+NB_COMPLETE_ALL+';var a1=ans(evaluateBaseline(N).items);var l1=lv();'
+  +'return {snapAns:ans(snap.evaluation.items),a0:a0,a1:a1,l0:l0,l1:l1};';
+await ta('S11 next baseline: evaluating the new baseline gives Undetermined for what needs re-confirming (a No becomes Undetermined, a Yes stays Yes, LEV-01 is raised); once every area is confirmed the answers equal the adopted snapshot\'s (a mostly-No fixture and an all-Yes fixture)',async()=>{
+  const mixed=await a10(NEG_MUT,NEG_PRE+NB_EVAL.replace('ADOPT();','ADOPT();')), yes=await a10(RICH_MUT,NB_EVAL);
+  const chkOne=r=>{ const keys=Object.keys(r.snapAns); return {n:keys.length===10,noU:keys.filter(k=>r.snapAns[k]==='no').every(k=>r.a0[k]==='undetermined'),yesS:keys.filter(k=>r.snapAns[k]==='yes').every(k=>r.a0[k]==='yes'),lev:r.l0.length>0&&r.l1.length===0,back:JSON.stringify(r.a1)===JSON.stringify(r.snapAns)}; };
+  const m=chkOne(mixed), y=chkOne(yes); const hasNo=Object.values(mixed.snapAns).includes('no')&&Object.values(mixed.snapAns).includes('yes')||Object.values(mixed.snapAns).includes('no'); const undet=Object.values(mixed.a0).includes('undetermined');
+  return (Object.values(m).every(Boolean)&&Object.values(y).every(Boolean)&&hasNo&&undet)||{m,y,mixed,yes:yes.snapAns}; });
+await ta('S11 next baseline: the earlier record is deep-equal before and after, in the page and in storage, and the new record is a separate stored record',async()=>{
+  const ADOPTED=await a10(RICH_MUT,'ADOPT();R.id="s11-nb-store";return R;'); const U=await openScnPage(newIdb(),ADOPTED);
+  const src0=await pgx(U,'return JSON.stringify(await storeGet("s11-nb-store"));'); const mem0=U.E('JSON.stringify(CUR)');
+  const r=await pgx(U,'var s=CUR.scenarios.find(function(x){return x.status==="adopted";});var res=nextBaselineRecord(CUR,s.id);await storePut(res.record);return {ok:res.ok,id:res.record.id,mem:JSON.stringify(CUR),src:JSON.stringify(await storeGet("s11-nb-store")),n:(await storeAll()).length};'); U.close();
+  return (r.ok&&r.mem===mem0&&r.src===src0&&r.n===2&&r.id!=='s11-nb-store')||{ok:r.ok,mem:r.mem===mem0,src:r.src===src0,n:r.n}; });
+H('S11. Next baseline through real events: the button on an adopted result page, the confirmation, the new record opened');
+await ta('S11 UI: the adopted result page has "Start next baseline" (data-act snext); declining the confirmation creates nothing; accepting creates and opens the new record (parentId, areas unconfirmed, no scenarios) and leaves the earlier record exactly as it was; no scenario op is called',async()=>{
+  const ADOPTED=await a10(RICH_MUT,'ADOPT();R.id="s11-nb-ui";return R;'); const U=await openScnPage(newIdb(),ADOPTED); U.w.__CONFIRM=false;
+  U.w.eval('window.__CALLS=[];["scenarioAddOp","scenarioUpdateOp","scenarioRemoveOp"].forEach(function(n){var f=window[n];window[n]=function(){window.__CALLS.push(n);return f.apply(this,arguments);};});');
+  U.byId('navScenarios').click(); U.D.querySelector('#scnList [data-act="sopen"]').click(); await waitFor(()=>U.D.getElementById('scnTabResult'),'the scenario page'); U.byId('scnTabResult').click();
+  const btn=U.byId('btnNextBaseline'); const hasBtn=btn.dataset.act==='snext'&&/next baseline/i.test(btn.textContent); const src0=await pgx(U,'return JSON.stringify(await storeGet("s11-nb-ui"));');
+  btn.click(); await waitFor(()=>U.E('window.__CONFIRM_LOG.length')===1,'the confirmation'); await sleep(40); const log=logOf(U);
+  const declined=(await ncount(U))===1&&U.E('CUR.id')==='s11-nb-ui';
+  U.w.__CONFIRM=true; U.byId('btnNextBaseline').click(); await waitFor(()=>U.E('CUR&&CUR.parentId')==='s11-nb-ui','the new record to open'); await sleep(20);
+  const all=await pgx(U,'return await storeAll();'); const kid=all.find(x=>x.parentId==='s11-nb-ui'); const src1=await pgx(U,'return JSON.stringify(await storeGet("s11-nb-ui"));');
+  return (hasBtn&&declined&&/Adoption test scenario/.test(log[0])&&/not changed/.test(log[0])&&all.length===2&&kid&&kid.id===U.E('CUR.id')&&kid.scenarios.length===0&&Object.values(kid.baseline.complete).every(v=>v===false)&&src1===src0&&U.E('window.__CALLS.length')===0&&NET_CALLS.length===0)||{hasBtn,declined,log,n:all.length,src:src1===src0}; });
+await ta('S11 UI: no Start next baseline on a draft result page, and a forced snext action on a draft or on a set-aside scenario creates no record',async()=>{
+  const ADOPTED=await a10(RICH_MUT,'ADOPT();R.id="s11-nb-ui2";return R;'); const U=await openScnPage(newIdb(),ADOPTED); U.w.__CONFIRM=true;
+  U.byId('navScenarios').click(); await newScn(U,'Second draft'); U.byId('scnTabResult').click(); const noBtn=!U.D.getElementById('btnNextBaseline');
+  const fake=U.D.createElement('button'); fake.dataset.act='snext'; fake.type='button'; U.byId('scnResult').appendChild(fake); const n0=U.E('window.__CONFIRM_LOG.length'); fake.click(); await sleep(60);
+  const draftNone=(await ncount(U))===1&&U.E('window.__CONFIRM_LOG.length')===n0;
+  U.byId('scnBack').click(); const card=U.D.querySelectorAll('#scnList [data-scn]'); const second=[...card].find(c=>/Second draft/.test(c.textContent)); second.querySelector('[data-act="saside"]').click(); await sleep(20);
+  const aside=[...U.D.querySelectorAll('#scnList [data-scn]')].find(c=>/Second draft/.test(c.textContent)); const fake2=U.D.createElement('button'); fake2.dataset.act='snext'; fake2.type='button'; aside.appendChild(fake2); fake2.click(); await sleep(60);
+  const asideNone=(await ncount(U))===1&&U.E('window.__CONFIRM_LOG.length')===n0&&U.E('CUR.scenarios[1].status')==='set aside';
+  const okCard=[...U.D.querySelectorAll('#scnList [data-scn]')].find(c=>!/Second draft/.test(c.textContent)); const adoptedCardHasNext=!!okCard.querySelector('[data-act="snext"]');
+  U.close(); return (noBtn&&draftNone&&asideNone)||{noBtn,draftNone,asideNone,adoptedCardHasNext}; });
+
+
+/* ═══════════════ S11. Q5-D5 export: explain['5'] (DESIGN.md 10.3) ═══════════════ */
+H('S11. Export: explain[5] is a factual statement from the recorded joint-venture facts, only when Q5 is Yes solely through Q5-D5');
+const SUGGEST_S11=SUGGEST.concat([/you should/i,/\brecommend/i,/\bshould\b/i,/\bmust\b/i,/\bplease\b/i]);
+const sfExp=k=>PX[k].payload.sf328Record;
+t('S11 Q5-D5 export (joint venture only): Q5 is Yes through Q5-D5 alone, no arrangement, debt or revenue-source row exists, and explain[5] is the only explain key',()=>{
+  const p=PX.jv.payload, sf=p.sf328Record, why=p.evaluation.reasons['5'].map(r=>r.rule);
+  return (sf.answers['5']==='yes'&&JSON.stringify(why)==='["Q5-D5"]'&&sf.arrangements.length===0&&sf.debts.length===0&&sf.revenue.sources.length===0&&Object.keys(sf.explain).join()==='5'&&typeof sf.explain['5']==='string')||{why,explain:sf.explain,arr:sf.arrangements.length}; });
+t('S11 Q5-D5 export: explain[5] names the recorded venture and its country, the purpose and the controlling partner as recorded, says that the technology itself is not recorded, and is free of every suggestion phrase',()=>{
+  const x=sfExp('jv').explain['5'];
+  return (/Venture JV/.test(x)&&/Freedonia/.test(x)&&/Example venture/.test(x)&&/Partner Co/.test(x)&&/technology or IP is shared with a partner/.test(x)&&/no description of the technology is recorded/.test(x)&&!SUGGEST_S11.some(r=>r.test(x)))||x; });
+t('S11 Q5-D5 export: explain[5] is absent where Q5 is not Yes only through Q5-D5 (clean, Negated and uncleared have Q5 No; the rich fixture has Q5 Yes with arrangement rows and keeps only explain[9])',()=>{
+  const bad=['clean','neg','unc','rich'].filter(k=>'5' in sfExp(k).explain); const rich=PX.rich.payload;
+  return (!bad.length&&rich.sf328Record.answers['5']==='yes'&&rich.sf328Record.arrangements.length>0&&Object.keys(rich.sf328Record.explain).join()==='9'&&['clean','neg','unc'].every(k=>sfExp(k).answers['5']==='no'))||{bad,rich5:rich.sf328Record.answers['5'],arr:rich.sf328Record.arrangements.length}; });
+const JVX=async(mut,tail)=>a10(c=>{ JV_MUT(c); if(mut) mut(c); },'ADOPT();'+(tail||'')+'return EXP().then(function(x){return {ok:x.ok,reasons:x.reasons,text:x.text};});');
+await ta('S11 Q5-D5 export: with an arrangement row that supports Q5 (a Contracts and agreements row), explain[5] is not written although a joint venture shares technology',async()=>{
+  const r=await JVX(c=>{ c.baseline.arrangements=[{id:'ar9',party:'Echo Fictional Partners',country:'Freedonia',pctIncome:'2'}]; }); if(!r.ok) return r; const sf=JSON.parse(r.text).payload.sf328Record;
+  return (sf.answers['5']==='yes'&&sf.arrangements.length>=1&&!('5' in sf.explain))||{a:sf.answers['5'],n:sf.arrangements.length,explain:sf.explain}; });
+await ta('S11 Q5-D5 export: with a foreign debt (exported as an arrangement row too), explain[5] is not written; the joint venture alone is not the support',async()=>{
+  const r=await JVX(c=>{ addD(c,{id:'dJ',creditor:'Fictional Lender J',country:'Freedonia'}); }); if(!r.ok) return r; const sf=JSON.parse(r.text).payload.sf328Record;
+  return (sf.answers['5']==='yes'&&sf.arrangements.length>=1&&!('5' in sf.explain))||{a:sf.answers['5'],n:sf.arrangements.length,explain:sf.explain}; });
+await ta('S11 Q5-D5 export: a joint venture that does not share technology leaves Q5 No and explain[5] absent; a subsidiary that "shares technology" is not a joint venture and writes nothing',async()=>{
+  const r1=await JVX(c=>{ c.baseline.affiliates[0].techShare=false; }); const r2=await JVX(c=>{ c.baseline.affiliates[0].relation='Subsidiary'; c.baseline.affiliates[0].techShare=true; }); if(!r1.ok||!r2.ok) return [r1.reasons,r2.reasons];
+  const s1=JSON.parse(r1.text).payload.sf328Record, s2=JSON.parse(r2.text).payload.sf328Record;
+  return (s1.answers['5']==='no'&&!('5' in s1.explain)&&!('5' in s2.explain))||{s1:s1.answers['5'],e1:s1.explain,e2:s2.explain,a2:s2.answers['5']}; });
+await ta('S11 Q5-D5 export: several joint ventures sharing technology give one statement each, one per line, each naming its own venture; explain[9] stays separate',async()=>{
+  const r=await JVX(c=>{ c.baseline.affiliates.push({id:'jv2',name:'Second Venture JV',relation:'Joint venture',country:'Ruritania',pctOwned:'5',techShare:true}); c.baseline.otherFactors=[{id:'of1',description:'An example other factor',party:'Zeta Ltd',country:'Freedonia'}]; }); if(!r.ok) return r; const sf=JSON.parse(r.text).payload.sf328Record; const lines=(sf.explain['5']||'').split('\n');
+  return (lines.length===2&&/^Joint venture Venture JV \(Freedonia\)/.test(lines[0])&&/^Joint venture Second Venture JV \(Ruritania\)/.test(lines[1])&&sf.explain['9']==='An example other factor'&&Object.keys(sf.explain).sort().join()==='5,9')||sf.explain; });
+await ta('S11 Q5-D5 export: explain[5] is built from the frozen snapshot, not the live record: renaming the venture after adoption leaves the exported text and hash unchanged',async()=>{
+  const r=await JVX(null,''); const r2=await JVX(null,'R.baseline.affiliates[0].name="Renamed After Adoption";R.baseline.affiliates[0].purpose="Changed purpose";'); if(!r.ok||!r2.ok) return [r.reasons,r2.reasons];
+  const x=JSON.parse(r.text).payload.sf328Record.explain['5'], y=JSON.parse(r2.text).payload.sf328Record.explain['5'];
+  return (x===y&&/Venture JV/.test(y)&&!/Renamed After/.test(y)&&!/Changed purpose/.test(y))||{x,y}; });
+t('S11 q5JointVentureText (the page function): empty unless Q5 is Yes and there is no arrangement row; only joint ventures that share technology; nothing is added about the technology itself',()=>{
+  const f=(a5,arr,aff)=>PR.E('q5JointVentureText({entity:{},baseline:{affiliates:'+JSON.stringify(aff)+'}},{"5":"'+a5+'"},'+JSON.stringify(arr)+')');
+  const jv=[{id:'j',name:'Unit JV',country:'Freedonia',relation:'Joint venture',techShare:true}];
+  const yes=f('yes',[],jv);
+  return (/^Joint venture Unit JV \(Freedonia\): technology or IP is shared with a partner; no description of the technology is recorded\.$/.test(yes)&&f('no',[],jv)===''&&f('yes',[{party:'x'}],jv)===''&&f('yes',[],[{id:'j',name:'x',relation:'Joint venture',techShare:false}])===''&&f('yes',[],[{id:'j',name:'x',relation:'Subsidiary',techShare:true}])===''&&f('yes',[],[])==='')||yes; });
+if(REF_HTM){
+  const sfFind=sf=>{ REFW.__rec=JSON.stringify(sf); return JSON.parse(REFW.eval('(function(){var r=normalizeRecord(JSON.parse(window.__rec));return JSON.stringify(validate(r).map(function(f){return {rule:f.rule||f.id,sev:f.sev,msg:f.msg};}));})()')); };
+  t('S11 cross-tool (joint venture only): the SF 328 tool\'s validate() on the export no longer raises Q5-05 (nor Q5-01 or Q2-02); the explanation is in its record',()=>{
+    const sf=PX.jv.payload.sf328Record; const f=sfFind(sf).filter(x=>/^(Q5-05|Q5-01|Q2-02)$/.test(x.rule)).map(x=>x.rule+': '+x.msg); REFW.__rec=JSON.stringify(sf);
+    const kept=REFW.eval('normalizeRecord(JSON.parse(window.__rec)).explain["5"]'); return (!f.length&&kept===sf.explain['5']&&kept.length>0)||{f,kept}; });
+  t('S11 cross-tool: the Q5-05 check can fail: the same export without explain[5] raises Q5-05 in the SF 328 tool',()=>{
+    const sf=JSON.parse(JSON.stringify(PX.jv.payload.sf328Record)); delete sf.explain['5']; const f=sfFind(sf).map(x=>x.rule); return f.includes('Q5-05')||f; });
+  t('S11 cross-tool: the other fixtures (clean, Negated, uncleared, rich) raise no Q5-05 either',()=>{ const bad=['clean','neg','unc','rich'].filter(k=>sfFind(PX[k].payload.sf328Record).some(x=>x.rule==='Q5-05')); return !bad.length||bad; });
+}
+
+
+/* ═══════════════ T13 (S11). The escaping sweep ═══════════════ */
+H('T13 (S11). Escaping sweep: a hostile payload in every text field type, every view and dialog: no injected element, the payload as text');
+/* The payload carries a script element, an image with an error handler, a bold element, an attribute break-out (a quote, then autofocus and an onfocus handler) and an svg with onload.
+   It goes into every text, number and select field of every lever table (the all-hostile record), the entity profile, scenario names, descriptions, notes, substance-check notes, the adoption attestation and the reviewed-warning notes. */
+const XPAY='<script id="xs">window.__pwn=1<\/script><img id="xi" src=x onerror="window.__pwn=2"><b id="xb">bold</b>" autofocus onfocus="window.__pwn=3" x=\'<svg id="xv" onload="window.__pwn=4"></svg>';
+const sweepInPage=async function(PAY,CLEANJSON,ALL){
+  const out={bad:[],seen:{},errs:[],tags:[]};
+  const base={img:document.querySelectorAll('img').length,svg:document.querySelectorAll('svg').length,script:document.querySelectorAll('script').length,iframe:document.querySelectorAll('iframe').length};
+  window.__pwn=undefined;
+  function chk(w){
+    let n=0; ['xs','xi','xb','xv'].forEach(function(i){ if(document.getElementById(i)) n++; });
+    if(document.querySelectorAll('img').length!==base.img||document.querySelectorAll('svg').length!==base.svg||document.querySelectorAll('script').length!==base.script||document.querySelectorAll('iframe').length!==base.iframe) n++;
+    const all=document.querySelectorAll('*'); for(let i=0;i<all.length;i++){ const as=all[i].attributes; for(let j=0;j<as.length;j++){ const nm=as[j].name; if(/^on/i.test(nm)||nm==='autofocus') n++; } }
+    if(window.__pwn!==undefined) n++;
+    if(n) out.bad.push(w+':'+n);
+    let seen=document.body.textContent.indexOf('<img id="xi"')>=0;
+    if(!seen) document.querySelectorAll('input,textarea').forEach(function(e){ if(String(e.value).indexOf('<img id="xi"')>=0) seen=true; });
+    out.seen[w]=seen; out.tags.push(w);
+  }
+  const SKIP=['country','citizenship','cage','controllerCountry','foreignRoleCountry','heldAt','owner','via','level','kind','relation','role'];
+  const FREE=Object.create(null); Object.keys(LISTS).forEach(function(n){ LISTS[n].fields.forEach(function(f){ if(!f.t&&SKIP.indexOf(f.k)<0) FREE[f.k]=1; }); });
+  ['legalName','operatingName','address','natureOfBusiness','fyEnd'].forEach(function(k){ FREE[k]=1; });
+  const clean=JSON.parse(CLEANJSON);
+  /* record A (adoptable): hostile text in the free text fields of the existing rows and of the entity, valid otherwise */
+  (function walk(o){ if(Array.isArray(o)) o.forEach(walk); else if(o&&typeof o==='object') Object.keys(o).forEach(function(k){ if(typeof o[k]==='string'&&FREE[k]) o[k]=PAY; else walk(o[k]); }); })(clean);
+  Object.keys(LISTS).forEach(function(n){ const sp=LISTS[n]; if(n==='revenue.sources') return; const rows=clean.baseline[n]; if(!rows||!rows[0]) return; sp.fields.forEach(function(f){ if(!f.t&&FREE[f.k]&&['name','creditor','party','holder','description'].indexOf(f.k)<0&&rows[0][f.k]===undefined) rows[0][f.k]=PAY; }); });
+  clean.id='sweep-a';
+  const RA=normalizeRecord(clean);
+  const SA=createScenario(RA,PAY,PAY); scenarioAddOp(RA,SA.id,{op:'update',list:'owners',rowId:'o1',fields:{name:PAY,pctEquity:'3',pctVoting:'3'},note:PAY});
+  const addOp=scenarioAddOp(RA,SA.id,{op:'add',list:'debts',fields:{creditor:PAY,country:'Freedonia'},note:PAY});
+  SC_IDS.forEach(function(x,i){ setScAnswer(RA,SA.id,x,i===0?'yes':'no'); setScNote(RA,SA.id,x,PAY); }); confirmSubstanceCheck(RA,SA.id);
+  const SB=createScenario(RA,'Adopted hostile',PAY); scenarioAddOp(RA,SB.id,{op:'update',list:'owners',rowId:'o2',fields:{name:PAY},note:PAY}); SC_IDS.forEach(function(x){ setScAnswer(RA,SB.id,x,'no'); }); confirmSubstanceCheck(RA,SB.id);
+  const ad=adoptScenario(RA,SB.id,{date:todayIso(),confirmed:true,byName:PAY,byTitle:PAY});
+  const keys=validate(RA).map(function(f){ return f.key; }).filter(Boolean); keys.forEach(function(k){ RA.dismissed[k]={note:PAY,ts:nowIso()}; });
+  RA.dismissed['hostile-key '+PAY]={note:PAY,ts:nowIso()};
+  /* record B (all hostile): every field of every list, including the numbers, selects and countries, with the boxes ticked */
+  const RB=normalizeRecord({id:'sweep-b',entity:{legalName:PAY,clearance:'cleared'},baseline:{asOf:'2026-01-15',complete:{}},scenarios:[]});
+  Object.keys(LISTS).forEach(function(n){ const sp=LISTS[n]; const row={id:'hb-'+n.replace(/\W/g,'')}; sp.fields.forEach(function(f){ if(f.t==='cb') row[f.k]=true; else if(f.t==='roles') row[f.k]={director:true,officer:true,smo:true}; else row[f.k]=PAY; });
+    const arr=getPath(RB,sp.path||('baseline.'+n)); arr.push(row); });
+  ENTITY_FIELDS.forEach(function(f){ if(f.type!=='check') setPath(RB,f.path,PAY); });
+  RB.baseline.revenue.fiscalYear=PAY; RB.baseline.board={votingSeats:PAY}; RB.baseline.complete={L1:true};
+  const SD=createScenario(RB,PAY,PAY);
+  Object.keys(LISTS).forEach(function(n){ const sp=LISTS[n]; const f={}; sp.fields.forEach(function(x){ if(x.t!=='cb'&&x.t!=='roles') f[x.k]=PAY; }); scenarioAddOp(RB,SD.id,{op:'add',list:n,fields:f,note:PAY}); scenarioAddOp(RB,SD.id,{op:'update',list:n,rowId:'hb-'+n.replace(/\W/g,''),fields:f,note:PAY}); });
+  scenarioAddOp(RB,SD.id,{op:'remove',list:'owners',rowId:'hb-owners',note:PAY});
+  SC_IDS.forEach(function(x){ setScAnswer(RB,SD.id,x,'unsure'); setScNote(RB,SD.id,x,PAY); });
+  validate(RB).map(function(f){ return f.key; }).filter(Boolean).forEach(function(k){ RB.dismissed[k]={note:PAY,ts:nowIso()}; });
+  await storePut(RA); await storePut(RB);
+  async function visit(tag,rec,draft,adopted){
+    await showDashboard(); chk(tag+' dashboard');
+    const ds=document.getElementById('dashSearch'); if(ds){ ds.value=PAY; ds.dispatchEvent(new Event('input',{bubbles:true})); chk(tag+' dashboard search'); ds.value=''; ds.dispatchEvent(new Event('input',{bubbles:true})); }
+    await openRecord(rec.id);
+    for(let i=0;i<STEPS.length;i++){ setStep(STEPS[i][0]); chk(tag+' step '+STEPS[i][0]); }
+    refreshFindings(); chk(tag+' findings');
+    setView('scenarios'); chk(tag+' scenario list');
+    SCN_ID=draft.id; SCN_TAB='edit'; renderScenarios(); chk(tag+' scenario editor and substance check');
+    document.querySelectorAll('#scenView [data-act="schange"]').forEach(function(b){ b.click(); }); chk(tag+' scenario editor rows open');
+    SCN_TAB='result'; renderScenarios(); chk(tag+' result and reporting panel'); if(!document.getElementById('resReporting')) out.errs.push(tag+': no reporting panel on the result page');
+    if(adopted){ SCN_ID=adopted.id; SCN_TAB='edit'; renderScenarios(); chk(tag+' adopted editor'); SCN_TAB='result'; renderScenarios(); chk(tag+' adopted result'); }
+    setView('compare'); chk(tag+' compare');
+    printScenario(draft); chk(tag+' print draft'); if(adopted){ printScenario(adopted); chk(tag+' print adopted'); }
+    SCN_ID=draft.id; SCN_TAB='result'; setView('scenarios'); renderScenarios();
+    const dp=openAdoptDialog(draft.id); chk(tag+' adopt dialog'); const ac=document.getElementById('adoptCancel'); if(ac) ac.click(); await dp;
+    const de=openExportDialog((adopted||draft).id); chk(tag+' export dialog'); const ec=document.getElementById('expCancel'); if(ec) ec.click(); await de;
+    if(adopted){ const dx=openExportDialog(draft.id); chk(tag+' export dialog (refused)'); const ec2=document.getElementById('expCancel'); if(ec2) ec2.click(); await dx; }
+  }
+  try{ await visit('A',RA,SA,SB); }catch(e){ out.errs.push('A: '+e.message); }
+  try{ await visit('B',RB,SD,null); }catch(e){ out.errs.push('B: '+e.message); }
+  try{ const nb=nextBaselineRecord(RA,SB.id); if(nb.ok){ await storePut(nb.record); await showDashboard(); chk('next baseline dashboard'); await openRecord(nb.record.id); for(let i=0;i<STEPS.length;i++){ setStep(STEPS[i][0]); chk('next baseline step '+STEPS[i][0]); } } else out.errs.push('next baseline refused: '+JSON.stringify(nb.reasons)); }catch(e){ out.errs.push('NB: '+e.message); }
+  try{ await showSettings(); chk('settings'); await showDashboard(); chk('dashboard again'); }catch(e){ out.errs.push('S: '+e.message); }
+  out.adopted=ad.ok; out.adoptReasons=ad.ok?null:ad.reasons; out.nviews=out.tags.length; out.pwn=window.__pwn===undefined;
+  return out;
+};
+const SWP=await openPage(newIdb());
+await ta('T13 (S11) sweep: the hostile payload in every field type of two records (one adoptable and adopted, one with every field hostile) is text in the dashboard and its search, every baseline step, the findings, the evaluation, the scenario list and editor (rows open), the substance check, the result and reporting panel, the adopted pages, compare, the print views, the adopt and export dialogs (refusals included), the next baseline and settings: no injected element, no handler, no script run',async()=>{
+  const r=await SWP.E('('+sweepInPage.toString()+')('+JSON.stringify(XPAY)+','+JSON.stringify(JSON.stringify(CLEAN))+').then(function(x){return JSON.stringify(x);})').then(JSON.parse);
+  const need=['A dashboard','A step L1','A step profile','A scenario editor and substance check','A result and reporting panel','A adopted result','A compare','A print adopted','A adopt dialog','A export dialog','B dashboard','B step L1','B step L7','B step profile','B scenario editor and substance check','B result and reporting panel','B compare','B print draft','B adopt dialog','B export dialog'];
+  const unseen=need.filter(k=>!r.seen[k]);
+  return (r.adopted&&!r.bad.length&&!r.errs.length&&r.pwn&&r.nviews>60&&!unseen.length)||{adopted:r.adopted,reasons:r.adoptReasons&&r.adoptReasons.map(x=>x.msg).slice(0,4),bad:r.bad.slice(0,8),errs:r.errs.slice(0,4),pwn:r.pwn,n:r.nviews,unseen}; },120000);
+t('T13 (S11) sweep: the sweep can fail: an unescaped payload placed in a page is detected (an element with an id, an event-handler attribute, an extra image)',()=>{
+  const S=SWP; S.D.body.insertAdjacentHTML('beforeend','<div id="s11-canary"><b id="xb">x</b><img src="x" onerror="1"></div>');
+  const hit=S.D.getElementById('xb')&&S.D.querySelectorAll('[onerror]').length===1; S.D.getElementById('s11-canary').remove(); return hit||'canary not found'; });
+SWP.close();
+const RD=makeDom(newIdb()); await RD.window.eval('window.FOCI_READY'); const RW=RD.window, RDoc=RW.document;
+const injected=()=>['xs','xi','xb','xv'].some(i=>RDoc.getElementById(i))||!!RDoc.querySelector('[onerror],[onfocus],[onload],[autofocus]')||RW.__pwn!==undefined;
+await ta('T13 (S11) the real uiConfirm, uiPrompt and toast: a hostile message, button labels, choice labels and default value are text; the buttons still work',async()=>{
+  const p1=RW.uiConfirm(XPAY,{ok:XPAY,cancel:XPAY}); const body1=RDoc.querySelector('.modal-body').textContent; const btns=[...RDoc.querySelectorAll('.modal-actions button')].map(b=>b.textContent); const inj1=injected(); RDoc.querySelector('.modal-actions .btn.primary').click(); const v1=await p1;
+  const p2=RW.uiPrompt(XPAY,{ok:XPAY,cancel:XPAY,value:XPAY}); const body2=RDoc.querySelector('.modal-body').textContent; const val=RDoc.querySelector('.modal input').value; const inj2=injected(); RDoc.querySelector('.modal-actions button').click(); const v2=await p2;
+  const p3=RW.uiPrompt(XPAY,{choices:[['a',XPAY],['b','Plain']]}); const opts=[...RDoc.querySelectorAll('.modal select option')].map(o=>o.textContent); const inj3=injected(); RDoc.querySelector('.modal-actions button').click(); await p3;
+  RW.eval('toast('+JSON.stringify(XPAY)+')'); const toastTxt=RDoc.getElementById('toast').textContent, toastKids=RDoc.getElementById('toast').children.length;
+  return (body1===XPAY&&btns.every(b=>b===XPAY)&&!inj1&&v1===true&&body2===XPAY&&val===XPAY&&!inj2&&v2===null&&opts[0]===XPAY&&!inj3&&toastTxt===XPAY&&toastKids===0&&!injected())||{body1:body1.slice(0,40),btns,val:val&&val.slice(0,30),v1,v2,opts,toastKids}; });
+await ta('T13 (S11) the import confirmation is text: a backup whose created and release fields carry the payload (the hash covers only the records) is shown in the real dialog as text, and Cancel imports nothing',async()=>{
+  const o=JSON.parse(await RW.eval('makeBackup([normalizeRecord({id:"s11-hostile-import",entity:{legalName:'+JSON.stringify(XPAY)+'}})])')); o.created=XPAY; o.release=XPAY;
+  const p=RW.importBackupText(JSON.stringify(o)); await waitFor(()=>RDoc.querySelector('.modal-body'),'the import dialog'); const body=RDoc.querySelector('.modal-body').textContent; const inj=injected(); RDoc.querySelector('.modal-actions button').click(); const r=await p;
+  const n=(await RW.eval('storeAll()')).length; return (r.cancelled===true&&n===0&&!inj&&body.includes('integrity check passed')&&!injected())||{r,n,inj,body:body.slice(0,80)}; });
+await ta('T13 (S11) a hostile record imported from a backup renders as text on the dashboard, and the refusal message of a hostile file is text',async()=>{
+  const text=await RW.eval('makeBackup([normalizeRecord({id:"s11-hostile-card",entity:{legalName:'+JSON.stringify(XPAY)+',operatingName:'+JSON.stringify(XPAY)+'}})])');
+  const p=RW.importBackupText(text); await waitFor(()=>RDoc.querySelector('.modal-body'),'the dialog'); RDoc.querySelectorAll('.modal-actions button')[1].click(); const r=await p; await sleep(30);
+  const card=RDoc.querySelector('#dashCards .dcard h3'); const okCard=card&&card.textContent===XPAY&&!injected();
+  const p2=RW.importBackupText(JSON.stringify({format:XPAY,records:[]})); await waitFor(()=>RDoc.querySelector('.modal-body'),'the refusal'); const body=RDoc.querySelector('.modal-body').textContent; RDoc.querySelector('.modal-actions button').click(); await p2;
+  return (r.add===1&&okCard&&/not a FOCI Prep Tool backup/.test(body)&&!injected())||{r,okCard,body:body.slice(0,60)}; });
+RW.close();
+
 
 H('Offline: no network call was attempted by any page in this run');
 t('network tripwire recorded nothing', ()=>NET_CALLS.length===0||NET_CALLS.slice());
