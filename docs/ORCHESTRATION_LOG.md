@@ -45,3 +45,6 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-13 | S9 fixes: OD-12 agency glossary line added (it was missing); print open-findings count aligned with the screen | implementer | sonnet | done (same agent, resumed twice) | none |
 | 2026-12-13 | S9 tests: T9 reporting, OD-2/OD-12 cases, REP/ELIG coverage (1366 pass). A hook blocked its scratch cleanup (rm -rf); it stopped correctly and redid the sanity run in a new folder without deleting | test-writer | sonnet | done | none |
 | 2026-12-13 | S9 verify and commit | mechanic | haiku | done | none |
+| 2026-12-13 | S10 adoption dialog, frozen snapshot, read-only lock and reopen, export envelope and SF 328 mapping, ADP rules | implementer | sonnet | done, about 309k tokens | none |
+| 2026-12-13 | S10 tests: T11 refusals, snapshot, envelope hash, vocabularies, cross-tool run of the SF 328 tool's own validate on the export (none of the required rules fired) (1558 pass) | test-writer | sonnet | done, about 282k tokens | none |
+| 2026-12-13 | S10 verify and commit; DESIGN.md 2.3 and 10.3 record the foreignAddress field added in S4 | mechanic | haiku | done | none |

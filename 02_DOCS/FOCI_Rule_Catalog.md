@@ -2,7 +2,7 @@
 
 Generated from `FOCI_Prep_Tool_v0.1.0.HTM` by `01_TOOL/make_rule_catalog.py`. Do not edit by hand; the check fails if this file and the build disagree.
 
-Form: SF 328 (Rev. 7/2026). 94 rules: 22 errors, 24 warnings, 48 notes.
+Form: SF 328 (Rev. 7/2026). 98 rules: 24 errors, 25 warnings, 49 notes.
 
 - **Error**: blocks adoption (and so export); the result is shown as provisional.
 - **Warning**: needs a human decision; can be marked reviewed with a note kept on the record.
@@ -123,7 +123,11 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 
 | ID | Severity | Rule | Why | Reference |
 |---|---|---|---|---|
+| ADP-01 | Error | Adoption date entered | The export must describe a structure that exists from a known date. | Product safeguard; S01 CERTIFICATION [sf328.md §8] |
+| ADP-02 | Error | Attestation confirmed with name and title | The person adopting attests the changes have taken effect and the record is the structure actually adopted; the SF 328 is certified true, complete and correct, under 18 U.S.C. 1001. | Product safeguard; S01 CERTIFICATION, PENALTY NOTICE [sf328.md §8] |
 | ADP-03 | Error | Every change still applies to the baseline | A change that cannot be applied leaves the scenario state unknown. | Tool data check |
+| ADP-04 | Warning | The baseline changed after adoption | The adopted snapshot and its export are unchanged; the record now differs from what was adopted. | Tool data check |
+| ADP-05 | Note | Handle exports and backups as sensitive | A filled-in SF 328 is CUI (PROPIN, FEDCON); the export carries its answers. The tool does not encrypt files. | S01 header [sf328.md §8]; foci_sources.md OQ-13 |
 
 ### Substance check
 

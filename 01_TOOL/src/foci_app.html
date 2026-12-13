@@ -101,6 +101,8 @@ table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text
 /* modal + toast */
 .modal-back{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:100}
 .modal{background:var(--card);color:var(--ink);border-radius:8px;max-width:580px;width:calc(100% - 32px);padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.modal.wide{max-width:780px;max-height:90vh;overflow:auto}
+.modal input[type=text]{width:100%}
 .modal-body{white-space:pre-wrap;margin-bottom:12px}
 .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--navy);color:#fff;padding:8px 16px;border-radius:6px;font-size:13px;z-index:120;opacity:0;transition:opacity .2s;pointer-events:none}
@@ -181,7 +183,7 @@ table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text
 <script>
 'use strict';
 /* ============================================================
-   FOCI Prep Tool: application (slice S8: lever tables, all ten item derivations, baseline evaluation, scenario engine and editor, substance check, outcome, tier, result, compare and print)
+   FOCI Prep Tool: application (slice S10: lever tables, all ten item derivations, baseline evaluation, scenario engine and editor, substance check, outcome, tier, result, compare and print, reporting, adoption and export)
    Helpers, record shape, storage, dialogs, settings and the
    dashboard are adapted from the SF 328 tool (sf328-ref v1.0.0,
    019e17d, MIT, same author). Comments say why, not what.
@@ -381,6 +383,46 @@ window.uiPrompt=function(message,o){ o=o||{};
   }); };
 let TOAST_T=null;
 function toast(m){ const t=document.getElementById('toast'); if(!t) return; t.textContent=m; t.classList.add('show'); if(TOAST_T) clearTimeout(TOAST_T); TOAST_T=setTimeout(function(){t.classList.remove('show');},2600); }
+
+/* ── download and SHA-256 (copied from the SF 328 tool, sf328-ref v1.0.0, 019e17d, MIT, same author) ──────────────────
+   A file is written only on the user's click: a blob in memory, a link to it, nothing sent anywhere. SHA-256 uses Web Crypto first;
+   the fallback exists because a browser can refuse crypto.subtle to a page it does not treat as a secure context, and a hash that
+   cannot be checked should not be accepted on trust. Round constants are derived, not typed, so there is no table to mistype. */
+function safeName(s,max){ return txt(s).replace(/[^A-Za-z0-9._-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,max||40); }
+function downloadBytes(bytes,name,type){
+  window.__lastDownload={name:name,bytes:bytes,type:type};
+  if(typeof URL==='undefined'||typeof URL.createObjectURL!=='function') return;
+  const blob=new Blob([bytes],{type:type}); const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click();
+  setTimeout(function(){ a.remove(); URL.revokeObjectURL(url); },1500);
+}
+function hexOf(u8){ let s=''; for(let i=0;i<u8.length;i++) s+=(u8[i]<16?'0':'')+u8[i].toString(16); return s; }
+function sha256Js(bytes){
+  const K=[],H=[]; let n=2,c=0;
+  function frac(x){ return ((x-Math.floor(x))*4294967296)>>>0; }
+  while(c<64){ let p=true; for(let d=2;d*d<=n;d++) if(n%d===0){p=false;break;} if(p){ if(c<8) H[c]=frac(Math.sqrt(n)); K[c]=frac(Math.cbrt(n)); c++; } n++; }
+  const l=bytes.length, bl=((l+9+63)>>6)<<6, m=new Uint8Array(bl); m.set(bytes); m[l]=0x80;
+  const bits=l*8, dv=new DataView(m.buffer); dv.setUint32(bl-8,Math.floor(bits/4294967296)); dv.setUint32(bl-4,bits>>>0);
+  const w=new Uint32Array(64); const h=H.slice();
+  function ror(x,k){ return (x>>>k)|(x<<(32-k)); }
+  for(let o=0;o<bl;o+=64){
+    for(let i=0;i<16;i++) w[i]=dv.getUint32(o+i*4);
+    for(let i=16;i<64;i++){ const s0=ror(w[i-15],7)^ror(w[i-15],18)^(w[i-15]>>>3), s1=ror(w[i-2],17)^ror(w[i-2],19)^(w[i-2]>>>10); w[i]=(w[i-16]+s0+w[i-7]+s1)>>>0; }
+    let a=h[0],b=h[1],cc=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
+    for(let i=0;i<64;i++){
+      const S1=ror(e,6)^ror(e,11)^ror(e,25), ch=(e&f)^(~e&g), t1=(hh+S1+ch+K[i]+w[i])>>>0;
+      const S0=ror(a,2)^ror(a,13)^ror(a,22), mj=(a&b)^(a&cc)^(b&cc), t2=(S0+mj)>>>0;
+      hh=g; g=f; f=e; e=(d+t1)>>>0; d=cc; cc=b; b=a; a=(t1+t2)>>>0;
+    }
+    h[0]=(h[0]+a)>>>0; h[1]=(h[1]+b)>>>0; h[2]=(h[2]+cc)>>>0; h[3]=(h[3]+d)>>>0; h[4]=(h[4]+e)>>>0; h[5]=(h[5]+f)>>>0; h[6]=(h[6]+g)>>>0; h[7]=(h[7]+hh)>>>0;
+  }
+  const out=new Uint8Array(32), ov=new DataView(out.buffer); for(let i=0;i<8;i++) ov.setUint32(i*4,h[i]); return hexOf(out);
+}
+async function sha256Hex(data){
+  const bytes=(typeof data==='string')?new TextEncoder().encode(data):data;
+  try{ if(window.crypto&&window.crypto.subtle&&window.crypto.subtle.digest){ const d=await window.crypto.subtle.digest('SHA-256',bytes); return hexOf(new Uint8Array(d)); } }catch(e){}
+  return sha256Js(bytes);
+}
 
 /* ── required statements and disclaimer (DESIGN.md section 9) ────────
    Constants, never editable, set with textContent. Later slices place
@@ -935,6 +977,42 @@ rule('ADP-03','error',A_ADP,'Every change still applies to the baseline','A chan
   ap.refused.forEach(function(x){ out.push({msg:'Change '+(x.index+1)+(x.field?' (field "'+x.field+'")':'')+' cannot be applied: '+x.reason+'.',key:x.opId+':refused:'+(x.field||'')}); });
   return out; });
 
+/* ADP-01, ADP-02, ADP-04 and ADP-05 (S10; DESIGN.md 2.7, 10.1). They concern an adoption: a scenario whose status is adopted. The adopt dialog checks
+   a candidate by putting it, with that status, on a copy of the record. On a scenario evaluation they read ctx.scenario; on the record they read each
+   scenario in r.scenarios. ADP-05 fires only when the export dialog asks for it (ctx.exportDialog). */
+const ATTEST_VERSION=1;
+const ATTEST_TEXT='I attest that every change in this scenario has taken effect as of the adoption date; that the structure recorded here is the structure actually adopted; and that no side letter, understanding or other arrangement keeps a foreign person\'s ownership, control or influence outside what is recorded. I understand that the SF 328 is certified under 18 U.S.C. 1001 and that DCSA decides whether the entity is under FOCI.';
+function adpQualifies(s){ return plainObj(s)&&s.status==='adopted'; }
+function adpTargets(r,ctx){
+  if(ctx&&ctx.scenario&&ctx.record) return adpQualifies(ctx.scenario)?[{s:ctx.scenario,rec:ctx.record}]:[];
+  return (r&&Array.isArray(r.scenarios)?r.scenarios:[]).filter(adpQualifies).map(function(s){ return {s:s,rec:r}; });
+}
+function adpName(s){ return 'Scenario "'+(txt(s.name)||'(unnamed scenario)')+'"'; }
+rule('ADP-01','error',A_ADP,'Adoption date entered','The export must describe a structure that exists from a known date.','Product safeguard; S01 CERTIFICATION [sf328.md §8]',function(r,ctx){
+  return adpTargets(r,ctx).filter(function(t){ return !(plainObj(t.s.adoption)&&txt(t.s.adoption.date)); }).map(function(t){
+    return {msg:adpName(t.s)+': no adoption date is entered.',key:'adoption:'+t.s.id}; }); });
+rule('ADP-02','error',A_ADP,'Attestation confirmed with name and title','The person adopting attests the changes have taken effect and the record is the structure actually adopted; the SF 328 is certified true, complete and correct, under 18 U.S.C. 1001.','Product safeguard; S01 CERTIFICATION, PENALTY NOTICE [sf328.md §8]',function(r,ctx){
+  return adpTargets(r,ctx).map(function(t){
+    const a=plainObj(t.s.adoption)&&plainObj(t.s.adoption.attest)?t.s.adoption.attest:{}, miss=[];
+    if(a.confirmed!==true) miss.push('the attestation is not confirmed');
+    if(!txt(a.byName)) miss.push('no name is entered');
+    if(!txt(a.byTitle)) miss.push('no title is entered');
+    return miss.length?{msg:adpName(t.s)+': '+miss.join('; ')+'.',key:'adoption:'+t.s.id}:null; }).filter(Boolean); });
+/* The baseline hash (DESIGN.md 2.7): SHA-256 of the entity profile and the baseline as they stand, in a canonical order. It is synchronous
+   (the rules are), so it uses the copied sha256Js; a one-entry cache avoids hashing the same text on every check. */
+const HASH_CACHE={text:'',hash:''};
+function baselineHashOf(rec){
+  const text=stableString({entity:(rec&&rec.entity)||null,baseline:(rec&&rec.baseline)||null});
+  if(HASH_CACHE.text!==text){ HASH_CACHE.text=text; HASH_CACHE.hash=sha256Js(new TextEncoder().encode(text)); }
+  return HASH_CACHE.hash;
+}
+rule('ADP-04','warn',A_ADP,'The baseline changed after adoption','The adopted snapshot and its export are unchanged; the record now differs from what was adopted.','Tool data check',function(r,ctx){
+  return adpTargets(r,ctx).filter(function(t){ const a=t.s.adoption; return plainObj(a)&&txt(a.baselineHash)!==''&&a.baselineHash!==baselineHashOf(t.rec); }).map(function(t){
+    return {msg:adpName(t.s)+' was adopted'+(txt(t.s.adoption.date)?' on '+txt(t.s.adoption.date):'')+' and the baseline has changed since. The adopted snapshot and its export are unchanged; the record now differs from what was adopted.',key:'adoption:'+t.s.id}; }); });
+rule('ADP-05','info',A_ADP,'Handle exports and backups as sensitive','A filled-in SF 328 is CUI (PROPIN, FEDCON); the export carries its answers. The tool does not encrypt files.','S01 header [sf328.md §8]; foci_sources.md OQ-13',function(r,ctx){
+  if(!ctx||ctx.exportDialog!==true) return [];
+  return [{msg:'The export carries the answers of a filled-in SF 328, which is CUI (PROPIN, FEDCON). The tool does not encrypt files. Handle the export and any backup as sensitive.',key:'export'}]; });
+
 /* ── substance check (DESIGN.md section 6; rules SC-00 to SC-09) ──────────
    Eight questions about facts, asked of every scenario. Answers are Yes, No or Unsure; a note is required for Yes and Unsure.
    The check is tied to what it was answered against: the scenario's revision and a key over the scenario's changes, the baseline and the
@@ -1004,6 +1082,7 @@ function scRecOf(record,state){ const base=Object.assign({},state); delete base.
    questions[i].reflected: for a Yes, whether the recorded structure reflects it (true or false), otherwise null; it is computed from the
    answer as given. counted: the answer counts (the check is current). blocksAdoption: not complete, any Unsure, or a Yes not reflected. */
 function substanceCheck(record,s){
+  const fz=frozenOf(s); if(fz) return clone(fz.check);
   const ans=scAnswersOf(s), cur=scCurrent(record,s), conf=scConfirmed(s), key=scKey(record,s);
   const missing=[], needNote=[];
   SC_IDS.forEach(function(id){ if(ans[id]==='') missing.push(id); else if(ans[id]!=='no'&&scNoteOf(s,id)==='') needNote.push(id); });
@@ -1253,6 +1332,9 @@ function classifyOutcome(be,se,chk){
 }
 /* scenarioResult(record, scenario): everything the result page, the comparison and the printed report show, for one scenario. */
 function scenarioResult(r,sc){
+  const fz=frozenOf(sc);
+  if(fz) return {evaluation:frozenEvaluation(r,sc,fz),check:clone(fz.check),outcome:clone(fz.outcome),edition:fz.edition,tier:clone(fz.tier),factors:clone(fz.factors),
+    cost:clone(fz.cost),statements:STATEMENTS.map(function(s){ return s.text; }),disclaimer:DISCLAIMER,frozen:true};
   const ev=evaluateScenario(r,sc), chk=substanceCheck(r,sc), rec=scRecOf(r,ev.applied.state);
   const outcome=classifyOutcome(ev.baseline,ev.evaluation,chk);
   return {evaluation:ev,check:chk,outcome:outcome,edition:FORM_EDITION,
@@ -1532,6 +1614,7 @@ function diffScenario(bi,si){
 /* evaluateScenario(record, scenario) -> {applied, baseline, evaluation, diff, findings}. Evaluate runs on the applied state, with the
    baseline's completeness confirmations (a scenario inherits them and cannot change them) and the scenario context for the findings. */
 function evaluateScenario(r,sc){
+  const fz=frozenOf(sc); if(fz) return frozenEvaluation(r,sc,fz);
   const ap=applyScenario(r,sc), baseEval=evaluateBaseline(r);
   const ctx={record:r,scenario:sc,state:ap.state,baselineEval:baseEval,applied:ap,dismissed:(sc&&plainObj(sc.dismissed))?sc.dismissed:{}};
   const ev=evaluate(ap.state,r.baseline.complete,ctx);
@@ -1614,10 +1697,218 @@ function scenarioRemoveOp(r,scId,opId,cascade){
   bumpScenario(r,s,'Change taken out',op.op+(op.list?' '+op.list:'')+(op.path?' '+op.path:'')); return true;
 }
 
+/* ── adoption, snapshot, reopen and export (slice S10; DESIGN.md 2.7, 10, 12.9, 12.10) ───────────────────────────────
+   Marking a scenario adopted freezes it: the snapshot holds the scenario's changes, the applied state, the evaluation, the outcome, the tier,
+   the substance check and the baseline hash as they were. From then on the result, the check and the export are read from the snapshot, so a
+   baseline edit changes neither the adopted scenario nor its check; ADP-04 warns that the baseline changed. An adopted scenario is read-only
+   (every change API refuses a scenario that is not a draft). Reopen as draft clears the adoption and writes an audit entry. */
+function frozenValid(sn){
+  return plainObj(sn)&&plainObj(sn.state)&&plainObj(sn.applied)&&plainObj(sn.evaluation)&&plainObj(sn.evaluation.items)&&Array.isArray(sn.evaluation.findings)
+    &&plainObj(sn.baselineEval)&&plainObj(sn.baselineEval.items)&&Array.isArray(sn.diff)&&plainObj(sn.outcome)&&plainObj(sn.check)&&plainObj(sn.tier)
+    &&plainObj(sn.factors)&&plainObj(sn.cost)&&typeof sn.edition==='string'
+    &&ITEM_KEYS.every(function(k){ return plainObj(sn.evaluation.items[k])&&plainObj(sn.baselineEval.items[k]); });
+}
+/* The frozen snapshot of an adopted scenario, or null (a draft, a scenario set aside, or an adopted one whose snapshot is unreadable). */
+function frozenOf(s){ return (plainObj(s)&&s.status==='adopted'&&plainObj(s.adoption)&&frozenValid(s.adoption.snapshot))?s.adoption.snapshot:null; }
+/* The adopted scenario's evaluation, from the snapshot. Only the adoption rules (ADP-01, ADP-02, ADP-04) are run live: they are about the
+   adoption record and the baseline as it stands now. */
+function frozenEvaluation(r,sc,fz){
+  const ev=clone(fz.evaluation);
+  const shell={entity:(r&&r.entity)||{},baseline:(r&&r.baseline)||{},scenarios:[],dismissed:plainObj(sc.dismissed)?sc.dismissed:{}};
+  ev.findings=ev.findings.concat(validateWith(RULES.filter(function(ru){ return /^ADP-0[124]$/.test(ru.id); }),shell,{record:r,scenario:sc}));
+  return {applied:Object.assign({state:clone(fz.state)},clone(fz.applied)),baseline:clone(fz.baselineEval),evaluation:ev,diff:clone(fz.diff),findings:ev.findings};
+}
+function snapshotOf(record,s){
+  const res=scenarioResult(record,s), ev=res.evaluation, ap=ev.applied, c=clone(s);
+  return {
+    scenario:{id:c.id,name:c.name,description:c.description,created:c.created,revision:c.revision,ops:c.ops,sc:c.sc},
+    state:clone(ap.state),
+    applied:{orphans:clone(ap.orphans),touched:clone(ap.touched),refused:clone(ap.refused),revenueStatus:ap.revenueStatus},
+    evaluation:clone(ev.evaluation),baselineEval:clone(ev.baseline),diff:clone(ev.diff),
+    outcome:clone(res.outcome),tier:clone(res.tier),check:clone(res.check),factors:clone(res.factors),cost:clone(res.cost),
+    changes:s.ops.map(function(o,i){ return {n:i+1,lever:txt(o.lever),action:txt(o.op),text:describeOp(s,o,record),note:txt(o.note)}; }),
+    edition:FORM_EDITION,release:RELEASE_VERSION,baselineHash:baselineHashOf(record)};
+}
+/* adoptionRefusals(record, scenarioId, input) -> [{code, group, rule, msg}]; empty means the scenario can be adopted.
+   input: {date, confirmed, byName, byTitle}. The candidate adoption is put on a copy of the record, so the checks are the rules' own
+   (ADP-01, ADP-02, DATA-02, every Error finding of the scenario evaluation, LEV-01 for the baseline) and nothing on the record changes.
+   group is 'input' for a reason about what the dialog asks for, 'state' for one about the scenario and baseline. */
+function adoptionRefusals(record,scenarioId,input){
+  const out=[], s=findScenario(record,scenarioId);
+  const add=function(code,group,msg,rule){ out.push({code:code,group:group,rule:rule||'',msg:msg}); };
+  if(!s){ add('scenario','state','The scenario was not found.'); return out; }
+  if(s.status!=='draft'){ add('status','state','Only a draft can be marked adopted; this scenario is '+(SCN_STATUS_LABEL[s.status]||s.status).toLowerCase()+'.'); return out; }
+  input=plainObj(input)?input:{};
+  const scratch=clone(record), ss=findScenario(scratch,scenarioId);
+  ss.status='adopted'; ss.adoption={date:txt(input.date),attest:{confirmed:input.confirmed===true,textVersion:ATTEST_VERSION,text:ATTEST_TEXT,byName:txt(input.byName),byTitle:txt(input.byTitle),at:''}};
+  const ev=evaluateScenario(scratch,ss);
+  ev.findings.filter(function(f){ return f.sev==='error'; }).forEach(function(f){ add('error',/^ADP-0[12]$/.test(f.rule)?'input':'state',f.msg,f.rule); });
+  validateWith(RULES.filter(function(ru){ return ru.id==='LEV-01'||ru.id==='DATA-02'; }),scratch).filter(function(f){ return f.sev==='error'&&(f.rule==='LEV-01'||f.key==='DATA-02|adoption:'+ss.id); })
+    .forEach(function(f){ add('error',f.rule==='DATA-02'?'input':'state',f.msg,f.rule); });
+  const res=scenarioResult(scratch,ss);
+  res.outcome.causes.filter(function(c){ return c.code==='item'; }).forEach(function(c){ add('undetermined','state',c.msg); });
+  res.check.causes.forEach(function(c){ add('substance-check','state',c.msg); });
+  res.check.adoptionReasons.forEach(function(c){ add('substance-check','state',c.msg); });
+  return out;
+}
+/* adoptScenario(record, scenarioId, input) -> {ok:true, adoption} or {ok:false, reasons}. It refuses, naming each reason, unless every condition holds. */
+function adoptScenario(record,scenarioId,input){
+  const reasons=adoptionRefusals(record,scenarioId,input);
+  if(reasons.length) return {ok:false,reasons:reasons};
+  const s=findScenario(record,scenarioId), now=nowIso();
+  const snap=snapshotOf(record,s);
+  s.adoption={date:txt(input.date),attest:{confirmed:true,textVersion:ATTEST_VERSION,text:ATTEST_TEXT,byName:txt(input.byName),byTitle:txt(input.byTitle),at:now},
+    adoptedAt:now,baselineHash:baselineHashOf(record),snapshot:snap};
+  s.status='adopted';
+  scnAudit(s,'Adopted','adoption date '+s.adoption.date+' · '+txt(input.byName)+', '+txt(input.byTitle));
+  addAudit(record,'Scenario adopted',(txt(s.name)||'unnamed scenario')+' · '+s.adoption.date);
+  return {ok:true,adoption:s.adoption};
+}
+/* reopenScenario(record, scenarioId) -> true when an adopted scenario was returned to a draft. The adoption (date, attestation, snapshot) is cleared. */
+function reopenScenario(record,scenarioId){
+  const s=findScenario(record,scenarioId); if(!s||s.status!=='adopted') return false;
+  const was=plainObj(s.adoption)?s.adoption:{}, by=plainObj(was.attest)?txt(was.attest.byName):'';
+  s.adoption=null; s.status='draft';
+  scnAudit(s,'Reopened as draft','was adopted'+(txt(was.date)?' on '+txt(was.date):'')+(by?' by '+by:''));
+  addAudit(record,'Scenario reopened as draft',(txt(s.name)||'unnamed scenario')+(txt(was.date)?' · adopted '+txt(was.date):''));
+  return true;
+}
+
+/* ── export for the SF 328 tool (DESIGN.md section 10) ─────────────────────────────────────────────────────────────── */
+const EXPORT_FORMAT='foci-prep-sf328-handoff', EXPORT_FORMAT_VERSION=1;
+const RESEARCH_BASIS={date:'2026-12-12',libraryRelease:'policy-nisp-20261210-fr-2026-25027',
+  note:'DCSA web pages returned HTTP 403 and could not be read, so DCSA guidance on instruments, durations, fees, material change and changed-condition reporting is not represented.'};
+/* exportRefusals(record, scenarioId) -> [{code, msg}]: every condition of 10.1, read from the adoption and its frozen snapshot only. Empty means export is allowed. */
+function exportRefusals(record,scenarioId){
+  const out=[], add=function(code,msg){ out.push({code:code,msg:msg}); };
+  const s=findScenario(record,scenarioId);
+  if(!s){ add('scenario','The scenario was not found.'); return out; }
+  if(s.status!=='adopted') add('status','Only an adopted scenario can be exported; this scenario is '+(SCN_STATUS_LABEL[s.status]||s.status).toLowerCase()+'.');
+  const a=plainObj(s.adoption)?s.adoption:null;
+  if(!a){ add('adoption','The scenario has no adoption record.'); return out; }
+  const d=txt(a.date);
+  if(!d) add('date','ADP-01: no adoption date is entered.');
+  else if(!validIso(d)) add('date','DATA-02: the adoption date "'+d+'" is not a real date.');
+  else if(d>todayIso()) add('date','DATA-02: the adoption date '+d+' is after today ('+todayIso()+').');
+  const at=plainObj(a.attest)?a.attest:{};
+  if(at.confirmed!==true) add('attestation','ADP-02: the attestation is not confirmed.');
+  if(!txt(at.byName)) add('attestation','ADP-02: no name is entered with the attestation.');
+  if(!txt(at.byTitle)) add('attestation','ADP-02: no title is entered with the attestation.');
+  const sn=a.snapshot;
+  if(!frozenValid(sn)){ add('snapshot','The adoption has no readable frozen snapshot.'); return out; }
+  sn.evaluation.findings.filter(function(f){ return plainObj(f)&&f.sev==='error'; }).forEach(function(f){ add('error','Open error '+txt(f.rule)+': '+txt(f.msg)); });
+  ITEM_KEYS.forEach(function(k){ const x=sn.evaluation.items[k].answer; if(x!=='yes'&&x!=='no') add('undetermined',itemLabels([k])+' is undetermined in the snapshot.'); });
+  ITEM_KEYS.forEach(function(k){ const x=sn.baselineEval.items[k].answer; if(x!=='yes'&&x!=='no') add('undetermined','Baseline '+itemLabels([k])+' is undetermined in the snapshot.'); });
+  if(sn.check.complete!==true) add('substance-check','The substance check in the snapshot is not complete and current.');
+  if(sn.check.blocksAdoption===true) add('substance-check','The substance check in the snapshot blocks adoption.');
+  if(sn.outcome.cls==='incomplete') add('outcome','The outcome in the snapshot cannot be classified yet.');
+  if(sn.edition!==FORM_EDITION) add('edition','The snapshot is for "'+sn.edition+'"; this tool exports only '+FORM_EDITION+'.');
+  return out;
+}
+/* Foreign rights that are a power over directors, officers or decisions (not observer or information rights): the rights of 10.3 for owners and controls. */
+const OWN_RIGHT_KINDS=['Elect or appoint directors'].concat(CTRL_RIGHT_KINDS);
+/* The country an SF 328 row carries is the effective country (DESIGN.md 2.4); a controller with no country falls back to the row's own. */
+function effC(x){ return effCountry(x)||txt(x.country); }
+/* Right bases the SF 328 tool does not have map to its own: a debt covenant is an investor-rights style contract; an informal or oral understanding is "Other" and says so. */
+function sfBasis(b){ return b==='Debt covenant'?'Contract, side letter or investor rights':(b==='Informal or oral understanding'?'Other':txt(b)); }
+function sfRoles(p){ return roleNames(p).map(function(k){ return ROLE_LABEL[k]; }).join(', '); }
+/* buildSf328Record(snapshot) -> the sf328Record of DESIGN.md 10.3, from the frozen state only. Rows carry no ids; the certification, documents, financials,
+   remarks, other explanations and the audit trail are not exported. */
+function buildSf328Record(sn){
+  const st=sn.state, ent=plainObj(st.entity)?st.entity:{}, rec={entity:ent,baseline:st};
+  const items=sn.evaluation.items, rv=plainObj(st.revenueQ7)?st.revenueQ7:(plainObj(st.revenue)?st.revenue:{});
+  const answers={}; ITEM_KEYS.forEach(function(k){ answers[k]=items[k].answer==='yes'?'yes':'no'; });
+  const holders=Object.create(null);
+  foreignRightsOf(rec,OWN_RIGHT_KINDS).forEach(function(x){ const n=normName(x.holder); if(n) holders[n]=1; });
+  const hasRights=function(name){ const n=normName(name); return !!(n&&holders[n]); };
+  const owners=foreignOwners(rec).map(function(o){ return {name:txt(o.name),kind:txt(o.kind),country:effC(o),pctEquity:txt(o.pctEquity),pctVoting:txt(o.pctVoting),indirect:o.indirect===true,rights:hasRights(o.name)}; })
+    .concat(parentsAsOwners(rec).map(function(p){ return {name:txt(p.name),kind:p.govt===true?'Government':'Company',country:effC(p),pctEquity:'',pctVoting:txt(p.pctOfEntity),
+      indirect:p.level==='Intermediate'||p.level==='Ultimate',rights:hasRights(p.name)}; }));
+  const holdings=rows(rec,'baseline.affiliates').filter(function(a){ return txt(a.country)!==''&&!isUS(a.country); }).map(function(a){
+    const jv=a.relation==='Joint venture';
+    return {name:txt(a.name),country:effC(a),address:txt(a.address),pct:txt(a.pctOwned),owner:txt(a.owner),mgmtOwned:false,mgmtDetail:'',jv:jv,purpose:txt(a.purpose),controlling:txt(a.controlling),techShare:jv&&a.techShare===true}; });
+  const mgmtForeign=rows(rec,'baseline.people').filter(function(p){ return inMgmt(p)&&nonUS(p.citizenship); }).map(function(p){
+    return {name:txt(p.name),title:txt(p.title),roles:sfRoles(p),citizenship:txt(p.citizenship),immigration:txt(p.immigration),status:txt(p.clearance),ties:''}; });
+  const controls=foreignRightsOf(rec,OWN_RIGHT_KINDS).map(function(x){
+    const auth=txt(x.kind)+(txt(x.decisions)?': '+txt(x.decisions):'');
+    return {person:txt(x.holder),title:'',citizenship:effC(x),authority:(x.basis==='Informal or oral understanding'?'Informal or oral understanding: ':'')+auth,basis:sfBasis(x.basis),
+      consent:txt(x.acts),consentForeign:x.acts==='Only with consent of others'&&x.consentForeign===true}; })
+    .concat(rows(rec,'baseline.people').filter(function(p){ return p.reportsToForeign===true; }).map(function(p){
+      return {person:txt(p.reportsToParty),title:'',citizenship:'',authority:'Takes direction from, or needs the approval of, this foreign person: '+(txt(p.name)||'(unnamed person)')+(txt(p.title)?', '+txt(p.title):''),basis:'Other',consent:'',consentForeign:false}; }));
+  const arr=function(party,country,address,nature,pct){ return {party:party,country:country,address:address,nature:nature,pctIncome:pct,tech:'',sensitive:false,exportCtl:false,usgSupplier:false,usgDetail:'',substantial:false}; };
+  const arrangements=rows(rec,'baseline.arrangements').map(function(a){ return {party:txt(a.party),country:effC(a),address:txt(a.address),nature:txt(a.nature),pctIncome:txt(a.pctIncome),tech:txt(a.tech),
+      sensitive:a.sensitive===true,exportCtl:a.exportCtl===true,usgSupplier:a.usgSupplier===true,usgDetail:txt(a.usgDetail),substantial:a.substantial===true}; })
+    .concat(rows(rec,'baseline.rights').filter(function(x){ return isForeignRow(x)&&CONTRACT_BASES.indexOf(x.basis)>=0; }).map(function(x){
+      return arr(txt(x.holder),effC(x),'','Right held under: '+txt(x.basis)+'. '+txt(x.kind)+(txt(x.decisions)?': '+txt(x.decisions):''),''); }))
+    .concat(rows(rec,'baseline.debts').map(function(d){
+      return arr(txt(d.creditor),effC(d),'','Indebtedness, liability or obligation to a foreign person'+(txt(d.kind)?' ('+txt(d.kind)+')':'')+(txt(d.role)?', organization as '+txt(d.role).toLowerCase():'')+(txt(d.amount)?', amount '+txt(d.amount):''),''); }))
+    .concat((Array.isArray(rv.sources)?rv.sources:[]).map(function(x){ return arr(txt(x.name),effC(x),txt(x.address),txt(x.nature),txt(x.pct)); }));
+  const debts=rows(rec,'baseline.debts').map(function(d){ return {creditor:txt(d.creditor),country:effC(d),kind:txt(d.kind),amount:txt(d.amount),collateral:txt(d.collateral),
+    convertible:d.convertible===true,conversionPct:txt(d.conversionPct),inDefault:d.inDefault===true,controlCovenant:d.controlCovenant===true}; });
+  const revenue={fiscalYear:txt(rv.fiscalYear),totalForeignPct:txt(rv.totalForeignPct),sources:(Array.isArray(rv.sources)?rv.sources:[]).map(function(x){
+    return {name:txt(x.name),country:effC(x),address:txt(x.address),pct:txt(x.pct),nature:txt(x.nature)}; })};
+  const individuals=rows(rec,'baseline.people').filter(function(p){ return inMgmt(p)&&filled(p.foreignRole); }).map(function(p){
+    return {name:txt(p.name),title:txt(p.title),citizenship:txt(p.citizenship),immigration:txt(p.immigration),status:txt(p.clearance),
+      foreignInterest:txt(p.foreignRoleParty),foreignAddress:txt(p.foreignAddress),jobForeign:txt(p.foreignRole)}; });
+  const covered=rows(rec,'baseline.affiliates').filter(function(a){ return a.relation==='Subsidiary'&&a.cleared===true; }).map(function(a){ return {name:txt(a.name),cage:txt(a.cage),relation:'Subsidiary'}; })
+    .concat(rows(rec,'baseline.segments').filter(function(x){ return x.cleared===true&&(x.kind==='Division'||x.kind==='Branch office'); }).map(function(x){ return {name:txt(x.name),cage:txt(x.cage),relation:x.kind}; }));
+  const nine=rows(rec,'baseline.otherFactors').map(function(x){ return txt(x.description); }).filter(Boolean).join('\n');
+  const explain={}; if(nine) explain['9']=nine;
+  return {schema:SCHEMA_VERSION,
+    org:{legalName:txt(ent.legalName),cage:txt(ent.cage),address:txt(ent.address),orgType:txt(ent.orgType),publiclyTraded:txt(ent.publiclyTraded),fyEnd:txt(ent.fyEnd),natureOfBusiness:txt(ent.natureOfBusiness),csa:'DCSA'},
+    submission:{reason:'',consolidated:false,covered:covered,priorDate:validIso(txt(ent.lastSf328Date))?txt(ent.lastSf328Date):'',changeExplanation:''},
+    answers:answers,explain:explain,owners:owners,holdings:holdings,mgmtForeign:mgmtForeign,controls:controls,arrangements:arrangements,debts:debts,revenue:revenue,individuals:individuals};
+}
+function buildEvaluationExport(sn){
+  const items=sn.evaluation.items, base=sn.baselineEval.items, ent=plainObj(sn.state.entity)?sn.state.entity:{};
+  const answers={}, baselineAnswers={}, reasons={};
+  ITEM_KEYS.forEach(function(k){ answers[k]=items[k].answer; baselineAnswers[k]=base[k].answer; reasons[k]=(Array.isArray(items[k].reasons)?items[k].reasons:[]).map(function(x){ return {rule:txt(x.rule),msg:txt(x.msg)}; }); });
+  const changed=sn.diff.filter(function(d){ return d.change==='yes->no'||d.change==='no->yes'; }).map(function(d){ return {key:d.key,label:d.label,from:d.baseline,to:d.scenario}; });
+  const o=sn.outcome, t=sn.tier;
+  const tierOf=function(x){ return {text:txt(x.text),low:x.low,high:x.high,range:x.range===true,basis:txt(x.basis)}; };
+  return {answers:answers,baselineAnswers:baselineAnswers,changed:changed,reasons:reasons,
+    substanceCheck:{complete:sn.check.complete===true,current:sn.check.current===true,confirmedRevision:sn.scenario.sc.confirmedRevision,confirmedAt:txt(sn.scenario.sc.confirmedAt),
+      questions:sn.check.questions.map(function(q){ return {id:q.id,rule:q.rule,answer:q.answer,note:q.note,reflected:q.reflected}; })},
+    outcome:{cls:o.cls,label:o.label,definition:o.definition,negatedLine:o.negatedLine,provisional:o.provisional===true,tierChange:o.tierChange,baselineYes:o.baselineYes,scenarioYes:o.scenarioYes,added:o.added,cleared:o.cleared},
+    tier:{baseline:tierOf(t.baseline),scenario:tierOf(t.scenario),change:t.change,notice:TIER_NOTICE},
+    factors:{baseline:sn.factors.baseline,scenario:sn.factors.scenario},
+    reportingFindings:sn.evaluation.findings.filter(function(f){ return /^(REP|ELIG)-/.test(f.rule); }).map(function(f){ return {rule:f.rule,sev:f.sev,title:f.title,msg:f.msg,ref:f.ref}; }),
+    reasonHint:ent.clearance==='cleared'?'material':(ent.clearance==='uncleared'?'initial':''),
+    changeSummary:{changes:sn.changes.map(function(c){ return {n:c.n,lever:c.lever,action:c.action,text:c.text,note:c.note}; }),answers:changed},
+    statements:{dcsa:STATEMENTS[0].text,perjury:STATEMENTS[1].text,adopted:STATEMENTS[2].text,disclaimer:DISCLAIMER},
+    researchBasis:RESEARCH_BASIS};
+}
+function exportFileName(sn){ return 'FOCI_Prep_handoff_'+(safeName(sn.state.entity&&sn.state.entity.legalName,40)||'entity')+'_'+(safeName(sn.scenario.name,30)||'scenario')+'_'+todayIso().replace(/-/g,'')+'.json'; }
+/* exportScenario(record, scenarioId) -> Promise of {ok:true, envelope, text, name} or {ok:false, reasons}. It refuses unless every condition of 10.1 holds,
+   reads only the adoption and its frozen snapshot (the record is used to find the scenario), and writes and downloads nothing. */
+async function exportScenario(record,scenarioId){
+  const reasons=exportRefusals(record,scenarioId);
+  if(reasons.length) return {ok:false,reasons:reasons};
+  const s=findScenario(record,scenarioId), a=s.adoption, sn=a.snapshot;
+  let payload;
+  try{
+    payload={formEdition:FORM_EDITION,
+      entity:{legalName:txt(sn.state.entity&&sn.state.entity.legalName),cage:txt(sn.state.entity&&sn.state.entity.cage)},
+      scenario:{id:sn.scenario.id,name:sn.scenario.name,adoption:{date:a.date,attest:{textVersion:a.attest.textVersion,text:a.attest.text,byName:a.attest.byName,byTitle:a.attest.byTitle,at:a.attest.at}}},
+      evaluation:buildEvaluationExport(sn),sf328Record:buildSf328Record(sn)};
+  }catch(e){ return {ok:false,reasons:[{code:'snapshot',msg:'The frozen snapshot could not be read: '+e.message}]}; }
+  const envelope={format:EXPORT_FORMAT,formatVersion:EXPORT_FORMAT_VERSION,producer:{product:PRODUCT,release:RELEASE_VERSION},created:nowIso(),payload:payload,sha256:await sha256Hex(JSON.stringify(payload))};
+  return {ok:true,envelope:envelope,text:JSON.stringify(envelope,null,1),name:exportFileName(sn)};
+}
+/* The export on the user's click: refuse or build, write the audit entry on the record (the adopted scenario itself is not touched), then download. */
+async function runExport(scenarioId){
+  if(!CUR) return {ok:false,reasons:[{code:'record',msg:'No entity is open.'}]};
+  const res=await exportScenario(CUR,scenarioId); if(!res.ok) return res;
+  addAudit(CUR,'Exported for the SF 328 tool',res.name+' · SHA-256 '+res.envelope.sha256); await saveNow();
+  downloadBytes(new TextEncoder().encode(res.text),res.name,'application/json'); toast('Saved '+res.name);
+  return res;
+}
+
 /* ── running the checks ──────────────────────────────────────── */
-function validate(r,ctx){
+function validate(r,ctx){ return validateWith(RULES,r,ctx); }
+function validateWith(list,r,ctx){
   const out=[];
-  RULES.forEach(function(ru){
+  list.forEach(function(ru){
     let res;
     try{ res=ru.check(r,ctx)||[]; }catch(e){ res=[{msg:'This check could not run: '+e.message,key:'exception'}]; }
     res.forEach(function(f){
@@ -1920,17 +2211,17 @@ function scnSetHtml(s,ap,editable){
         :'<input type="text" id="'+id+'" data-spath="'+esc(p)+'" value="'+esc(v)+'"'+(editable?'':' disabled')+'>';
       return '<div class="field"><label for="'+id+'">'+esc(SET_LABELS[p])+'</label><div class="hint">Baseline: '+esc(txt(b)||'not set')+'</div>'+ctl+'</div>'; }).join('')+'</div></div>';
 }
-function opRow(s,o){
+function opRow(s,o,rec){
   if(o.op==='add'&&plainObj(o.row)) return o.row;
   const add=s.ops.find(function(x){ return x&&x.op==='add'&&x.list===o.list&&x.rowId===o.rowId&&plainObj(x.row); });
   if(add) return add.row;
-  return listSpec(o.list)?leverRows(CUR,o.list).find(function(x){ return x.id===o.rowId; }):null;
+  return listSpec(o.list)?leverRows(rec||CUR,o.list).find(function(x){ return x.id===o.rowId; }):null;
 }
-function describeOp(s,o){
+function describeOp(s,o,rec){
   const sp=listSpec(o.list);
   if(o.op==='set') return isSetPath(o.path)?'Set "'+SET_LABELS[o.path]+'" to "'+txt(o.value)+'"':'A change that cannot be read';
   if(!sp) return 'A change that cannot be read';
-  const row=opRow(s,o), lab=row?scnRowLabel(sp,row):'(row no longer in the baseline)';
+  const row=opRow(s,o,rec), lab=row?scnRowLabel(sp,row):'(row no longer in the baseline)';
   if(o.op==='add') return 'Add to '+sp.title+': '+lab;
   if(o.op==='remove') return 'Remove from '+sp.title+': '+lab;
   const names=Object.keys(plainObj(o.fields)?o.fields:{}).map(function(k){ const f=sp.fields.find(function(x){ return x.k===k; }); return f?f.l:k; });
@@ -2035,10 +2326,23 @@ function resFindingsHtml(res){
   return '<div class="counts">'+countChips(t)+(t.info?'<span class="chip info">'+esc(plural(t.info,'note'))+'</span>':'')+'</div>'
     +f.map(function(x){ return '<div class="find '+esc(x.sev)+'" data-rule="'+esc(x.rule)+'"><div class="fh">'+esc(x.title)+'</div><div>'+esc(x.msg)+'</div><div class="fr">'+esc(x.rule)+' · '+esc(x.ref)+'</div></div>'; }).join('');
 }
+function adoptionBlockHtml(s,pre){
+  const a=s.adoption; if(s.status!=='adopted'||!plainObj(a)) return '';
+  const at=plainObj(a.attest)?a.attest:{};
+  return '<div class="statements" id="'+pre+'Adoption"><p><b>Adopted</b> on <span id="'+pre+'AdoptedDate">'+esc(a.date)+'</span> by '+esc(at.byName)+', '+esc(at.byTitle)+'.</p><p class="small" id="'+pre+'AttestText">'+esc(at.text)+'</p></div>';
+}
+/* Actions on the result page. The export button exists only on an adopted scenario. */
+function resultActionsHtml(s){
+  if(s.status==='draft') return '<div class="scn-actions" id="resActions"><button class="btn primary" type="button" id="btnAdopt" data-act="sadopt">Mark adopted…</button></div>';
+  if(s.status==='adopted') return adoptionBlockHtml(s,'res')+'<div class="scn-actions" id="resActions"><button class="btn primary" type="button" id="btnExport" data-act="sexport">Export for the SF 328 tool…</button>'
+    +'<button class="btn" type="button" id="btnReopen" data-act="sreopen">Reopen as draft</button></div>';
+  return '';
+}
 function resultHtml(s,res){
   return '<div class="entbar"><h2 id="resTitle" style="margin:0">Result: '+esc(txt(s.name)||'(unnamed scenario)')+'</h2>'+scnChip(s)
     +'</div>'
     +'<p class="small">Form edition: <b id="resEdition">'+esc(res.edition)+'</b>. This page evaluates only the changes entered in this scenario.</p>'
+    +resultActionsHtml(s)
     +'<div id="resStatements">'+statementsHtml()+'</div>'
     +'<h3>Outcome</h3>'+outcomeHtml(res,'res')
     +'<h3>The ten items: baseline and scenario</h3>'+diffTableHtml(res,'res')
@@ -2075,6 +2379,7 @@ function printHtml(r,s){
     const ops=s.ops.map(function(o,i){ return '<tr><td>'+(i+1)+'</td><td>'+esc(describeOp(s,o))+'</td><td>'+esc(o.note)+'</td></tr>'; }).join('');
     return '<h1>FOCI Prep Tool scenario report: '+esc(txt(r.entity.legalName)||'untitled entity')+'</h1>'
       +'<p>Scenario: <b>'+esc(txt(s.name)||'(unnamed scenario)')+'</b> ('+esc(SCN_STATUS_LABEL[s.status]||s.status)+') · Form edition: <b id="printEdition">'+esc(res.edition)+'</b> · prepared with '+esc(PRODUCT)+' v'+esc(RELEASE_VERSION)+' on '+esc(todayIso())+'</p>'
+      +adoptionBlockHtml(s,'prt')
       +'<div id="printStatements">'+statementsHtml()+'</div>'
       +'<h2>Outcome</h2>'+outcomeHtml(res,'prt')
       +'<h2>Changes in this scenario</h2>'+(s.ops.length?'<table><tr><th>#</th><th>Change</th><th>Note</th></tr>'+ops+'</table>':'<p>No changes. An empty scenario is evaluated as the baseline.</p>')
@@ -2089,6 +2394,81 @@ function printScenario(s){
   const pa=document.getElementById('printArea'); if(!pa||!CUR||!s) return;
   pa.innerHTML=printHtml(CUR,s);
   if(typeof window.print==='function'){ try{ window.print(); }catch(e){} }
+}
+
+/* ── adoption and export dialogs (slice S10; DESIGN.md 12.9, 12.10) ─────────────────────────────────────────────────────
+   Built with DOM calls and textContent, so nothing typed on the page can become markup. The adopt dialog names every reason it refuses;
+   the export dialog shows what will be exported, ADP-05, ADP-04 when it applies, and the statements. Neither proposes a change. */
+function mk(tag,o,text){ const e=document.createElement(tag); if(o) Object.keys(o).forEach(function(k){ if(k==='cls') e.className=o[k]; else e.setAttribute(k,o[k]); }); if(text!=null) e.textContent=text; return e; }
+function mkField(box,id,label,type){ const w=mk('div',{cls:'field'}); w.appendChild(mk('label',{'for':id},label)); const i=mk('input',{type:type||'text',id:id}); w.appendChild(i); box.appendChild(w); return i; }
+function reasonsEl(id,title,list){
+  const d=mk('div',{cls:'find error',id:id,role:'alert'}); d.appendChild(mk('div',{cls:'fh'},title));
+  const ul=mk('ul'); list.forEach(function(x){ const li=mk('li',{'data-code':x.code},(x.rule?x.rule+': ':'')+x.msg); ul.appendChild(li); }); d.appendChild(ul); return d;
+}
+function openAdoptDialog(scId){
+  const s=findScenario(CUR,scId); if(!s||s.status!=='draft') return Promise.resolve(null);
+  return modal(function(box,done){
+    box.id='adoptDialog'; box.classList.add('wide');
+    box.appendChild(mk('h2',null,'Mark adopted: '+(txt(s.name)||'(unnamed scenario)')));
+    box.appendChild(mk('p',{cls:'small'},'Marking a scenario adopted records that its changes have taken effect. An adopted scenario cannot be edited, and its result and export are kept as they are now.'));
+    const st=mk('div',{id:'adoptStatements'}); st.appendChild(statementsEl(true)); box.appendChild(st);
+    const date=mkField(box,'adoptDate','Adoption date (year-month-day)'); date.placeholder='YYYY-MM-DD';
+    box.appendChild(mk('p',{id:'adoptAttestText',cls:'small'},ATTEST_TEXT));
+    const cbw=mk('label',{cls:'cbf'}), cb=mk('input',{type:'checkbox',id:'adoptAttest'}); cbw.appendChild(cb); cbw.appendChild(document.createTextNode(' I make this attestation')); box.appendChild(cbw);
+    const nm=mkField(box,'adoptName','Your name'), ti=mkField(box,'adoptTitle','Your title');
+    const slot=mk('div',{id:'adoptReasonsBox'}); box.appendChild(slot);
+    const show=function(list,title){ slot.textContent=''; if(list.length) slot.appendChild(reasonsEl('adoptReasons',title,list)); };
+    show(adoptionRefusals(CUR,scId,{}).filter(function(x){ return x.group==='state'; }),'Open now: this scenario cannot be adopted yet');
+    const acts=mk('div',{cls:'modal-actions'});
+    const c=mk('button',{cls:'btn',type:'button',id:'adoptCancel'},'Cancel'); c.onclick=function(){ done(null); };
+    const k=mk('button',{cls:'btn primary',type:'button',id:'adoptConfirm'},'Mark adopted');
+    k.onclick=function(){
+      const res=adoptScenario(CUR,scId,{date:date.value,confirmed:cb.checked,byName:nm.value,byTitle:ti.value});
+      if(!res.ok){ show(res.reasons,'Not adopted: '+plural(res.reasons.length,'reason')); return; }
+      done({ok:true});
+    };
+    acts.appendChild(c); acts.appendChild(k); box.appendChild(acts); date.focus();
+  });
+}
+function exportRowCounts(sf){ return [['owners','Foreign owners and parents'],['holdings','Foreign interests owned'],['mgmtForeign','Foreign persons in management'],['controls','Control rights'],['arrangements','Arrangements'],['debts','Debts'],['individuals','Question 8 persons']].map(function(x){ return [x[1],(sf[x[0]]||[]).length]; }).concat([['Foreign revenue sources',sf.revenue.sources.length]]); }
+function openExportDialog(scId){
+  const s=findScenario(CUR,scId); if(!s) return Promise.resolve(null);
+  return modal(function(box,done){
+    box.id='exportDialog'; box.classList.add('wide');
+    box.appendChild(mk('h2',null,'Export for the SF 328 tool: '+(txt(s.name)||'(unnamed scenario)')));
+    const sn=frozenOf(s), a=plainObj(s.adoption)?s.adoption:{}, at=plainObj(a.attest)?a.attest:{};
+    const sum=mk('div',{id:'expSummary'});
+    if(sn){
+      let sf=null; try{ sf=buildSf328Record(sn); }catch(e){ sf=null; }
+      const t=mk('table',{cls:'sum',id:'expSummaryTable'});
+      const row=function(l,v){ const tr=mk('tr'); tr.appendChild(mk('td',null,l)); tr.appendChild(mk('td',null,v)); t.appendChild(tr); };
+      row('Form edition',sn.edition); row('Entity',(txt(sn.state.entity&&sn.state.entity.legalName)||'(unnamed entity)')+(txt(sn.state.entity&&sn.state.entity.cage)?' (CAGE '+txt(sn.state.entity.cage)+')':''));
+      row('Scenario',txt(sn.scenario.name)||'(unnamed scenario)'); row('Adopted',txt(a.date)+' by '+txt(at.byName)+', '+txt(at.byTitle));
+      row('Outcome',sn.outcome.label); row('Instrument tier indication',sn.tier.scenario.text);
+      row('Substance check',sn.check.complete?'Complete and current':'Not complete and current');
+      ITEM_KEYS.forEach(function(k){ row(sn.evaluation.items[k].label,(sn.evaluation.items[k].answer==='yes'?'Yes':(sn.evaluation.items[k].answer==='no'?'No':'Undetermined'))+' (baseline: '+(sn.baselineEval.items[k].answer==='yes'?'Yes':(sn.baselineEval.items[k].answer==='no'?'No':'Undetermined'))+')'); });
+      if(sf) exportRowCounts(sf).forEach(function(x){ row(x[0]+' exported',String(x[1])); });
+      sum.appendChild(t);
+      sum.appendChild(mk('p',{cls:'small',id:'expNotExported'},'Not exported: certification and signatures, supporting documents, remarks, the Statement of Full Disclosure boxes the tool does not hold, and the audit trail. The SF 328 tool imports the file as a draft that it checks again.'));
+    } else sum.appendChild(mk('p',{cls:'small'},'This scenario has no readable frozen snapshot, so nothing can be shown or exported.'));
+    box.appendChild(sum);
+    const notes=mk('div',{id:'expNotes'});
+    validateWith(RULES.filter(function(ru){ return ru.id==='ADP-04'||ru.id==='ADP-05'; }),{entity:CUR.entity,baseline:CUR.baseline,scenarios:[],dismissed:plainObj(s.dismissed)?s.dismissed:{}},{record:CUR,scenario:s,exportDialog:true}).forEach(function(f){
+      const d=mk('div',{cls:'find '+f.sev,'data-rule':f.rule}); d.appendChild(mk('div',{cls:'fh'},f.title)); d.appendChild(mk('div',null,f.msg)); d.appendChild(mk('div',{cls:'fr'},f.rule+' · '+f.ref)); notes.appendChild(d); });
+    box.appendChild(notes);
+    const st=mk('div',{id:'expStatements'}); st.appendChild(statementsEl(true)); box.appendChild(st);
+    const slot=mk('div',{id:'expReasonsBox'}); box.appendChild(slot);
+    const pre=exportRefusals(CUR,scId); if(pre.length) slot.appendChild(reasonsEl('expReasons','This scenario cannot be exported: '+plural(pre.length,'reason'),pre));
+    const acts=mk('div',{cls:'modal-actions'});
+    const c=mk('button',{cls:'btn',type:'button',id:'expCancel'},'Close'); c.onclick=function(){ done(null); };
+    const k=mk('button',{cls:'btn primary',type:'button',id:'expDownload'},'Download the file');
+    k.onclick=async function(){
+      const res=await runExport(scId);
+      if(!res.ok){ slot.textContent=''; slot.appendChild(reasonsEl('expReasons','Not exported: '+plural(res.reasons.length,'reason'),res.reasons)); return; }
+      done({ok:true,name:res.name});
+    };
+    acts.appendChild(c); acts.appendChild(k); box.appendChild(acts);
+  });
 }
 
 /* Substance check on the scenario page (DESIGN.md section 12, item 6). The questions ask about facts; the page states what the answers
@@ -2204,6 +2584,12 @@ async function onScnClick(e){
   if(act==='scconfirm'){ if(!s||s.status!=='draft') return; if(confirmSubstanceCheck(CUR,s.id)){ touch(); refreshScnResults(); toast('Substance check confirmed for this version.'); } else toast('Answer every question, with a note for each Yes or Unsure, before confirming.'); return; }
   if(act==='sback'){ SCN_ID=''; SCN_TAB='edit'; renderScenarios(); return; }
   if(!s) return;
+  if(act==='sadopt'){ if(s.status!=='draft') return; const dr=await openAdoptDialog(s.id); if(dr&&dr.ok){ touch(); SCN_TAB='result'; renderScenarios(); toast('Marked adopted.'); } return; }
+  if(act==='sexport'){ if(s.status!=='adopted') return; await openExportDialog(s.id); return; }
+  if(act==='sreopen'){
+    if(s.status!=='adopted') return;
+    const ok=await window.uiConfirm('Reopen “'+(txt(s.name)||'unnamed scenario')+'” as a draft?\n\nThe adoption date, the attestation and the frozen snapshot are cleared, and the scenario can be edited again. The record keeps an audit entry. A file already exported is not affected.',{ok:'Reopen as draft',cancel:'Keep it adopted'});
+    if(ok&&reopenScenario(CUR,s.id)){ touch(); SCN_TAB='edit'; renderScenarios(); toast('Reopened as a draft.'); } return; }
   if(act==='sopen'){ SCN_ID=s.id; SCN_TAB='edit'; SCN_EDIT=Object.create(null); renderScenarios(); return; }
   if(act==='srename'){ const name=await window.uiPrompt('New name for this scenario.',{ok:'Rename',required:true,value:s.name}); if(name!=null&&renameScenario(CUR,s.id,name)){ touch(); renderScenarios(); } return; }
   if(act==='saside'){ if(setAsideScenario(CUR,s.id,s.status!=='set aside')){ touch(); renderScenarios(); } return; }
