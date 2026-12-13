@@ -2,7 +2,7 @@
 
 Generated from `FOCI_Prep_Tool_v0.1.0.HTM` by `01_TOOL/make_rule_catalog.py`. Do not edit by hand; the check fails if this file and the build disagree.
 
-Form: SF 328 (Rev. 7/2026). 57 rules: 11 errors, 17 warnings, 29 notes.
+Form: SF 328 (Rev. 7/2026). 58 rules: 12 errors, 17 warnings, 29 notes.
 
 - **Error**: blocks adoption (and so export); the result is shown as provisional.
 - **Warning**: needs a human decision; can be marked reviewed with a note kept on the record.
@@ -118,3 +118,9 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 | Q5-D3 | Note | Foreign debt makes Question 5 Yes | Q5 coverage names financial institutions; a loan or guarantee is an agreement with the creditor (I-3). | S01 Q5; S01 Instructions Q5 [sf328.md §4] |
 | Q5-D4 | Note | A foreign revenue source makes Question 5 Yes | Revenue from a foreign person arises under a contract, agreement or arrangement; Q5 coverage names resellers, suppliers and service providers (I-3). | S01 Q5; S01 Instructions Q5 [sf328.md §4] |
 | Q5-D5 | Note | Technology or IP sharing with a foreign joint-venture partner makes Question 5 Yes | The Q2 NOTE says such an agreement, formalized or not, requires an affirmative Q5. | S01 Instructions Q2 NOTE [sf328.md §4] |
+
+### Adoption and export
+
+| ID | Severity | Rule | Why | Reference |
+|---|---|---|---|---|
+| ADP-03 | Error | Every change still applies to the baseline | A change that cannot be applied leaves the scenario state unknown. | Tool data check |

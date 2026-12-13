@@ -142,11 +142,11 @@ P1.close();
 /* ═══════════════ T2. Rule table ═══════════════ */
 /* Two lists to extend per slice. COMPLETE_FAMILIES: families fully built, so every
    rules.md row of the family must be in the build. EXPECTED_EXTRA: individual IDs
-   built from a family that is still partial (none at the moment; keep the mechanism). Every built
+   built from a family that is still partial (ADP-03 only until S10 builds ADP-01, 02, 04, 05). Every built
    rule must be in rules.md with the same severity and must be accounted for by one
    of the two lists, so an unlisted rule appearing in the build fails. */
 const COMPLETE_FAMILIES=['ENT','DATA','Q1','Q2','STR','Q3','Q4','Q8','KMP','Q5','Q6','Q7','Q9','ORG','LEV'];
-const EXPECTED_EXTRA=[];
+const EXPECTED_EXTRA=['ADP-03'];
 const SEV_MAP={Error:'error',Warning:'warn',Note:'info'};
 function parseRulesMd(){
   const md=fs.readFileSync(path.join(HERE,'..','docs','design','rules.md'),'utf8'); const rows=[];
@@ -755,6 +755,20 @@ negC('ORG-01','a U.S. debt row that is not foreign-controlled (not a foreign ite
 negC('ORG-01','an add op, not an update',null,{scenario:{ops:[{id:'h1',list:'debts',op:'add',row:{creditor:'X',heldAt:'Cedar Test Ltd'}}]}});
 negC('ORG-01','no scenario context (baseline evaluation)',null,undefined);
 t('ORG-01 is a warning and sets no item', ()=>{ const o=PR.J('RULES.find(function(r){return r.id==="ORG-01"})'); return (o.sev==='warn'&&!o.item)||o; });
+/* ADP-03 (S6): ADP is a partial family, so only this rule is built. It reads the applied scenario; ctx.scenario alone is enough (the record being validated is the baseline). */
+{ const ADPC=(ops,mut)=>findCtx(fx(mut),{scenario:{ops}}).filter(x=>x.rule==='ADP-03');
+  const adp=(label,ops)=>{ POS.add('ADP-03'); t('ADP-03 fires: '+label,()=>{ const f=ADPC(ops); return (f.length>=1&&f.every(x=>x.sev==='error'))||f; }); };
+  adp('an update of a baseline row that no longer exists',[{id:'a1',op:'update',list:'owners',rowId:'gone',fields:{name:'X'}}]);
+  adp('a remove of a baseline row that no longer exists',[{id:'a2',op:'remove',list:'owners',rowId:'gone'}]);
+  adp('an add that duplicates an existing row id',[{id:'a3',op:'add',list:'owners',rowId:'o1',row:{name:'Dup'}}]);
+  adp('a set of a path outside the whitelist',[{id:'a4',op:'set',path:'entity.legalName',value:'X'}]);
+  adp('an update with a field the list does not have',[{id:'a5',op:'update',list:'owners',rowId:'o1',fields:{notAField:'1'}}]);
+  adp('an unknown list',[{id:'a6',op:'add',list:'nolist',row:{}}]);
+  adp('an unknown kind of change',[{id:'a7',op:'merge',list:'owners',rowId:'o1'}]);
+  NEG.add('ADP-03');
+  t('ADP-03 does not fire: valid add, update, remove and set changes',()=>{ const f=ADPC([{id:'n1',op:'add',list:'owners',rowId:'new1',row:{name:'New'}},{id:'n2',op:'update',list:'owners',rowId:'o1',fields:{name:'Y'}},{id:'n3',op:'remove',list:'owners',rowId:'o2'},{id:'n4',op:'set',path:'entity.operatingName',value:'Z'}]); return !f.length||f; });
+  t('ADP-03 does not fire: an empty scenario, and no scenario context (baseline evaluation)',()=>!ADPC([]).length&&!findings(fx()).some(x=>x.rule==='ADP-03')||'fired');
+  t('ADP-03 is an Error with a title and reference',()=>{ const o=PR.J('RULES.find(function(r){return r.id==="ADP-03"})'); return (o.sev==='error'&&!!o.title&&!!o.ref)||o; }); }
 pos('ORG-02','a segment with physical separation',b5(c=>{ addSg(c,{separation:'Physical'}); }));
 ['Organizational','Physical and organizational'].forEach(v=>pos('ORG-02','a segment with "'+v+'" separation',b5(c=>{ addSg(c,{separation:v}); })));
 neg('ORG-02','a segment with separation None',b5(c=>{ addSg(c,{separation:'None'}); }));
@@ -1611,6 +1625,325 @@ await ta('a row control, an add or remove button and a confirmation box carrying
   ['__proto__','constructor','toString','L6'].forEach(n=>{ cb.dataset.complete=n; cb.checked=true; S.fire(cb,'change'); });
   const r=S.J('{pol:({}).polluted,keys:Object.keys(CUR.baseline.debts[0]).filter(function(k){return ["__proto__","constructor","toString","bogusField"].indexOf(k)>=0;}),n:CUR.baseline.debts.length,cname:CUR.baseline.debts[0].creditor,complete:Object.keys(CUR.baseline.complete),audit:CUR.audit.length}');
   S.close(); return (r.pol===undefined&&!r.keys.length&&r.n===1&&r.cname===''&&JSON.stringify(r.complete)==='["L1","L2","L3","L5","L7","L8","L9","OTHER"]'&&r.audit===n0)||{r,n0}; });
+/* ═══════════════ T5 (S6). Scenario engine ═══════════════ */
+H('T5. Scenario engine: apply, evaluate, diff');
+const F5=m=>{ const c=fx(b5(m)); c.scenarios=[]; return c; };
+const PRE='var R=normalizeRecord(JSON.parse(REC));var S=createScenario(R,"Test scenario");var AO=function(sp){return scenarioAddOp(R,S.id,sp);};'
+ +'var AN=function(ev){var o={};Object.keys(ev.evaluation.items).forEach(function(k){o[k]=ev.evaluation.items[k].answer;});return o;};'
+ +'var BA=function(){var b=evaluateBaseline(R),o={};Object.keys(b.items).forEach(function(k){o[k]=b.items[k].answer;});return o;};'
+ +'var CH=function(ev){return ev.diff.filter(function(d){return d.change!=="unchanged";}).map(function(d){return d.key+":"+d.change;});};'
+ +'var FR=function(ev){return ev.findings.map(function(x){return x.rule;});};'
+ +'var hk=function(k){return JSON.parse("{"+JSON.stringify(k)+":\\"x\\"}");};'
+ +'var CLEANP=function(){return ({}).polluted===undefined&&Object.prototype.polluted===undefined&&({}).x===undefined;};';
+const sx=(mut,body)=>PR.J('(function(){var REC='+JSON.stringify(JSON.stringify(F5(mut)))+';'+PRE+body+'})()');
+const ONEOWN=c=>{ c.baseline.owners=[c.baseline.owners[0]]; c.baseline.parents=[]; c.baseline.affiliates=[]; };
+const RIGHT=c=>{ c.baseline.parents=[]; c.baseline.owners=[c.baseline.owners[1]]; c.baseline.rights=[{id:'rt1',holder:'Alpine Fictional Holdings',country:'Ruritania',kind:'Veto or consent over decisions',basis:'Governance documents'}]; };
+const DEBT=c=>{ c.baseline.debts=[{id:'d1',creditor:'Delta Sample Bank',country:'Freedonia',conversionPct:'0'}]; };
+
+t('T5: the scenario engine exports the designed hooks and the whitelist constants', ()=>{
+  const o=PR.J('({ops:OP_TYPES,sets:SET_PATHS,fn:["applyScenario","diffScenario","evaluateScenario","evaluate","createScenario","renameScenario","setScenarioDescription","setAsideScenario","deleteScenario","findScenario","blankScenario","normalizeScenario","scenarioAddOp","scenarioUpdateOp","scenarioRemoveOp","cleanFields","applyClean"].filter(function(n){return typeof window[n]!=="function";})})');
+  return (JSON.stringify(o.ops)==='["add","update","remove","set"]'&&JSON.stringify(o.sets)==='["entity.operatingName","entity.address","board.votingSeats","revenue.fiscalYear","revenue.totalForeignPct","revenue.basis"]'&&!o.fn.length)||o; });
+t('T5 a new scenario has the designed shape (op shape included)', ()=>{
+  const r=sx(null,'var o=AO({op:"add",list:"debts"});return {s:S,o:o};');
+  const keys=['id','name','description','created','updated','status','revision','ops','sc','dismissed','adoption','audit'].filter(k=>!(k in r.s));
+  const ok=['id','lever','op','list','rowId','row','fields','path','value','note','created'].filter(k=>!(k in r.o));
+  return (!keys.length&&r.s.status==='draft'&&r.s.revision===1&&!ok.length)||{keys,ok,rev:r.s.revision}; });
+t('T5 add: a new row is in the scenario state, not in the baseline; touched records it; Q6 becomes Yes', ()=>{
+  const r=sx(null,'var o=AO({op:"add",list:"debts",fields:{creditor:"Fictional Lender",country:"Freedonia"}});var ap=applyScenario(R,S);var ev=evaluateScenario(R,S);return {id:o&&o.rowId,sd:ap.state.debts.map(function(x){return x.creditor;}),bd:R.baseline.debts.length,t:ap.touched.map(function(x){return x.op+":"+x.list;}),n:ap.orphans.length+ap.refused.length,q6:AN(ev)["6"],b6:BA()["6"],ch:CH(ev)};');
+  return (r.id&&JSON.stringify(r.sd)==='["Fictional Lender"]'&&r.bd===0&&JSON.stringify(r.t)==='["add:debts"]'&&r.n===0&&r.q6==='yes'&&r.b6==='no'&&r.ch.includes('6:no->yes'))||r; });
+t('T5 update: only the named fields change, the baseline row keeps its values', ()=>{
+  const r=sx(null,'AO({op:"update",list:"owners",rowId:"o2",fields:{pctEquity:"1",pctVoting:"2"}});var ap=applyScenario(R,S);var o=ap.state.owners.find(function(x){return x.id==="o2";});return {e:o.pctEquity,v:o.pctVoting,n:o.name,b:R.baseline.owners[1].pctEquity,t:ap.touched[0].fields};');
+  return (r.e==='1'&&r.v==='2'&&r.n==='Birch Sample Fund'&&r.b==='30'&&JSON.stringify(r.t)==='["pctEquity","pctVoting"]')||r; });
+t('T5 remove: the row leaves the scenario state and stays in the baseline', ()=>{
+  const r=sx(null,'AO({op:"remove",list:"owners",rowId:"o2"});var ap=applyScenario(R,S);return {s:ap.state.owners.map(function(x){return x.id;}),b:R.baseline.owners.length};');
+  return (JSON.stringify(r.s)==='["o1"]'&&r.b===2)||r; });
+t('T5 set: each whitelisted path writes its value (entity, board and revenue paths)', ()=>{
+  const r=sx(null,'AO({op:"set",path:"entity.operatingName",value:"Harbor Short"});AO({op:"set",path:"entity.address",value:"1 Test Way"});AO({op:"set",path:"board.votingSeats",value:"7"});AO({op:"set",path:"revenue.totalForeignPct",value:"9"});var st=applyScenario(R,S).state;return {n:st.entity.operatingName,a:st.entity.address,s:st.board.votingSeats,p:st.revenue.totalForeignPct,bn:R.entity.operatingName};');
+  return (r.n==='Harbor Short'&&r.a==='1 Test Way'&&r.s==='7'&&r.p==='9'&&r.bn!=='Harbor Short')||r; });
+t('T5 order: two updates to one field, the later wins; reversing them reverses the result', ()=>{
+  const r=sx(null,'var a=AO({op:"update",list:"owners",rowId:"o1",fields:{name:"First"}});var b=AO({op:"update",list:"owners",rowId:"o1",fields:{name:"Second"}});var x=applyScenario(R,S).state.owners[0].name;S.ops.reverse();var y=applyScenario(R,S).state.owners[0].name;return {x:x,y:y};');
+  return (r.x==='Second'&&r.y==='First')||r; });
+t('T5 order: update then remove applies cleanly; remove then update orphans the update', ()=>{
+  const r=sx(null,'AO({op:"update",list:"owners",rowId:"o2",fields:{name:"Renamed"}});AO({op:"remove",list:"owners",rowId:"o2"});var a=applyScenario(R,S);S.ops.reverse();var b=applyScenario(R,S);return {ao:a.orphans.length,bo:b.orphans.map(function(o){return o.kind+":"+o.op;}),f:FR(evaluateScenario(R,S))};');
+  return (r.ao===0&&JSON.stringify(r.bo)==='["missing:update"]'&&r.f.includes('ADP-03'))||r; });
+t('T5 order: an add followed by an update of the added row works; the update before the add is an orphan', ()=>{
+  const r=sx(null,'var a=AO({op:"add",list:"debts",fields:{creditor:"Late Lender"}});var u={id:"u1",op:"update",list:"debts",rowId:a.rowId,fields:{country:"Freedonia"}};S.ops.push(u);var x=applyScenario(R,S);S.ops.reverse();var y=applyScenario(R,S);return {xo:x.orphans.length,c:x.state.debts[0].country,yo:y.orphans.length};');
+  return (r.xo===0&&r.c==='Freedonia'&&r.yo===1)||r; });
+t('T5 an update after a removal is refused when made through scenarioAddOp (it names a row that is gone)', ()=>sx(null,'AO({op:"remove",list:"owners",rowId:"o2"});return AO({op:"update",list:"owners",rowId:"o2",fields:{name:"X"}})===null&&S.ops.length===1;')===true||'accepted');
+
+/* orphans and refused changes: ADP-03, every trigger */
+const BADOPS=[
+ ['an update of a missing row','{id:"x1",op:"update",list:"owners",rowId:"nope",fields:{name:"Z"}}','orphan'],
+ ['a remove of a missing row','{id:"x2",op:"remove",list:"owners",rowId:"nope"}','orphan'],
+ ['an add that duplicates an existing row id','{id:"x3",op:"add",list:"owners",rowId:"o1",row:{name:"Dup"}}','orphan'],
+ ['a set of a path outside the whitelist','{id:"x4",op:"set",path:"entity.legalName",value:"X"}','refused'],
+ ['an update with a field the list does not have','{id:"x5",op:"update",list:"owners",rowId:"o1",fields:{notAField:"1"}}','refused'],
+ ['an add into an unknown list','{id:"x6",op:"add",list:"nolist",row:{}}','refused'],
+ ['an unknown kind of change','{id:"x7",op:"merge",list:"owners",rowId:"o1"}','refused'],
+ ['an update that has no fields','{id:"x8",op:"update",list:"owners",rowId:"o1",fields:null}','refused'],
+ ['a basis that is neither Projected nor Actual','{id:"x9",op:"set",path:"revenue.basis",value:"Bogus"}','refused']];
+BADOPS.forEach(([lab,op,kind])=>{
+  t('T5 ADP-03 trigger: '+lab+' is skipped, reported ('+kind+') and raises the Error finding; the answers are those of the baseline', ()=>{
+    const r=sx(null,'S.ops.push('+op+');var ap=applyScenario(R,S);var ev=evaluateScenario(R,S);var a=ev.findings.filter(function(f){return f.rule==="ADP-03";});return {o:ap.orphans.length,f:ap.refused.length,n:ap.state.owners.map(function(x){return x.name;}),a:a.map(function(f){return f.sev+":"+f.msg;}),b:BA(),s:AN(ev)};');
+    const hit=kind==='orphan'?r.o===1:r.f>=1;
+    return (hit&&r.a.length>=1&&/^error:/.test(r.a[0])&&JSON.stringify(r.b)===JSON.stringify(r.s))||r; }); });
+t('T5 ADP-03 survives a save and reload of the scenario (normalizeRecord keeps an unusable op rather than dropping it)', ()=>{
+  const r=sx(null,'S.ops.push({id:"z1",op:"update",list:"owners",rowId:"nope",fields:{name:"Z"}});var R2=normalizeRecord(JSON.parse(JSON.stringify(R)));var s2=R2.scenarios[R2.scenarios.length-1];var ev=evaluateScenario(R2,s2);return {n:s2.ops.length,f:FR(ev)};');
+  return (r.n===1&&r.f.includes('ADP-03'))||r; });
+t('T5 ADP-03 stays quiet on valid add, update, remove and set changes made through the API', ()=>{
+  const r=sx(null,'AO({op:"add",list:"debts",fields:{creditor:"L"}});AO({op:"update",list:"owners",rowId:"o1",fields:{name:"N"}});AO({op:"remove",list:"owners",rowId:"o2"});AO({op:"set",path:"entity.address",value:"A"});var ap=applyScenario(R,S);return {f:FR(evaluateScenario(R,S)),o:ap.orphans.length,r:ap.refused.length,n:S.ops.length};');
+  return (r.n===4&&!r.f.includes('ADP-03')&&!r.o&&!r.r)||r; });
+t('T5 taking out an add with cascade also takes out the later changes to that row; without cascade the later change is an ADP-03 orphan', ()=>{
+  const r=sx(null,'var a=AO({op:"add",list:"debts",fields:{creditor:"Temp"}});var rm=AO({op:"remove",list:"debts",rowId:a.rowId});var okc=scenarioRemoveOp(R,S.id,a.id,true);var n1=S.ops.length;var f1=FR(evaluateScenario(R,S));'
+    +'var b=AO({op:"add",list:"debts",fields:{creditor:"Temp2"}});AO({op:"remove",list:"debts",rowId:b.rowId});scenarioRemoveOp(R,S.id,b.id,false);return {okc:okc,n1:n1,f1:f1,n2:S.ops.length,f2:FR(evaluateScenario(R,S))};');
+  return (r.okc===true&&r.n1===0&&!r.f1.includes('ADP-03')&&r.n2===1&&r.f2.includes('ADP-03'))||r; });
+
+/* whitelist and prototype keys */
+t('T5 whitelist at creation: other set paths, prototype keys in path, list, rowId and field names are all refused; nothing is written', ()=>{
+  const r=sx(null,'var res=[];var bad=["__proto__","constructor","prototype","toString","hasOwnProperty"];'
+   +'bad.concat(["entity.legalName","entity.__proto__","revenue.sources","board","baseline.owners","revenue.constructor","entity.cage",""]).forEach(function(p){res.push(["set "+p,AO({op:"set",path:p,value:"x"})]);});'
+   +'bad.concat(["nolist",""]).forEach(function(l){res.push(["add "+l,AO({op:"add",list:l})]);res.push(["upd "+l,AO({op:"update",list:l,rowId:"o1",fields:{name:"x"}})]);res.push(["rem "+l,AO({op:"remove",list:l,rowId:"o1"})]);});'
+   +'bad.concat(["nope"]).forEach(function(id){res.push(["updrow "+id,AO({op:"update",list:"owners",rowId:id,fields:{name:"x"}})]);res.push(["remrow "+id,AO({op:"remove",list:"owners",rowId:id})]);});'
+   +'bad.concat(["notAField"]).forEach(function(k){res.push(["field "+k,AO({op:"update",list:"owners",rowId:"o1",fields:hk(k)})]);});'
+   +'res.push(["nofields",AO({op:"update",list:"owners",rowId:"o1",fields:{}})]);res.push(["badop",AO({op:"merge",list:"owners"})]);res.push(["basis",AO({op:"set",path:"revenue.basis",value:"Maybe"})]);res.push(["num rowId",AO({op:"remove",list:"owners",rowId:5})]);'
+   +'return {made:res.filter(function(x){return x[1]!==null;}).map(function(x){return x[0];}),n:res.length,ops:S.ops.length,rev:S.revision,clean:CLEANP()};');
+  return (!r.made.length&&r.n>40&&r.ops===0&&r.rev===0&&r.clean)||r; });
+t('T5 whitelist at creation: prototype keys in the fields of an add are dropped, the real fields kept, the prototype untouched', ()=>{
+  const r=sx(null,'var f=JSON.parse(\'{"__proto__":{"polluted":"yes"},"constructor":"x","prototype":"y","creditor":"Kept","bogus":"1"}\');var o=AO({op:"add",list:"debts",fields:f});var ks=Object.keys(o.row);var st=applyScenario(R,S).state;return {c:o.row.creditor,bad:ks.filter(function(k){return ["__proto__","constructor","prototype","bogus"].indexOf(k)>=0;}),own:Object.getPrototypeOf(o.row)===Object.prototype,clean:CLEANP(),sd:st.debts[0].creditor};');
+  return (r.c==='Kept'&&!r.bad.length&&r.own&&r.clean&&r.sd==='Kept')||r; });
+t('T5 whitelist at apply: stored ops carrying prototype keys or other paths are refused and reported, nothing is polluted, nothing else changes', ()=>{
+  const r=sx(null,'var hf=JSON.parse(\'{"__proto__":{"polluted":"yes"},"constructor":"x","prototype":"y"}\');var hr=JSON.parse(\'{"__proto__":{"polluted":"yes"},"constructor":"x","name":"RowName"}\');'
+   +'S.ops.push({id:"p1",op:"set",path:"__proto__.polluted",value:"x"},{id:"p2",op:"set",path:"constructor.prototype.x",value:"x"},{id:"p3",op:"set",path:"entity.__proto__",value:"x"},'
+   +'{id:"p4",op:"update",list:"__proto__",rowId:"o1",fields:{name:"x"}},{id:"p5",op:"add",list:"constructor",row:{name:"x"}},{id:"p6",op:"remove",list:"prototype",rowId:"o1"},'
+   +'{id:"p7",op:"update",list:"owners",rowId:"__proto__",fields:{name:"x"}},{id:"p8",op:"update",list:"owners",rowId:"o1",fields:hf},{id:"p9",op:"add",list:"owners",rowId:"__proto__",row:hr});'
+   +'var before=JSON.stringify(R);var ap=applyScenario(R,S);var ev=evaluateScenario(R,S);var ids={};ap.refused.concat(ap.orphans).forEach(function(x){ids[x.opId]=1;});'
+   +'return {ids:Object.keys(ids).sort(),clean:CLEANP(),proto:Object.getPrototypeOf(ap.state.owners[0])===Object.prototype,name:ap.state.owners[0].name,same:before===JSON.stringify(R),adp:ev.findings.filter(function(f){return f.rule==="ADP-03";}).length,own:Object.keys(ap.state.owners[0]).filter(function(k){return k==="__proto__"||k==="prototype"||k==="constructor";})};');
+  const want8=['p1','p2','p3','p4','p5','p6','p7','p8'];
+  return (want8.every(x=>r.ids.includes(x))&&r.clean&&r.proto&&r.name==='Alpine Fictional Holdings'&&r.same&&r.adp>=8&&!r.own.length)||r; });
+t('T5 the whitelist is the list own field names: roles keep only the known role names', ()=>{
+  const r=PR.J('(function(){var c=cleanFields(listSpec("people"),{roles:{director:true,bogus:true},name:"N",zzz:1});return {r:c.clean.roles,ref:c.refused,n:c.clean.name};})()');
+  return (r.r.director===true&&!('bogus' in r.r)&&JSON.stringify(r.ref)==='["zzz"]'&&r.n==='N')||r; });
+
+/* baseline unchanged */
+t('T5 the baseline is deep-equal before and after applyScenario and evaluateScenario, including after the returned state is mutated', ()=>{
+  const r=sx(DEBT,'AO({op:"add",list:"debts",fields:{creditor:"L"}});AO({op:"update",list:"owners",rowId:"o1",fields:{name:"N",pctEquity:"2"}});AO({op:"remove",list:"owners",rowId:"o2"});AO({op:"set",path:"revenue.totalForeignPct",value:"40"});AO({op:"set",path:"revenue.basis",value:"Actual"});AO({op:"set",path:"revenue.fiscalYear",value:"2026"});AO({op:"set",path:"entity.operatingName",value:"Op"});S.ops.push({id:"bad",op:"update",list:"owners",rowId:"gone",fields:{name:"x"}});'
+   +'var b0=JSON.stringify({e:R.entity,b:R.baseline});var s0=JSON.stringify(S.ops);var ap=applyScenario(R,S);ap.state.owners.forEach(function(o){o.name="MUT";});ap.state.revenue.totalForeignPct="MUT";ap.state.revenueQ7.totalForeignPct="MUT";ap.state.entity.legalName="MUT";ap.state.complete={L1:false};evaluateScenario(R,S);'
+   +'return {same:b0===JSON.stringify({e:R.entity,b:R.baseline}),ops:s0===JSON.stringify(S.ops),rev:R.baseline.revenue.totalForeignPct};');
+  return (r.same&&r.ops&&r.rev==='8')||r; });
+
+/* Undetermined, Yes wins */
+t('T5 an unconfirmed area makes an item that would be No Undetermined in the baseline and in the scenario (a scenario inherits and cannot change the confirmation)', ()=>{
+  const r=sx(c=>{ c.baseline.complete.L5=false; },'var ev=evaluateScenario(R,S);return {b:BA()["2"],s:AN(ev)["2"],c:ev.baseline.items["2"].causes.map(function(x){return x.kind+":"+x.lever;}),cm:R.baseline.complete.L5};');
+  return (r.b==='undetermined'&&r.s==='undetermined'&&JSON.stringify(r.c)==='["unconfirmed:L5"]'&&r.cm===false)||r; });
+t('T5 evaluate(state, complete, ctx): unconfirmed L5 makes Q2 Undetermined and the same state fully confirmed makes it No', ()=>{
+  const r=sx(null,'var st=applyScenario(R,S).state;var a=evaluate(st,{L1:true,L2:true,L3:true,L5:false,L7:true,L8:true,L9:true,OTHER:true},{});var b=evaluate(st,R.baseline.complete,{});return {a:a.items["2"].answer,b:b.items["2"].answer};');
+  return (r.a==='undetermined'&&r.b==='no')||r; });
+t('T5 Yes wins over Undetermined: Q1 and Q4 stay Yes with their areas unconfirmed', ()=>{
+  const r=sx(null,'var st=applyScenario(R,S).state;var e=evaluate(st,{},{});return {q1:e.items["1"].answer,q4:e.items["4"].answer,q3:e.items["3"].answer};');
+  return (r.q1==='yes'&&r.q4==='yes'&&r.q3==='undetermined')||r; });
+t('T5 a blank input gives Undetermined, never No: an added affiliate with no country or percentage turns Q2 from No to Undetermined and the diff says so', ()=>{
+  const r=sx(null,'AO({op:"add",list:"affiliates",fields:{name:"Blank Test Ltd"}});var ev=evaluateScenario(R,S);return {b:BA()["2"],s:AN(ev)["2"],ch:CH(ev),c:ev.evaluation.items["2"].causes.map(function(x){return x.kind;})};');
+  return (r.b==='no'&&r.s==='undetermined'&&r.ch.includes('2:undetermined')&&r.c.includes('blank'))||r; });
+t('T5 a blank input gives Undetermined: a blank actual overall share for a new fiscal year leaves Q7a and Q7b Undetermined; a blank projection leaves Q7 on the baseline', ()=>{
+  const r=sx(null,'AO({op:"set",path:"revenue.totalForeignPct",value:""});AO({op:"set",path:"revenue.basis",value:"Projected"});var ev=evaluateScenario(R,S);return {a:AN(ev)["7a"],b:AN(ev)["7b"]};');
+  const r2=sx(null,'AO({op:"set",path:"revenue.totalForeignPct",value:""});AO({op:"set",path:"revenue.basis",value:"Actual"});AO({op:"set",path:"revenue.fiscalYear",value:"2026"});var ev=evaluateScenario(R,S);return {a:AN(ev)["7a"],b:AN(ev)["7b"]};');
+  return (r.a==='no'&&r.b==='no'&&r2.a==='undetermined'&&r2.b==='undetermined')||{r,r2}; });
+
+/* revenue (DESIGN.md 3.1, I-5) */
+t('T5 projected revenue: the scenario shows the figures, Q7 keeps the baseline figures, status projected, Q7-02 fires', ()=>{
+  const r=sx(null,'AO({op:"set",path:"revenue.basis",value:"Projected"});AO({op:"set",path:"revenue.totalForeignPct",value:"40"});var ev=evaluateScenario(R,S);var st=ev.applied.state;return {s:ev.applied.revenueStatus,t:st.revenue.totalForeignPct,q:st.revenueQ7.totalForeignPct,qs:st.revenueStatus,a:AN(ev),b:BA(),f:FR(ev)};');
+  return (r.s==='projected'&&r.qs==='projected'&&r.t==='40'&&r.q==='8'&&JSON.stringify(r.a)===JSON.stringify(r.b)&&r.f.includes('Q7-02'))||r; });
+t('T5 actual revenue for a new fiscal year changes Q7: status counts, Q7b becomes Yes at 20, Q7-02 stays silent', ()=>{
+  const r=sx(null,'AO({op:"set",path:"revenue.basis",value:"Actual"});AO({op:"set",path:"revenue.fiscalYear",value:"2026"});AO({op:"set",path:"revenue.totalForeignPct",value:"20"});var ev=evaluateScenario(R,S);var st=ev.applied.state;return {s:ev.applied.revenueStatus,q:st.revenueQ7.totalForeignPct,fy:st.revenueQ7.fiscalYear,b7:BA()["7b"],s7:AN(ev)["7b"],ch:CH(ev),f:FR(ev)};');
+  return (r.s==='counts'&&r.q==='20'&&r.fy==='2026'&&r.b7==='no'&&r.s7==='yes'&&r.ch.includes('7b:no->yes')&&!r.f.includes('Q7-02'))||r; });
+t('T5 a revenue change with no basis chosen leaves Q7 Undetermined with the cause stated', ()=>{
+  const r=sx(null,'AO({op:"set",path:"revenue.totalForeignPct",value:"20"});var ev=evaluateScenario(R,S);return {s:ev.applied.revenueStatus,a:AN(ev)["7a"],b:AN(ev)["7b"],c:ev.evaluation.items["7b"].causes.map(function(x){return x.msg;})};');
+  return (r.s==='nobasis'&&r.a==='undetermined'&&r.b==='undetermined'&&r.c.some(x=>/no basis/i.test(x)))||r; });
+t('T5 actual figures for the same fiscal year that conflict with the baseline leave Q7 Undetermined with the cause stated', ()=>{
+  const r=sx(null,'AO({op:"set",path:"revenue.basis",value:"Actual"});AO({op:"set",path:"revenue.totalForeignPct",value:"20"});var ev=evaluateScenario(R,S);return {s:ev.applied.revenueStatus,a:AN(ev)["7b"],c:ev.evaluation.items["7b"].causes.map(function(x){return x.msg;})};');
+  return (r.s==='conflict'&&r.a==='undetermined'&&r.c.some(x=>/conflict/i.test(x)))||r; });
+t('T5 actual figures for the same fiscal year that equal the baseline are status same and change nothing', ()=>{
+  const r=sx(null,'AO({op:"set",path:"revenue.basis",value:"Actual"});AO({op:"set",path:"revenue.fiscalYear",value:"2025"});AO({op:"set",path:"revenue.totalForeignPct",value:"8"});var ev=evaluateScenario(R,S);return {s:ev.applied.revenueStatus,a:AN(ev),b:BA()};');
+  return (r.s==='same'&&JSON.stringify(r.a)===JSON.stringify(r.b))||r; });
+t('T5 a scenario with no revenue change has status none and Q7 reads the baseline', ()=>{
+  const r=sx(null,'AO({op:"set",path:"entity.address",value:"A"});var ap=applyScenario(R,S);return {s:ap.revenueStatus,q:ap.state.revenueQ7.fiscalYear};');
+  return (r.s==='none'&&r.q==='2025')||r; });
+
+/* waived right, heldAt */
+t('T5 a waived right still counts: marking a foreign veto right waived leaves Q4 Yes and raises Q4-02', ()=>{
+  const r=sx(RIGHT,'AO({op:"update",list:"rights",rowId:"rt1",fields:{waived:true}});var ev=evaluateScenario(R,S);return {b:BA()["4"],s:AN(ev)["4"],ch:CH(ev),f:FR(ev),m:ev.findings.filter(function(x){return x.rule==="Q4-02";}).map(function(x){return x.msg;})};');
+  return (r.b==='yes'&&r.s==='yes'&&!r.ch.length&&r.f.includes('Q4-02')&&/still counts/.test(r.m[0]))||r; });
+t('T5 Q4-02 end to end, negatives: waived false, waived on a U.S. holder and a non-waived edit do not fire it; an added waived foreign right does', ()=>{
+  const a=sx(RIGHT,'AO({op:"update",list:"rights",rowId:"rt1",fields:{waived:false}});return FR(evaluateScenario(R,S));');
+  const b=sx(c=>{ RIGHT(c); c.baseline.rights[0].country='United States'; },'AO({op:"update",list:"rights",rowId:"rt1",fields:{waived:true}});return FR(evaluateScenario(R,S));');
+  const c=sx(RIGHT,'AO({op:"update",list:"rights",rowId:"rt1",fields:{decisions:"A fictional decision"}});return FR(evaluateScenario(R,S));');
+  const d=sx(RIGHT,'AO({op:"add",list:"rights",fields:{holder:"New Holder",country:"Ruritania",kind:"Veto or consent over decisions",waived:true}});return FR(evaluateScenario(R,S));');
+  return (!a.includes('Q4-02')&&!b.includes('Q4-02')&&!c.includes('Q4-02')&&d.includes('Q4-02'))||{a,b,c,d}; });
+t('T5 moving heldAt changes nothing: no item changes and ORG-01 fires (debt and person)', ()=>{
+  const r=sx(DEBT,'AO({op:"update",list:"debts",rowId:"d1",fields:{heldAt:"Cedar Test Ltd"}});var ev=evaluateScenario(R,S);var S2=createScenario(R,"p");scenarioAddOp(R,S2.id,{op:"update",list:"people",rowId:"p1",fields:{heldAt:"Test Division"}});var ev2=evaluateScenario(R,S2);return {ch:CH(ev),f:FR(ev),ch2:CH(ev2),f2:FR(ev2)};');
+  return (!r.ch.length&&r.f.includes('ORG-01')&&!r.ch2.length&&r.f2.includes('ORG-01'))||r; });
+t('T5 ORG-01 end to end, negative: heldAt together with another field does not fire it', ()=>{
+  const r=sx(DEBT,'AO({op:"update",list:"debts",rowId:"d1",fields:{heldAt:"Cedar Test Ltd",conversionPct:"3"}});return FR(evaluateScenario(R,S));');
+  return !r.includes('ORG-01')||r; });
+t('T5 Q7-02 end to end, negatives: basis Actual and a basis alone do not fire it; an added source with basis Projected does and leaves Q7a as the baseline', ()=>{
+  const a=sx(null,'AO({op:"set",path:"revenue.basis",value:"Actual"});AO({op:"set",path:"revenue.fiscalYear",value:"2026"});return FR(evaluateScenario(R,S));');
+  const b=sx(null,'AO({op:"set",path:"revenue.basis",value:"Projected"});return FR(evaluateScenario(R,S));');
+  const c=sx(null,'AO({op:"set",path:"revenue.basis",value:"Projected"});AO({op:"add",list:"revenue.sources",fields:{name:"Planned Buyer",country:"Ruritania",pct:"4"}});var ev=evaluateScenario(R,S);return {f:FR(ev),b:BA()["7a"],s:AN(ev)["7a"]};');
+  return (!a.includes('Q7-02')&&!b.includes('Q7-02')&&c.f.includes('Q7-02')&&c.b===c.s)||{a,b,c}; });
+
+/* diff */
+t('T5 diff: a scenario that removes the only foreign owner changes Q1 from Yes to No and diffScenario marks exactly that item', ()=>{
+  const r=sx(ONEOWN,'AO({op:"remove",list:"owners",rowId:"o1"});var ev=evaluateScenario(R,S);return {b:BA()["1"],s:AN(ev)["1"],ch:CH(ev),n:ev.diff.length,keys:ev.diff.map(function(d){return d.key;}),rs:ev.diff[0].reasonsBaseline.map(function(x){return x.rule;}),rs2:ev.diff[0].reasonsScenario.length};');
+  return (r.b==='yes'&&r.s==='no'&&JSON.stringify(r.ch)==='["1:yes->no"]'&&r.n===10&&JSON.stringify(r.keys)==='["1","2","3","4","5","6","7a","7b","8","9"]'&&r.rs.includes('Q1-D1')&&r.rs2===0)||r; });
+t('T5 diff: an empty scenario reports ten unchanged rows', ()=>{
+  const r=sx(null,'var ev=evaluateScenario(R,S);return {ch:CH(ev),n:ev.diff.length};'); return (!r.ch.length&&r.n===10)||r; });
+t('T5 diffScenario directly: yes->no, no->yes, Undetermined on either side, unchanged', ()=>{
+  const r=PR.J('(function(){var mk=function(a){var o={};FORM_ITEMS.forEach(function(it,i){o[it.key]={answer:a[i],reasons:[],causes:[]};});return o;};var d=diffScenario(mk(["yes","no","undetermined","no","yes","no","no","no","no","no"]),mk(["no","yes","no","undetermined","yes","no","no","no","no","no"]));return d.map(function(x){return x.change;});})()');
+  return (JSON.stringify(r)==='["yes->no","no->yes","undetermined","undetermined","unchanged","unchanged","unchanged","unchanged","unchanged","unchanged"]')||r; });
+t('T5 diff: adding a foreign owner to a record with none changes Q1 from No to Yes', ()=>{
+  const r=sx(c=>{ c.baseline.owners=[]; c.baseline.parents=[]; c.baseline.affiliates=[]; },'AO({op:"add",list:"owners",fields:{name:"Fictional Newcomer",country:"Ruritania",pctEquity:"12",pctVoting:"5"}});var ev=evaluateScenario(R,S);return {ch:CH(ev)};');
+  return r.ch.includes('1:no->yes')||r; });
+
+/* lifecycle API */
+t('T5 scenario lifecycle API: create, rename, describe, set aside, restore, delete; a blank name is refused; audit entries are written', ()=>{
+  const r=sx(null,'var s2=createScenario(R,"");var nm=s2.name;var rn=renameScenario(R,S.id,"Renamed");var rn0=renameScenario(R,S.id,"   ");var d=setScenarioDescription(R,S.id,"Fictional note");var a=setAsideScenario(R,S.id,true);var st1=S.status;var b=setAsideScenario(R,S.id,false);var st2=S.status;var del=deleteScenario(R,s2.id);return {nm:nm,rn:rn,rn0:rn0,d:d,desc:S.description,name:S.name,st1:st1,st2:st2,b:b,del:del,left:R.scenarios.length,act:S.audit.map(function(x){return x.action;}),ra:R.audit.map(function(x){return x.action;}),miss:[renameScenario(R,"nope","x"),deleteScenario(R,"nope"),findScenario(R,"nope")]};');
+  return (/^Scenario \d+$/.test(r.nm)&&r.rn&&!r.rn0&&r.d&&r.desc==='Fictional note'&&r.name==='Renamed'&&r.st1==='set aside'&&r.st2==='draft'&&r.del&&r.left===1&&r.act.includes('Set aside')&&r.act.includes('Renamed')&&r.ra.includes('Scenario created')&&r.ra.includes('Scenario deleted')&&JSON.stringify(r.miss)==='[false,false,null]')||r; });
+t('T5 only a draft is editable: a set-aside or adopted scenario refuses new changes, edits and takings-out; an adopted one also refuses rename, description, set aside and delete', ()=>{
+  const r=sx(null,'var o=AO({op:"add",list:"debts"});S.status="set aside";var a=[AO({op:"add",list:"debts"}),scenarioUpdateOp(R,S.id,o.id,{note:"x"}),scenarioRemoveOp(R,S.id,o.id,true)];S.status="adopted";var b=[AO({op:"add",list:"debts"}),scenarioUpdateOp(R,S.id,o.id,{note:"x"}),scenarioRemoveOp(R,S.id,o.id,true),renameScenario(R,S.id,"x"),setScenarioDescription(R,S.id,"x"),setAsideScenario(R,S.id,true),deleteScenario(R,S.id)];return {a:a,b:b,n:S.ops.length,name:S.name};');
+  return (JSON.stringify(r.a)==='[null,null,false]'&&JSON.stringify(r.b)==='[null,null,false,false,false,false,false]'&&r.n===1&&r.name==='Test scenario')||r; });
+t('T5 the revision rises by one on every change to the ops', ()=>{
+  const r=sx(null,'var r0=S.revision;var o=AO({op:"add",list:"debts"});var r1=S.revision;scenarioUpdateOp(R,S.id,o.id,{note:"Real-world change"});var r2=S.revision;scenarioUpdateOp(R,S.id,o.id,{fields:{creditor:"C"}});var r3=S.revision;scenarioRemoveOp(R,S.id,o.id,true);return [r0,r1,r2,r3,S.revision,S.ops.length];');
+  return JSON.stringify(r)==='[0,1,2,3,4,0]'||r; });
+t('T5 an update op edited later merges fields into one op; updates to an add write into its row', ()=>{
+  const r=sx(null,'var u=AO({op:"update",list:"owners",rowId:"o1",fields:{name:"A"}});scenarioUpdateOp(R,S.id,u.id,{fields:{country:"Freedonia"}});var a=AO({op:"add",list:"debts"});scenarioUpdateOp(R,S.id,a.id,{fields:{creditor:"Late"}});return {n:S.ops.length,f:S.ops[0].fields,c:S.ops[1].row.creditor};');
+  return (r.n===2&&r.f.name==='A'&&r.f.country==='Freedonia'&&r.c==='Late')||r; });
+
+/* setComplete without an audit array */
+t('T5 setComplete works on a record with no audit array (it creates one) and still refuses an unknown area', ()=>{
+  const r=PR.J('(function(){var r={baseline:{complete:{}}};var a=setComplete(r,"L1",true);var n=Array.isArray(r.audit)?r.audit.length:-1;var b=setComplete(r,"L6",true);var c=setComplete(r,"__proto__",true);var q=normalizeRecord(JSON.parse(JSON.stringify(blankRecord())));delete q.audit;var d=setComplete(q,"L7",true);return {a:a,n:n,l1:r.baseline.complete.L1,b:b,c:c,d:d,qa:q.audit.length,l7:q.baseline.complete.L7};})()');
+  return (r.a===true&&r.n===1&&r.l1===true&&r.b===false&&r.c===false&&r.d===true&&r.qa===1&&r.l7===true)||r; });
+
+/* ═══════════════ T5 (S6). Scenario editor through real events, T10 basics ═══════════════ */
+H('T5. Scenario editor: lifecycle through real events');
+const SC_REC=F5(c=>{ c.baseline.debts=[]; }); SC_REC.id='scn-ui-fixture';
+async function openScnPage(idb,rec){
+  const S=await openPage(idb); if(rec) await S.E('storePut(normalizeRecord('+JSON.stringify(rec)+'))');
+  await S.E('renderDashboard()'); const card=S.cards().find(c=>c.dataset.id===(rec?rec.id:S.cards()[0].dataset.id)); card.querySelector('[data-act="open"]').click();
+  await waitFor(()=>S.E('CUR')&&S.D.getElementById('navScenarios'),'the entity view'); return S; }
+async function newScn(S,name){ S.w.__PROMPT=name; S.byId('btnNewScn').click(); await waitFor(()=>S.D.getElementById('scnName'),'the scenario editor'); }
+const scnIds=S=>[...S.D.querySelectorAll('#scnList [data-scn]')].map(c=>c.dataset.scn);
+const scnNames=S=>[...S.D.querySelectorAll('#scnList [data-scn] h3')].map(h=>h.textContent);
+const ansOf=(S,k,col)=>S.D.querySelector('#diffTable tr[data-item="'+k+'"] td.'+col).dataset.answer;
+const normalizeFx=rec=>JSON.parse(PR.E('JSON.stringify(normalizeRecord('+JSON.stringify(rec)+'))'));
+const IDU=newIdb(); let SU, scnId, addedRow;
+await ta('the Baseline and Scenarios view bar switches views; Scenarios shows an empty list with a New scenario button', async()=>{
+  SU=await openScnPage(IDU,SC_REC);
+  const hiddenBefore=SU.byId('scenView').classList.contains('hidden'); SU.byId('navScenarios').click();
+  const shown=!SU.byId('scenView').classList.contains('hidden')&&SU.byId('stepBar').classList.contains('hidden');
+  const empty=/No scenarios yet/.test(SU.byId('scnList').textContent)&&!!SU.byId('btnNewScn'); SU.byId('navBaseline').click();
+  const back=SU.byId('scenView').classList.contains('hidden')&&!SU.byId('stepBar').classList.contains('hidden'); SU.byId('navScenarios').click();
+  return (hiddenBefore&&shown&&empty&&back)||{hiddenBefore,shown,empty,back}; });
+await ta('create: New scenario asks for a name, adds a draft with no changes and opens the editor with the ten-row diff', async()=>{
+  await newScn(SU,'First Scenario'); scnId=SU.E('CUR.scenarios[0].id');
+  const s=SU.J('CUR.scenarios[0]'); return (s.name==='First Scenario'&&s.status==='draft'&&s.ops.length===0&&SU.byId('scnName').value==='First Scenario'&&SU.byId('scnTitle').textContent==='First Scenario'&&!!SU.byId('diffTable')&&SU.D.querySelectorAll('#diffTable tbody tr').length===10&&/No Yes or No answer differs/.test(SU.byId('diffSummary').textContent))||s; });
+await ta('cancelling the name prompt creates nothing', async()=>{
+  SU.byId('scnBack').click(); SU.w.__PROMPT=null; SU.byId('btnNewScn').click(); await sleep(50); return (SU.E('CUR.scenarios.length')===1&&!!SU.D.getElementById('scnList'))||SU.E('CUR.scenarios.length'); });
+await ta('rename through the name box and describe through the description box (events), with audit entries', async()=>{
+  SU.D.querySelector('#scnList [data-act="sopen"]').click(); await waitFor(()=>SU.D.getElementById('scnName'),'editor');
+  SU.typeIn('scnName','Renamed Scenario'); SU.typeIn('scnDesc','A fictional description of the change.');
+  const s=SU.J('CUR.scenarios[0]'); return (s.name==='Renamed Scenario'&&s.description==='A fictional description of the change.'&&SU.byId('scnTitle').textContent==='Renamed Scenario'&&s.audit.some(a=>a.action==='Renamed'))||s; });
+await ta('a blank name typed into the name box is ignored', async()=>{ SU.typeIn('scnName','   '); return SU.E('CUR.scenarios[0].name')==='Renamed Scenario'||SU.E('CUR.scenarios[0].name'); });
+await ta('add through the editor: Add foreign debt creates one add op; typing into the new row fills that op, not a new one; the diff shows Q6 Yes', async()=>{
+  SU.D.querySelector('#slist-debts [data-act="sadd"]').click(); await waitFor(()=>SU.E('CUR.scenarios[0].ops.length')===1,'the add op');
+  addedRow=SU.E('CUR.scenarios[0].ops[0].rowId'); SU.typeIn('s-'+addedRow+'-creditor','Fictional UI Lender'); SU.typeIn('s-'+addedRow+'-country','Freedonia');
+  const s=SU.J('CUR.scenarios[0]');
+  return (s.ops.length===1&&s.ops[0].op==='add'&&s.ops[0].list==='debts'&&s.ops[0].row.creditor==='Fictional UI Lender'&&ansOf(SU,'6','scn')==='yes'&&ansOf(SU,'6','base')==='no'&&SU.D.querySelector('#diffTable tr[data-item="6"] td.chg').dataset.change==='no->yes'&&/Fictional UI Lender/.test(SU.byId('scnOps').textContent)&&SU.byId('srow-'+addedRow).querySelector('[data-smark]').textContent==='Added in this scenario')||s; });
+await ta('update through the editor: Change opens a baseline row; one edit creates one update op, a second field merges into it; the baseline row is untouched', async()=>{
+  SU.byId('srow-o2').querySelector('[data-act="schange"]').click(); SU.typeIn('s-o2-pctEquity','1');
+  const n1=SU.E('CUR.scenarios[0].ops.length'); SU.typeIn('s-o2-pctVoting','1'); const s=SU.J('CUR.scenarios[0]'); const op=s.ops[1];
+  return (n1===2&&s.ops.length===2&&op.op==='update'&&op.rowId==='o2'&&op.fields.pctEquity==='1'&&op.fields.pctVoting==='1'&&SU.E('CUR.baseline.owners[1].pctEquity')==='30'&&SU.byId('srow-o2').querySelector('[data-smark]').textContent==='Changed in this scenario')||s.ops; });
+await ta('an edit that leaves the value as it is creates no op', async()=>{ const n=SU.E('CUR.scenarios[0].ops.length'); SU.typeIn('s-o2-pctEquity','1'); return SU.E('CUR.scenarios[0].ops.length')===n||SU.E('CUR.scenarios[0].ops.length'); });
+await ta('set through the editor: a revenue value and the basis select create one set op each; a note box fills the op note; the Projected finding Q7-02 shows', async()=>{
+  SU.typeIn('sv-revenue-totalForeignPct','20'); const sel=SU.byId('sv-revenue-basis'); sel.value='Projected'; SU.fire(sel,'change');
+  const ops=SU.J('CUR.scenarios[0].ops'); const sets=ops.filter(o=>o.op==='set').map(o=>o.path+'='+o.value);
+  const opId=ops[ops.length-1].id; SU.typeIn('snote-'+opId,'A fictional real-world change'); const note=SU.E('CUR.scenarios[0].ops[CUR.scenarios[0].ops.length-1].note');
+  return (JSON.stringify(sets)==='["revenue.totalForeignPct=20","revenue.basis=Projected"]'&&note==='A fictional real-world change'&&[...SU.D.querySelectorAll('#scnFindBox [data-rule]')].some(f=>f.dataset.rule==='Q7-02'))||{sets,note}; });
+await ta('remove through the editor: Remove on a baseline row creates a remove op and the row shows as removed; Undo removal takes the op out', async()=>{
+  SU.byId('srow-o1').querySelector('[data-act="srem"]').click(); await waitFor(()=>SU.E('CUR.scenarios[0].ops.some(function(o){return o.op==="remove";})'),'the remove op');
+  const gone=SU.byId('srow-o1').classList.contains('gone')&&!!SU.byId('srow-o1').querySelector('[data-act="sundo"]'); const n=SU.E('CUR.scenarios[0].ops.length');
+  SU.byId('srow-o1').querySelector('[data-act="sundo"]').click(); await waitFor(()=>SU.E('CUR.scenarios[0].ops.length')===n-1,'undo');
+  return (gone&&!SU.byId('srow-o1').classList.contains('gone')&&SU.E('CUR.baseline.owners.length')===2)||{gone}; });
+await ta('removing a row that this scenario added removes the add and the row disappears; Q6 returns to No', async()=>{
+  const n=SU.E('CUR.scenarios[0].ops.length'); SU.byId('srow-'+addedRow).querySelector('[data-act="srem"]').click(); await waitFor(()=>!SU.D.getElementById('srow-'+addedRow),'the added row to go');
+  return (SU.E('CUR.scenarios[0].ops.length')===n-1&&!SU.E('CUR.scenarios[0].ops.some(function(o){return o.rowId==='+JSON.stringify(addedRow)+';})')&&ansOf(SU,'6','scn')==='no')||SU.E('CUR.scenarios[0].ops.length'); });
+await ta('the baseline is unchanged after every editor action above (deep-equal to the fixture)', async()=>{
+  const b=SU.J('CUR.baseline'), e=SU.J('CUR.entity'); const want=normalizeFx(SC_REC);
+  return (JSON.stringify(b)===JSON.stringify(want.baseline)&&JSON.stringify(e)===JSON.stringify(want.entity))||'baseline changed'; });
+await ta('the scenario page carries the three statements and the disclaimer verbatim', async()=>{
+  const got=[...SU.D.querySelectorAll('#scnStatements [data-statement]')].map(p=>[p.dataset.statement,p.textContent]);
+  const want=Object.entries(Object.assign({},STATEMENT_TEXT,{disclaimer:DISCLAIMER_TEXT})); return JSON.stringify(got)===JSON.stringify(want)||got; });
+await ta('set aside: the list shows Set aside, its editor is read-only (no add, change or remove controls, name box disabled); restore makes it a draft again', async()=>{
+  SU.byId('scnBack').click(); SU.D.querySelector('#scnList [data-act="saside"]').click(); await waitFor(()=>/Set aside/.test(SU.byId('scnList').querySelector('.chip').textContent),'chip');
+  const st=SU.E('CUR.scenarios[0].status'); SU.D.querySelector('#scnList [data-act="sopen"]').click(); await waitFor(()=>SU.D.getElementById('scnName'),'editor');
+  const ro=SU.byId('scnName').disabled&&!SU.D.querySelector('#scenView [data-act="sadd"],#scenView [data-act="srem"],#scenView [data-act="schange"],#scenView [data-act="sundo"]');
+  const n=SU.E('CUR.scenarios[0].ops.length'); SU.typeIn('scnDesc','ignored'); const desc=SU.E('CUR.scenarios[0].description');
+  SU.byId('scnBack').click(); SU.D.querySelector('#scnList [data-act="saside"]').click(); await waitFor(()=>SU.E('CUR.scenarios[0].status')==='draft','restore');
+  return (st==='set aside'&&ro&&desc==='A fictional description of the change.'&&SU.E('CUR.scenarios[0].ops.length')===n)||{st,ro,desc}; });
+await ta('the editor changes persist across a reload on the same IndexedDB (name, description, op count, set values)', async()=>{
+  await SU.E('flushSave()'); const ops=SU.E('CUR.scenarios[0].ops.length'); SU.close();
+  const R=await openScnPage(IDU,null); R.byId('navScenarios').click();
+  const names=scnNames(R); const meta=R.D.querySelector('#scnList .meta').textContent;
+  R.D.querySelector('#scnList [data-act="sopen"]').click(); await waitFor(()=>R.D.getElementById('scnName'),'editor');
+  const ok=R.byId('scnName').value==='Renamed Scenario'&&R.byId('scnDesc').value==='A fictional description of the change.'&&R.byId('sv-revenue-totalForeignPct').value==='20'&&R.byId('sv-revenue-basis').value==='Projected';
+  SU=R; return (JSON.stringify(names)==='["Renamed Scenario"]'&&new RegExp(ops+' change').test(meta)&&ok)||{names,meta,ops}; });
+await ta('delete: declining keeps the scenario; confirming removes it from the list and the record, with an audit entry, baseline intact', async()=>{
+  SU.byId('scnBack').click(); SU.w.__CONFIRM=false; SU.D.querySelector('#scnList [data-act="sdel"]').click(); await waitFor(()=>SU.E('window.__CONFIRM_LOG.length')>=1,'confirm'); await sleep(30);
+  const kept=SU.E('CUR.scenarios.length')===1; SU.w.__CONFIRM=true; SU.D.querySelector('#scnList [data-act="sdel"]').click(); await waitFor(()=>SU.E('CUR.scenarios.length')===0,'deleted');
+  return (kept&&/No scenarios yet/.test(SU.byId('scnList').textContent)&&SU.E('CUR.audit.some(function(a){return a.action==="Scenario deleted";})')&&SU.E('CUR.baseline.owners.length')===2)||{kept}; });
+await ta('hostile scenario name, description, row text and note render as text in the list, editor, ops list and diff', async()=>{
+  await newScn(SU,HOSTILE); SU.typeIn('scnDesc',HOSTILE);
+  SU.D.querySelector('#slist-debts [data-act="sadd"]').click(); await waitFor(()=>SU.E('CUR.scenarios[0].ops.length')===1,'add'); const rid=SU.E('CUR.scenarios[0].ops[0].rowId');
+  SU.typeIn('s-'+rid+'-creditor',HOSTILE); SU.typeIn('s-'+rid+'-country','Freedonia'); SU.typeIn('snote-'+SU.E('CUR.scenarios[0].ops[0].id'),HOSTILE);
+  const inEditor=SU.D.querySelectorAll('#scenView img,#scenView script').length; const diffTxt=SU.byId('diffTable').textContent.includes(HOSTILE); const title=SU.byId('scnTitle').textContent===HOSTILE; const nameVal=SU.byId('scnName').value===HOSTILE;
+  SU.byId('scnBack').click(); const inList=SU.D.querySelectorAll('#scnList img,#scnList script').length; const listTxt=SU.byId('scnList').textContent.includes(HOSTILE);
+  return (inEditor===0&&inList===0&&diffTxt&&title&&nameVal&&listTxt&&SU.w.__pwn===undefined)||{inEditor,inList,diffTxt,title,nameVal,listTxt}; });
+SU.close();
+
+/* list order */
+await ta('T10 the scenario list is in creation order (not by name) and does not change when outcomes change, a scenario is set aside or restored', async()=>{
+  const S=await openScnPage(newIdb(),SC_REC); S.byId('navScenarios').click();
+  for(const n of ['Zeta first','Alpha second','Mid third']){ await newScn(S,n); S.byId('scnBack').click(); }
+  const ids0=scnIds(S), names0=scnNames(S);
+  S.D.querySelector('#scnList [data-scn="'+ids0[1]+'"] [data-act="sopen"]').click(); await waitFor(()=>S.D.getElementById('scnName'),'editor'); S.byId('srow-o1').querySelector('[data-act="srem"]').click(); await waitFor(()=>S.E('CUR.scenarios[1].ops.length')===1,'op');
+  S.byId('scnBack').click(); const afterChange=scnIds(S);
+  S.D.querySelector('#scnList [data-scn="'+ids0[0]+'"] [data-act="saside"]').click(); const afterAside=scnIds(S); S.D.querySelector('#scnList [data-scn="'+ids0[0]+'"] [data-act="saside"]').click(); const afterRestore=scnIds(S);
+  S.close(); const same=JSON.stringify(ids0)===JSON.stringify(afterChange)&&JSON.stringify(ids0)===JSON.stringify(afterAside)&&JSON.stringify(ids0)===JSON.stringify(afterRestore);
+  return (JSON.stringify(names0)==='["Zeta first","Alpha second","Mid third"]'&&same)||{names0,ids0,afterChange,afterAside,afterRestore}; });
+
+H('T10 (basics). No control creates an op except the user\'s editor actions');
+t('T10 static: scenarioAddOp, scenarioUpdateOp and scenarioRemoveOp are called only from the editor event handlers, and ops are pushed only inside scenarioAddOp', ()=>{
+  const enclosing=idx=>{ const head=appJs.slice(0,idx); const m=[...head.matchAll(/function\s+([A-Za-z0-9_$]+)\s*\(/g)]; return m.length?m[m.length-1][1]:''; };
+  const bad=[]; [...appJs.matchAll(/\b(scenarioAddOp|scenarioUpdateOp|scenarioRemoveOp)\s*\(/g)].forEach(m=>{ const ls=appJs.lastIndexOf('\n',m.index)+1; if(/^\s*(\/\*|\/\/)/.test(appJs.slice(ls,m.index))||/function\s+$/.test(appJs.slice(0,m.index))) return; const fn=enclosing(m.index); if(!['scenarioAddOp','scenarioUpdateOp','scenarioRemoveOp','scnEditField','scnEditSet','onScnInput','onScnClick'].includes(fn)) bad.push(m[1]+' in '+fn); });
+  [...appJs.matchAll(/\.ops\.push\(/g)].forEach(m=>{ const fn=enclosing(m.index); if(fn!=='scenarioAddOp') bad.push('ops.push in '+fn); });
+  return !bad.length||bad; });
+await ta('T10 dynamic: opening an entity and the Scenarios view creates no op; Change and navigation buttons create none; each Add button creates exactly one add op for its own list; Remove creates only the remove op of its row', async()=>{
+  const S=await openScnPage(newIdb(),SC_REC); S.w.eval('window.__CALLS=[];["scenarioAddOp","scenarioUpdateOp","scenarioRemoveOp"].forEach(function(n){var f=window[n];window[n]=function(){window.__CALLS.push([n,JSON.stringify(arguments[2])]);return f.apply(this,arguments);};});');
+  S.byId('navScenarios').click(); await newScn(S,'Scan Scenario'); const n0=S.E('CUR.scenarios[0].ops.length'); const calls0=S.E('window.__CALLS.length');
+  const acts=[...new Set([...S.D.querySelectorAll('#scenView button')].map(b=>b.dataset.act))].sort();
+  const unknown=acts.filter(a=>!['sadd','sback','schange','srem'].includes(a));
+  S.D.querySelectorAll('#scenView [data-act="schange"]').forEach(b=>b.click()); const afterChange=S.E('CUR.scenarios[0].ops.length');
+  const lists=[...S.D.querySelectorAll('#scenView [data-act="sadd"]')].map(b=>b.dataset.list);
+  for(let i=0;i<lists.length;i++){ S.D.querySelector('#scenView [data-act="sadd"][data-list="'+lists[i]+'"]').click(); await waitFor(()=>S.E('CUR.scenarios[0].ops.length')===i+1,'add '+lists[i]); }
+  const ops=S.J('CUR.scenarios[0].ops'); const calls=S.J('window.__CALLS');
+  const onlyAdds=ops.every(o=>o.op==='add')&&JSON.stringify(ops.map(o=>o.list))===JSON.stringify(lists)&&calls.length===lists.length&&calls.every((c,i)=>c[0]==='scenarioAddOp'&&JSON.stringify(JSON.parse(c[1]))===JSON.stringify({op:'add',list:lists[i]}));
+  const nb=calls.length; S.byId('srow-o2').querySelector('[data-act="srem"]').click(); await waitFor(()=>S.E('window.__CALLS.length')>nb,'remove call'); const rc=S.J('window.__CALLS').slice(nb);
+  const rem=rc.length===1&&rc[0][0]==='scenarioAddOp'&&JSON.stringify(JSON.parse(rc[0][1]))==='{"op":"remove","list":"owners","rowId":"o2"}';
+  const before=S.E('CUR.scenarios[0].ops.length'); S.byId('scnBack').click(); S.D.querySelector('#scnList [data-act="sopen"]').click(); S.byId('navBaseline').click(); S.byId('navScenarios').click(); const view=S.E('CUR.scenarios[0].ops.length')===before;
+  S.close();
+  return (n0===0&&calls0===0&&!unknown.length&&afterChange===0&&lists.length===10&&onlyAdds&&rem&&view)||{n0,calls0,unknown,afterChange,lists:lists.length,onlyAdds,rem,view}; });
+t('T10 evaluation reads a scenario and never writes to it (evaluateScenario and applyScenario leave the scenario as it was)', ()=>{
+  const r=sx(null,'AO({op:"update",list:"owners",rowId:"o1",fields:{name:"N"}});var a=JSON.stringify(S);evaluateScenario(R,S);applyScenario(R,S);return a===JSON.stringify(S);'); return r===true||'scenario changed'; });
+
 /* ═══════════════ T12. Storage round trip (backup and restore: see TODO) ═══════════════ */
 H('T12. Storage: IndexedDB round trip and reload');
 const IDB=newIdb();   // one fake IndexedDB shared by every window below = "the same browser profile"

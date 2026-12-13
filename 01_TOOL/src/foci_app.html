@@ -89,6 +89,15 @@ table.sum th,table.sum td{border-bottom:1px solid var(--line);padding:5px 6px;te
 table.eval{border-collapse:collapse;width:100%;font-size:13px}
 table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text-align:left;vertical-align:top}
 .chip.na{color:var(--muted);background:var(--bg);border-color:var(--line)}
+/* scenarios */
+.srow{border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin:8px 0;background:var(--bg)}
+.srow .sh{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.srow.gone .slab{text-decoration:line-through;color:var(--muted)}
+.sfields{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0 12px;margin-top:8px}
+.sop{border:1px solid var(--line);border-radius:6px;padding:8px 10px;margin:6px 0;background:var(--card)}
+.sop textarea{min-height:44px}
+.scn-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.chip.chg{color:var(--info);background:var(--info-bg);border-color:transparent}
 /* modal + toast */
 .modal-back{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:100}
 .modal{background:var(--card);color:var(--ink);border-radius:8px;max-width:580px;width:calc(100% - 32px);padding:18px;box-shadow:0 10px 40px rgba(0,0,0,.35)}
@@ -123,6 +132,10 @@ table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text
       <div class="sp"></div>
       <button class="btn" type="button" id="btnEntBack">Back to dashboard</button>
     </div>
+    <div class="stepbar" id="viewBar" aria-label="Baseline or scenarios">
+      <button class="btn small on" type="button" id="navBaseline" data-view="baseline">Baseline</button>
+      <button class="btn small" type="button" id="navScenarios" data-view="scenarios">Scenarios</button>
+    </div>
     <div class="stepbar" id="stepBar" role="tablist" aria-label="Baseline steps"></div>
     <div class="hint" id="stepHint"></div>
     <div class="card" id="entForm" data-stepcard="profile"></div>
@@ -137,6 +150,7 @@ table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text
     <div class="card hidden" id="leverL9" data-stepcard="L9"></div>
     <div class="card hidden" id="leverOTHER" data-stepcard="OTHER"></div>
     <div class="card hidden" id="evalView" data-stepcard="eval"></div>
+    <div class="card hidden" id="scenView"></div>
     <div class="card" id="findPanel"></div>
   </section>
 
@@ -147,7 +161,7 @@ table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text
 <script>
 'use strict';
 /* ============================================================
-   FOCI Prep Tool: application (slice S4: L1 to L5 tables, Q1 to Q4 and Q8 derivations, KMP rules, baseline evaluation)
+   FOCI Prep Tool: application (slice S6: lever tables, all ten item derivations, baseline evaluation, scenario engine and editor)
    Helpers, record shape, storage, dialogs, settings and the
    dashboard are adapted from the SF 328 tool (sf328-ref v1.0.0,
    019e17d, MIT, same author). Comments say why, not what.
@@ -235,10 +249,32 @@ function normalizeRecord(r){
     for(let i=0;i<v.length;i++){ v[i]=(v[i]&&typeof v[i]==='object')?v[i]:{}; if(!txt(v[i].id)) v[i].id=uid('row'); }
   });
   if(!Array.isArray(out.scenarios)) out.scenarios=[];
-  out.scenarios=out.scenarios.filter(function(s){ return s&&typeof s==='object'; });
+  out.scenarios=out.scenarios.filter(function(s){ return s&&typeof s==='object'&&!Array.isArray(s); }).map(normalizeScenario);
   ['dismissed'].forEach(function(k){ if(!out[k]||typeof out[k]!=='object'||Array.isArray(out[k])) out[k]={}; });
   out.audit=Array.isArray(out.audit)?out.audit.filter(function(a){return a&&typeof a==='object';}):[];
   return out;
+}
+/* A scenario is a list of the user's own changes (DESIGN.md 2.6). Every array and object the scenario code reads is guaranteed here,
+   and an op keeps its shape even when it is unusable: ADP-03 reports it rather than the loader dropping it. */
+const SCENARIO_STATUS=['draft','adopted','set aside'];
+function plainObj(v){ return !!v&&typeof v==='object'&&!Array.isArray(v); }
+function normalizeScenario(s){
+  s=plainObj(s)?s:{};
+  const o=Object.assign({},s);
+  o.id=txt(s.id)||uid('scn'); o.name=s.name==null?'':String(s.name); o.description=s.description==null?'':String(s.description);
+  o.created=txt(s.created)||nowIso(); o.updated=txt(s.updated)||o.created;
+  o.status=SCENARIO_STATUS.indexOf(s.status)>=0?s.status:'draft';
+  o.revision=(typeof s.revision==='number'&&isFinite(s.revision)&&s.revision>=0)?Math.floor(s.revision):0;
+  o.ops=(Array.isArray(s.ops)?s.ops:[]).filter(plainObj).map(function(p){
+    const q=Object.assign({},p); q.id=txt(p.id)||uid('op'); q.op=typeof p.op==='string'?p.op:''; q.note=p.note==null?'':String(p.note);
+    ['lever','list','rowId','path'].forEach(function(k){ q[k]=p[k]==null?'':String(p[k]); });
+    q.row=plainObj(p.row)?p.row:null; q.fields=plainObj(p.fields)?p.fields:null; if(q.value==null) q.value=''; return q; });
+  const sc=plainObj(s.sc)?s.sc:{};
+  o.sc=Object.assign({},sc,{answers:plainObj(sc.answers)?sc.answers:{},notes:plainObj(sc.notes)?sc.notes:{},confirmedRevision:(typeof sc.confirmedRevision==='number')?sc.confirmedRevision:null,confirmedAt:sc.confirmedAt==null?'':String(sc.confirmedAt)});
+  o.dismissed=plainObj(s.dismissed)?s.dismissed:{};
+  o.adoption=plainObj(s.adoption)?s.adoption:null;
+  o.audit=Array.isArray(s.audit)?s.audit.filter(plainObj):[];
+  return o;
 }
 
 /* ── storage: IndexedDB in this browser, nothing else ───────────── */
@@ -277,7 +313,8 @@ let CUR=null, SAVE_T=null, SAVE_P=Promise.resolve();
 function touch(){ if(!CUR) return; CUR.updated=nowIso(); if(SAVE_T) clearTimeout(SAVE_T); SAVE_T=setTimeout(function(){ SAVE_T=null; saveNow(); },350); }
 function saveNow(){ if(!CUR) return SAVE_P; const snap=clone(CUR); SAVE_P=SAVE_P.then(function(){ return storePut(snap); }).catch(function(e){ toast('Could not save: '+e.message); }); return SAVE_P; }
 async function flushSave(){ if(SAVE_T){ clearTimeout(SAVE_T); SAVE_T=null; await saveNow(); } else await SAVE_P; }
-function addAudit(r,action,detail){ r.audit.push({ts:nowIso(),action:action,detail:detail||''}); r.updated=nowIso(); }
+/* A record that did not come through normalizeRecord may have no audit array; it is made here rather than thrown on. */
+function addAudit(r,action,detail){ if(!r||typeof r!=='object') return; if(!Array.isArray(r.audit)) r.audit=[]; r.audit.push({ts:nowIso(),action:action,detail:detail||''}); r.updated=nowIso(); }
 
 /* ── settings ────────────────────────────────────────────────── */
 function settingsGet(){ try{ const s=JSON.parse(localStorage.getItem(LS_SETTINGS)||'{}'); return {theme:s.theme==='dark'?'dark':'light'}; }catch(e){ return {theme:'light'}; } }
@@ -540,20 +577,34 @@ function addLeverRow(r,list,fields){
   if(fields) updateLeverRow(r,list,row.id,fields);
   r.updated=nowIso(); return row;
 }
+/* cleanFields: the one place a field set is checked against a list's own field names (the whitelist). It returns the cleaned
+   values and the names it refused (prototype keys and names the list does not have). Roles take an object of booleans; only the
+   known role names are kept. The baseline editor and the scenario engine both use it. */
+function cleanFields(sp,fields){
+  const clean={}, refused=[];
+  if(!sp||!plainObj(fields)) return {clean:clean,refused:refused};
+  Object.keys(fields).forEach(function(k){
+    if(BAD_KEYS[k]||!hasOwn(fields,k)){ refused.push(k); return; }
+    const f=sp.fields.find(function(x){ return x.k===k; }); if(!f){ refused.push(k); return; }
+    if(f.t==='roles'){
+      const v=fields[k]; if(!plainObj(v)) return;
+      const ro={}; ROLE_KEYS.forEach(function(x){ if(Object.prototype.hasOwnProperty.call(v,x[0])) ro[x[0]]=v[x[0]]===true; });
+      clean[k]=ro; return;
+    }
+    clean[k]=f.t==='cb'?fields[k]===true:(fields[k]==null?'':String(fields[k]));
+  });
+  return {clean:clean,refused:refused};
+}
+function applyClean(row,clean){
+  Object.keys(clean).forEach(function(k){
+    if(k==='roles'){ if(!plainObj(row.roles)) row.roles=blankRoles(); Object.keys(clean.roles).forEach(function(n){ row.roles[n]=clean.roles[n]; }); return; }
+    row[k]=clean[k];
+  });
+}
 function updateLeverRow(r,list,id,fields){
   const sp=listSpec(list); if(!sp||!r||typeof r!=='object'||!r.baseline||!fields||typeof fields!=='object') return false;
   const row=leverRows(r,list).find(function(x){ return x.id===id; }); if(!row) return false;
-  Object.keys(fields).forEach(function(k){
-    if(BAD_KEYS[k]||!hasOwn(fields,k)) return; const f=sp.fields.find(function(x){ return x.k===k; }); if(!f) return;
-    if(f.t==='roles'){
-      /* Roles take an object of booleans; only the known role names are written, and only true sets one. */
-      const v=fields[k]; if(!v||typeof v!=='object'||Array.isArray(v)) return;
-      if(!row.roles||typeof row.roles!=='object'||Array.isArray(row.roles)) row.roles=blankRoles();
-      ROLE_KEYS.forEach(function(x){ if(Object.prototype.hasOwnProperty.call(v,x[0])) row.roles[x[0]]=v[x[0]]===true; });
-      return;
-    }
-    row[k]=f.t==='cb'?fields[k]===true:(fields[k]==null?'':String(fields[k]));
-  });
+  applyClean(row,cleanFields(sp,fields).clean);
   r.updated=nowIso(); return true;
 }
 function removeLeverRow(r,list,id){
@@ -701,14 +752,15 @@ rule('Q4-01','warn',A_Q4,'A director appointed by a foreign person has a matchin
   if(foreignRightsOf(r,['Elect or appoint directors','Appoint or remove officers or managers']).length) return [];
   return rows(r,'baseline.people').filter(function(p){ return p.appointedByForeign===true; }).map(function(p){
     return {msg:rowLabel(p,'name')+' is recorded as appointed by a foreign person'+(txt(p.appointedBy)?' ('+txt(p.appointedBy)+')':'')+' and no foreign right to elect or appoint is recorded.',go:'l-'+p.id+'-appointedByForeign',key:p.id}; }); });
-/* Q4-02 needs a scenario (slice S6). Without ctx.scenario it cannot fire. A scenario op that adds a right with waived true, or updates a right's waived to true, fires it. */
+/* Q4-02 needs a scenario. Without ctx.scenario it cannot fire. A scenario op that adds a right with waived true, or updates a right's waived to true, fires it.
+   The baseline row is looked up in ctx.record when the scenario engine supplies it (r is then the applied state). */
 rule('Q4-02','warn',A_Q4,'A waived or unused right still counts','Power counts whether or not exercised; only a right that has ended takes it out of Question 4 (I-7).','S01 Q4; S05 Encl. 3 para 3.a [sf328.md §3; reg_117_foci.md §1]',function(r,ctx){
   if(!ctx||!ctx.scenario||!Array.isArray(ctx.scenario.ops)) return [];
   const out=[];
   ctx.scenario.ops.forEach(function(o,i){
     if(!o||o.list!=='rights') return;
     const sets=(o.op==='add'&&o.row&&o.row.waived===true)||(o.op==='update'&&o.fields&&o.fields.waived===true); if(!sets) return;
-    const row=o.op==='add'?o.row:rows(r,'baseline.rights').find(function(x){ return x.id===o.rowId; });
+    const row=o.op==='add'?o.row:rows((ctx&&ctx.record)||r,'baseline.rights').find(function(x){ return x.id===o.rowId; });
     if(row&&!isForeignRow(row)) return;
     out.push({msg:'The scenario sets a foreign right'+(row&&txt(row.holder)?' ('+txt(row.holder)+')':'')+' as waived. A waived or unused right still counts toward Question 4 until it has ended.',key:String(o.id||i)}); });
   return out; });
@@ -829,7 +881,7 @@ rule('Q9-D1','info',A_Q69,'A recorded other factor makes Question 9 Yes','Q9 cov
   return rows(r,'baseline.otherFactors').map(function(x){
     return {msg:'An other factor is recorded'+(txt(x.party)?' (foreign person: '+txt(x.party)+')':'')+(txt(x.description)?': '+txt(x.description):'')+', so Question 9 is Yes.',go:'l-'+x.id+'-description',key:x.id}; }); },'9');
 
-/* ORG-01 needs a scenario (slice S6): without ctx.scenario it cannot fire. The lists that carry heldAt are people, debts, revenue sources and arrangements (DESIGN.md 2.3). */
+/* ORG-01 needs a scenario: without ctx.scenario it cannot fire; the old place is read from ctx.record (the baseline) when the engine supplies it. The lists that carry heldAt are people, debts, revenue sources and arrangements (DESIGN.md 2.3). */
 const HELD_LISTS=['people','debts','revenue.sources','arrangements'];
 rule('ORG-01','warn',A_STR,'Moving a foreign item within the organization does not change the SF 328','"Organization" means a business entity and its parents, subsidiaries, branch offices and divisions; an item moved among them stays in the answer (I-6).','S01 Definitions "Organization" [sf328.md §5]',function(r,ctx){
   const sc=ctx&&ctx.scenario; if(!sc||!Array.isArray(sc.ops)) return [];
@@ -837,7 +889,7 @@ rule('ORG-01','warn',A_STR,'Moving a foreign item within the organization does n
   sc.ops.forEach(function(o,i){
     if(!o||o.op!=='update'||HELD_LISTS.indexOf(o.list)<0||!o.fields||typeof o.fields!=='object') return;
     const ks=Object.keys(o.fields); if(ks.length!==1||ks[0]!=='heldAt') return;
-    const row=leverRows(r,o.list).find(function(x){ return x.id===o.rowId; }); if(!row) return;
+    const row=leverRows((ctx&&ctx.record)||r,o.list).find(function(x){ return x.id===o.rowId; }); if(!row) return;
     if(o.list!=='people'&&!isForeignRow(row)) return;
     const nm=o.list==='people'?rowLabel(row,'name'):rowLabel(row,o.list==='debts'?'creditor':o.list==='arrangements'?'party':'name');
     out.push({msg:'The scenario changes only where '+nm+' is held ('+(txt(row.heldAt)||'the entity')+' to '+(txt(o.fields.heldAt)||'the entity')+'). The organization includes its parents, subsidiaries, branch offices and divisions, so no answer changes.',key:String(o.id||i)}); });
@@ -848,6 +900,19 @@ rule('ORG-02','info',A_STR,'Separating the classified component is one listed me
 rule('ORG-03','warn',A_STR,'Shared facilities or networks with a foreign parent or affiliate','A U.S. entity generally cannot be collocated with the foreign parent or affiliate; an electronic communications plan addresses network separation.','S03 §117.11(h)(2), (h)(4) [reg_117_foci.md §4]',function(r){
   return rows(r,'baseline.segments').filter(function(x){ return x.sharesFacilitiesWithForeign===true||x.sharesNetworksWithForeign===true; }).map(function(x){
     return {msg:rowLabel(x,'name')+' is recorded as sharing '+[x.sharesFacilitiesWithForeign===true?'facilities':'',x.sharesNetworksWithForeign===true?'networks':''].filter(Boolean).join(' and ')+' with a foreign parent or affiliate.',go:'l-'+x.id+(x.sharesFacilitiesWithForeign===true?'-sharesFacilitiesWithForeign':'-sharesNetworksWithForeign'),key:x.id}; }); });
+
+/* ADP-03 (S, A): a change that cannot be applied. The scenario engine reports orphans (an update or remove of a missing row, an add that
+   duplicates a row id) and refused changes (a path or field outside the whitelist, a prototype key, an unknown kind of change). */
+const A_ADP='Adoption and export';
+rule('ADP-03','error',A_ADP,'Every change still applies to the baseline','A change that cannot be applied leaves the scenario state unknown.','Tool data check',function(r,ctx){
+  const sc=ctx&&ctx.scenario; if(!sc||!Array.isArray(sc.ops)) return [];
+  const base=(ctx&&ctx.record)||r; if(!base||!base.baseline) return [];
+  const ap=ctx.applied||applyScenario(base,sc), out=[];
+  ap.orphans.forEach(function(x){
+    const sp=listSpec(x.list), where=sp?sp.title:'a list';
+    out.push({msg:'Change '+(x.index+1)+' ('+x.op+' in '+where+') '+(x.kind==='duplicate'?'adds a row whose id already exists, so it was skipped.':'refers to a row that no longer exists, so it was skipped.'),key:x.opId+':'+x.kind}); });
+  ap.refused.forEach(function(x){ out.push({msg:'Change '+(x.index+1)+(x.field?' (field "'+x.field+'")':'')+' cannot be applied: '+x.reason+'.',key:x.opId+':refused:'+(x.field||'')}); });
+  return out; });
 
 /* LEV-01 runs on the baseline (a scenario inherits the confirmations and cannot change them). LEV-02 reads the ten items through itemsOf(), which does not run the findings, so it cannot recurse into validate(). */
 rule('LEV-01','error',A_DATA,'Each area that decides an answer is confirmed complete','An empty table cannot show that nothing exists. Until the area is confirmed, an answer it decides that would otherwise be No is Undetermined. Omission and partial answers are within the penalty notice.','S01 PENALTY NOTICE; S01 Provisions 8 [sf328.md §2, §8]',function(r,ctx){
@@ -937,15 +1002,163 @@ function itemsOf(rec){
   });
   return items;
 }
-function evaluate(state,complete){
+function evaluate(state,complete,ctx){
   state=state||{}; complete=complete||{};
   const base=Object.assign({},state); delete base.entity; base.complete=complete;
-  const rec={entity:state.entity||{},baseline:base,scenarios:[],dismissed:{}};
+  const rec={entity:state.entity||{},baseline:base,scenarios:[],dismissed:(ctx&&plainObj(ctx.dismissed))?ctx.dismissed:{}};
   const items=itemsOf(rec);
-  const findings=validate(rec).filter(function(f){ return !f.item; });
+  const findings=validate(rec,ctx).filter(function(f){ return !f.item; });
   return {items:items,facts:{},tier:null,factors:[],findings:findings};
 }
 function evaluateBaseline(r){ return evaluate(baselineState(r),r.baseline.complete); }
+
+/* ── scenario engine (DESIGN.md 2.6, 3.1, 3.3) ───────────────────
+   Pure functions, no DOM. A scenario is a list of changes the user entered; nothing here creates one. The baseline is never
+   changed: applyScenario works on a copy. A path or field outside the whitelist, and any prototype key, is refused and reported
+   (ADP-03); a change to a row that is gone is an orphan, also reported. */
+const OP_TYPES=['add','update','remove','set'];
+const SET_PATHS=['entity.operatingName','entity.address','board.votingSeats','revenue.fiscalYear','revenue.totalForeignPct','revenue.basis'];
+const SET_LABELS={'entity.operatingName':'Operating name','entity.address':'Address','board.votingSeats':'Voting seats on the governing body','revenue.fiscalYear':'Last completed fiscal year (revenue)','revenue.totalForeignPct':'Overall foreign share of revenue (%)','revenue.basis':'Basis of the revenue figures'};
+const SET_LEVER={'entity.operatingName':'PROFILE','entity.address':'PROFILE','board.votingSeats':'L2','revenue.fiscalYear':'L8','revenue.totalForeignPct':'L8','revenue.basis':'L8'};
+const REVENUE_BASIS=['','Projected','Actual'];
+function isSetPath(p){ return typeof p==='string'&&SET_PATHS.indexOf(p)>=0; }
+function setValueOk(path,v){ return path==='revenue.basis'?REVENUE_BASIS.indexOf(v==null?'':String(v))>=0:true; }
+function statePath(list){ return listPath(list).replace(/^baseline\./,''); }
+function stateRows(state,list){ if(!listSpec(list)) return null; const v=getPath(state,statePath(list)); return Array.isArray(v)?v:null; }
+/* applyScenario(record, scenario) -> {state, orphans, touched, refused, revenueStatus}
+   state: the baseline and entity after the ops, in the shape evaluate() takes, plus revenueQ7 and revenueStatus (3.1 step 4).
+   orphans: [{opId,index,op,list,rowId,kind:'missing'|'duplicate'}]; refused: [{opId,index,reason,field?}];
+   touched: [{opId,op,list,rowId,path,fields}]. */
+function applyScenario(record,scenario){
+  const state=baselineState(record), orphans=[], touched=[], refused=[];
+  const ops=(scenario&&Array.isArray(scenario.ops))?scenario.ops:[];
+  ops.forEach(function(o,i){
+    const opId=(o&&o.id!=null)?String(o.id):('#'+(i+1));
+    const refuse=function(reason,field){ const x={opId:opId,index:i,reason:reason}; if(field!=null) x.field=field; refused.push(x); };
+    if(!plainObj(o)||OP_TYPES.indexOf(o.op)<0){ refuse('the kind of change is not add, update, remove or set'); return; }
+    if(o.op==='set'){
+      if(!isSetPath(o.path)){ refuse('"'+String(o.path).slice(0,60)+'" is not a value a scenario can set'); return; }
+      if(!setValueOk(o.path,o.value)){ refuse('"'+String(o.value).slice(0,40)+'" is not a recognized basis'); return; }
+      setPath(state,o.path,o.value==null?'':String(o.value)); touched.push({opId:opId,op:'set',list:'',rowId:'',path:o.path,fields:[]}); return;
+    }
+    const sp=listSpec(o.list), arr=sp?stateRows(state,o.list):null;
+    if(!sp||!arr){ refuse('"'+String(o.list).slice(0,60)+'" is not a list a scenario can change'); return; }
+    const miss=function(kind,rowId){ orphans.push({opId:opId,index:i,op:o.op,list:o.list,rowId:rowId,kind:kind}); };
+    if(o.op==='add'){
+      const src=plainObj(o.row)?o.row:{}, f={};
+      Object.keys(src).forEach(function(k){ if(k!=='id'&&!BAD_KEYS[k]) f[k]=src[k]; });
+      const id=txt(o.rowId)||txt(src.id)||('add-'+opId);
+      if(arr.some(function(x){ return x&&x.id===id; })){ miss('duplicate',id); return; }
+      const row=blankLeverRow(o.list), c=cleanFields(sp,f); row.id=id; applyClean(row,c.clean); arr.push(row);
+      c.refused.forEach(function(k){ refuse('"'+String(k).slice(0,60)+'" is not a field of '+sp.title,k); });
+      touched.push({opId:opId,op:'add',list:o.list,rowId:id,path:'',fields:Object.keys(c.clean)}); return;
+    }
+    const idx=arr.findIndex(function(x){ return x&&x.id===o.rowId; });
+    if(idx<0){ miss('missing',String(o.rowId)); return; }
+    if(o.op==='remove'){ arr.splice(idx,1); touched.push({opId:opId,op:'remove',list:o.list,rowId:o.rowId,path:'',fields:[]}); return; }
+    if(!plainObj(o.fields)){ refuse('an update has no fields'); return; }
+    const c=cleanFields(sp,o.fields); applyClean(arr[idx],c.clean);
+    c.refused.forEach(function(k){ refuse('"'+String(k).slice(0,60)+'" is not a field of '+sp.title,k); });
+    touched.push({opId:opId,op:'update',list:o.list,rowId:o.rowId,path:'',fields:Object.keys(c.clean)});
+  });
+  /* Revenue for Q7 (3.1 step 4, I-5): only actual figures for a new fiscal year reach it; a projection never does. */
+  const baseRev=record.baseline.revenue, status=revenueStatus(scenario,baseRev,state.revenue);
+  state.revenueStatus=status; state.revenueQ7=clone(status==='counts'?state.revenue:baseRev);
+  return {state:state,orphans:orphans,touched:touched,refused:refused,revenueStatus:status};
+}
+/* diffScenario(baselineItems, scenarioItems) -> ten rows (3.3). change: 'unchanged', 'yes->no', 'no->yes' or 'undetermined' (either side). */
+function diffScenario(bi,si){
+  return FORM_ITEMS.map(function(it){
+    const b=bi[it.key], s=si[it.key], ba=b.answer, sa=s.answer;
+    const change=(ba==='undetermined'||sa==='undetermined')?'undetermined':(ba===sa?'unchanged':(ba==='yes'?'yes->no':'no->yes'));
+    return {key:it.key,label:it.label,wording:it.wording,baseline:ba,scenario:sa,change:change,
+      reasonsBaseline:b.reasons.slice(),reasonsScenario:s.reasons.slice(),causesBaseline:b.causes.slice(),causesScenario:s.causes.slice()};
+  });
+}
+/* evaluateScenario(record, scenario) -> {applied, baseline, evaluation, diff, findings}. Evaluate runs on the applied state, with the
+   baseline's completeness confirmations (a scenario inherits them and cannot change them) and the scenario context for the findings. */
+function evaluateScenario(r,sc){
+  const ap=applyScenario(r,sc), baseEval=evaluateBaseline(r);
+  const ctx={record:r,scenario:sc,state:ap.state,baselineEval:baseEval,applied:ap,dismissed:(sc&&plainObj(sc.dismissed))?sc.dismissed:{}};
+  const ev=evaluate(ap.state,r.baseline.complete,ctx);
+  return {applied:ap,baseline:baseEval,evaluation:ev,diff:diffScenario(baseEval.items,ev.items),findings:ev.findings};
+}
+
+/* Scenario list and change APIs. Every one of these runs only on the user's own action; none of them proposes a change.
+   The scenario list is in creation order and is never sorted. A scenario that is not a draft is read-only. */
+function findScenario(r,id){ return (r&&Array.isArray(r.scenarios))?(r.scenarios.find(function(s){ return s&&s.id===id; })||null):null; }
+function blankScenario(name,description){
+  const t=nowIso();
+  return {id:uid('scn'),name:txt(name),description:description==null?'':String(description),created:t,updated:t,status:'draft',revision:0,ops:[],
+    sc:{answers:{},notes:{},confirmedRevision:null,confirmedAt:''},dismissed:{},adoption:null,audit:[{ts:t,action:'Created',detail:''}]};
+}
+function scnAudit(s,action,detail){ if(!Array.isArray(s.audit)) s.audit=[]; s.audit.push({ts:nowIso(),action:action,detail:detail||''}); s.updated=nowIso(); }
+function createScenario(r,name,description){
+  if(!r||!Array.isArray(r.scenarios)) return null;
+  const s=blankScenario(txt(name)||('Scenario '+(r.scenarios.length+1)),description); r.scenarios.push(s);
+  addAudit(r,'Scenario created',s.name); return s;
+}
+function renameScenario(r,id,name){ const s=findScenario(r,id); if(!s||s.status==='adopted'||!txt(name)) return false; s.name=txt(name); scnAudit(s,'Renamed',s.name); addAudit(r,'Scenario renamed',s.name); return true; }
+function setScenarioDescription(r,id,text){ const s=findScenario(r,id); if(!s||s.status==='adopted') return false; s.description=text==null?'':String(text); s.updated=nowIso(); r.updated=nowIso(); return true; }
+function setAsideScenario(r,id,on){
+  const s=findScenario(r,id); if(!s||s.status==='adopted') return false;
+  const to=on===true?'set aside':'draft'; if(s.status===to) return true;
+  s.status=to; scnAudit(s,on===true?'Set aside':'Restored to draft'); addAudit(r,on===true?'Scenario set aside':'Scenario restored to draft',s.name); return true;
+}
+function deleteScenario(r,id){
+  const s=findScenario(r,id); if(!s||s.status==='adopted') return false;
+  r.scenarios.splice(r.scenarios.indexOf(s),1); addAudit(r,'Scenario deleted',s.name); return true;
+}
+/* Any change to the ops raises the revision by one, so answers given for an earlier version can be seen to be stale (S7). */
+function bumpScenario(r,s,action,detail){ s.revision=(typeof s.revision==='number'?s.revision:0)+1; scnAudit(s,action,detail); r.updated=nowIso(); }
+function stateRowIds(r,s,list){ const rs=stateRows(applyScenario(r,s).state,list); return rs?rs.map(function(x){ return x.id; }):[]; }
+/* scenarioAddOp(record, scenarioId, spec) -> the new op, or null when refused.
+   spec: {op:'add', list, fields?, note?} | {op:'update', list, rowId, fields, note?} | {op:'remove', list, rowId, note?} | {op:'set', path, value, note?}
+   An update or remove must name a row that exists at that point; an update needs at least one field the list has. */
+function scenarioAddOp(r,scId,spec){
+  const s=findScenario(r,scId); if(!s||s.status!=='draft'||!plainObj(spec)||OP_TYPES.indexOf(spec.op)<0) return null;
+  const op={id:uid('op'),lever:'',op:spec.op,list:'',rowId:'',row:null,fields:null,path:'',value:'',note:txt(spec.note),created:nowIso()};
+  if(spec.op==='set'){
+    if(!isSetPath(spec.path)||!setValueOk(spec.path,spec.value)) return null;
+    op.path=spec.path; op.value=spec.value==null?'':String(spec.value); op.lever=SET_LEVER[spec.path];
+  } else {
+    const sp=listSpec(spec.list); if(!sp) return null; op.list=spec.list; op.lever=sp.lever;
+    if(spec.op==='add'){ const row=blankLeverRow(spec.list); if(spec.fields) applyClean(row,cleanFields(sp,spec.fields).clean); op.row=row; op.rowId=row.id; }
+    else {
+      if(typeof spec.rowId!=='string'||stateRowIds(r,s,spec.list).indexOf(spec.rowId)<0) return null;
+      op.rowId=spec.rowId;
+      if(spec.op==='update'){ const c=cleanFields(sp,spec.fields); if(!Object.keys(c.clean).length) return null; op.fields=c.clean; }
+    }
+  }
+  s.ops.push(op); bumpScenario(r,s,'Change added',op.op+(op.list?' '+op.list:'')+(op.path?' '+op.path:'')); return op;
+}
+/* scenarioUpdateOp(record, scenarioId, opId, patch) -> the op or null. patch: {note?, value? (set), fields? (update: merged; add: written to the new row)}. */
+function scenarioUpdateOp(r,scId,opId,patch){
+  const s=findScenario(r,scId); if(!s||s.status!=='draft'||!plainObj(patch)) return null;
+  const op=s.ops.find(function(x){ return x&&x.id===opId; }); if(!op) return null;
+  let changed=false;
+  if(hasOwn(patch,'note')){ op.note=txt(patch.note); changed=true; }
+  if(op.op==='set'&&hasOwn(patch,'value')){ if(!setValueOk(op.path,patch.value)) return null; op.value=patch.value==null?'':String(patch.value); changed=true; }
+  if(hasOwn(patch,'fields')&&(op.op==='update'||op.op==='add')){
+    const sp=listSpec(op.list), c=cleanFields(sp,patch.fields);
+    if(op.op==='add'&&plainObj(op.row)){ applyClean(op.row,c.clean); changed=changed||Object.keys(c.clean).length>0; }
+    else if(op.op==='update'&&Object.keys(c.clean).length){
+      if(!plainObj(op.fields)) op.fields={};
+      Object.keys(c.clean).forEach(function(k){ if(k==='roles'){ op.fields.roles=Object.assign(plainObj(op.fields.roles)?op.fields.roles:{},c.clean.roles); } else op.fields[k]=c.clean[k]; });
+      changed=true; }
+  }
+  if(!changed) return null;
+  bumpScenario(r,s,'Change edited',op.op+(op.list?' '+op.list:'')+(op.path?' '+op.path:'')); return op;
+}
+/* scenarioRemoveOp(record, scenarioId, opId, cascade) -> true when a change was taken out. With cascade, taking out an add also takes out
+   the later changes to the row it added. */
+function scenarioRemoveOp(r,scId,opId,cascade){
+  const s=findScenario(r,scId); if(!s||s.status!=='draft') return false;
+  const i=s.ops.findIndex(function(x){ return x&&x.id===opId; }); if(i<0) return false;
+  const op=s.ops[i]; s.ops.splice(i,1);
+  if(cascade&&op.op==='add') s.ops=s.ops.filter(function(x){ return !(x&&x.list===op.list&&x.rowId===op.rowId); });
+  bumpScenario(r,s,'Change taken out',op.op+(op.list?' '+op.list:'')+(op.path?' '+op.path:'')); return true;
+}
 
 /* ── running the checks ──────────────────────────────────────── */
 function validate(r,ctx){
@@ -972,6 +1185,7 @@ function reviewWarning(r,key,note){
   const f=validate(r).find(function(x){ return x.key===key; });
   if(!f||f.sev!=='warn') return false;
   if(BAD_KEYS[key]) return false;
+  if(!plainObj(r.dismissed)) r.dismissed={};
   r.dismissed[key]={note:txt(note),ts:nowIso()}; addAudit(r,'Warning reviewed',key+(txt(note)?' · '+txt(note):'')); return true;
 }
 function reopenWarning(r,key){
@@ -1009,7 +1223,7 @@ async function newRecord(){ const r=blankRecord(); await storePut(r); await open
 async function openRecord(id){
   await flushSave();
   const r=await storeGet(id); if(!r){ toast('That record no longer exists.'); return null; }
-  CUR=r; STEP='profile'; showView('entityView'); renderEntity(); return r;
+  CUR=r; STEP='profile'; VIEW='baseline'; SCN_ID=''; SCN_EDIT=Object.create(null); showView('entityView'); renderEntity(); return r;
 }
 async function deleteRecord(id){
   const r=await storeGet(id); if(!r) return false;
@@ -1057,8 +1271,18 @@ function setStep(id){
   if(id==='eval') renderEval();
   applyStep();
 }
+/* Two views of an entity: the baseline steps, and the scenarios. Only one shows at a time. */
+let VIEW='baseline', SCN_ID='', SCN_EDIT=Object.create(null);
+function setView(v){
+  if(v!=='baseline'&&v!=='scenarios') return;
+  VIEW=v; if(v==='scenarios') renderScenarios(); applyStep();
+}
 function applyStep(){
-  Array.prototype.forEach.call(document.querySelectorAll('[data-stepcard]'),function(c){ c.classList.toggle('hidden',c.dataset.stepcard!==STEP); });
+  const sc=VIEW==='scenarios';
+  ['stepBar','stepHint','findPanel'].forEach(function(id){ const e=document.getElementById(id); if(e) e.classList.toggle('hidden',sc); });
+  const sv=document.getElementById('scenView'); if(sv) sv.classList.toggle('hidden',!sc);
+  Array.prototype.forEach.call(document.querySelectorAll('#viewBar [data-view]'),function(b){ b.classList.toggle('on',b.dataset.view===VIEW); });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-stepcard]'),function(c){ c.classList.toggle('hidden',sc||c.dataset.stepcard!==STEP); });
   Array.prototype.forEach.call(document.querySelectorAll('#stepBar [data-step]'),function(b){ b.classList.toggle('on',b.dataset.step===STEP); b.setAttribute('aria-selected',b.dataset.step===STEP?'true':'false'); });
 }
 function renderSteps(){
@@ -1129,7 +1353,7 @@ function renderEntity(){
   if(!CUR) return;
   document.getElementById('entTitle').textContent=txt(CUR.entity.legalName)||'(unnamed entity)';
   document.getElementById('entForm').innerHTML='<h2>Entity profile</h2><div class="grid2">'+ENTITY_FIELDS.map(fieldHtml).join('')+'</div>';
-  renderSteps(); renderLevers(); if(STEP==='eval') renderEval(); applyStep();
+  renderSteps(); renderLevers(); if(STEP==='eval') renderEval(); if(VIEW==='scenarios') renderScenarios(); applyStep();
   refreshFindings();
 }
 /* Lever table edits: input and change events carry data-list, data-row and
@@ -1145,6 +1369,7 @@ function onRowInput(e){
 }
 function onEntityClick(e){
   const b=e.target.closest('button'); if(!b||!CUR) return;
+  if(b.dataset.view){ setView(b.dataset.view); return; }
   if(b.dataset.step){ setStep(b.dataset.step); return; }
   if(b.dataset.act==='addrow'&&listSpec(b.dataset.list)){
     const row=addLeverRow(CUR,b.dataset.list); touch(); renderLevers(); refreshFindings();
@@ -1162,6 +1387,209 @@ function onFieldInput(e){
   if(p==='entity.legalName') document.getElementById('entTitle').textContent=txt(CUR.entity.legalName)||'(unnamed entity)';
   if(p==='entity.clearance') ENTITY_FIELDS.forEach(function(g){ if(g.only){ const w=document.getElementById('w-'+fid(g.path)); if(w) w.classList.toggle('hidden',CUR.entity.clearance!==g.only); } });
   refreshFindings();
+}
+
+/* ── scenarios view (DESIGN.md section 12, items 4 and 5) ───────────
+   The scenario list is in creation order, never sorted. Every control here acts on the user's click or typing: the row buttons
+   (Change, Remove, Add), the value fields and the note boxes are the only ways a change comes into a scenario. Nothing proposes one. */
+const SCN_STATUS_LABEL={'draft':'Draft','set aside':'Set aside','adopted':'Adopted'};
+const CHG_LABEL={'yes->no':'Yes to No','no->yes':'No to Yes','undetermined':'Undetermined','unchanged':'No change'};
+function curScn(){ return (CUR&&SCN_ID)?findScenario(CUR,SCN_ID):null; }
+function scnChip(s){ return '<span class="chip'+(s.status==='draft'?' info':'')+'">'+esc(SCN_STATUS_LABEL[s.status]||s.status)+'</span>'; }
+function scnListHtml(){
+  const cards=CUR.scenarios.map(function(s){
+    const ev=evaluateScenario(CUR,s), ch=ev.diff.filter(function(x){ return x.change==='yes->no'||x.change==='no->yes'; });
+    const locked=s.status==='adopted';
+    return '<div class="dcard" data-scn="'+esc(s.id)+'"><h3>'+esc(txt(s.name)||'(unnamed scenario)')+'</h3>'
+      +'<div class="meta">'+scnChip(s)+'<span>'+esc(plural(s.ops.length,'change'))+'</span>'+(ch.length?'<span>Answers that differ: '+esc(ch.map(function(x){ return x.label; }).join(', '))+'</span>':'')+'</div>'
+      +(txt(s.description)?'<div class="small muted">'+esc(s.description)+'</div>':'')
+      +'<div class="acts"><button class="btn primary small" type="button" data-act="sopen">Open</button>'
+      +(locked?'':'<button class="btn small" type="button" data-act="srename">Rename</button>'
+        +'<button class="btn small" type="button" data-act="saside">'+(s.status==='set aside'?'Restore to draft':'Set aside')+'</button>'
+        +'<button class="btn small danger" type="button" data-act="sdel">Delete</button>')+'</div></div>';
+  }).join('');
+  return '<h2>Scenarios</h2><div class="hint">A scenario is a list of changes you propose to the baseline. The tool evaluates only the changes you enter. Scenarios are listed in the order they were created.</div>'
+    +'<div id="scnList">'+(cards||'<div class="empty">No scenarios yet.</div>')+'</div>'
+    +'<p><button class="btn primary" type="button" id="btnNewScn" data-act="snew">+ New scenario</button></p>';
+}
+function scnRowLabel(sp,row){ return txt(row&&row[sp.fields[0].k])||'(unnamed row)'; }
+function scnMark(s,list,rowId){
+  const ops=s.ops.filter(function(o){ return o&&o.list===list&&o.rowId===rowId; });
+  if(ops.some(function(o){ return o.op==='add'; })) return 'Added in this scenario';
+  if(ops.some(function(o){ return o.op==='remove'; })) return 'Removed in this scenario';
+  if(ops.some(function(o){ return o.op==='update'; })) return 'Changed in this scenario';
+  return '';
+}
+function scnFieldHtml(list,row,f){
+  const id='s-'+row.id+'-'+f.k, v=row[f.k], data=' data-slist="'+esc(list)+'" data-srow="'+esc(row.id)+'" data-sfield="'+esc(f.k)+'"';
+  if(f.t==='roles') return '<div class="field"><span class="flabel">'+esc(f.l)+'</span>'+ROLE_KEYS.map(function(x){
+    return '<label class="cbf"><input type="checkbox" id="'+esc('s-'+row.id+'-roles-'+x[0])+'"'+data+' data-srole="'+esc(x[0])+'"'+(hasRole(row,x[0])?' checked':'')+'> '+esc(x[1])+'</label>'; }).join('')+'</div>';
+  if(f.t==='cb') return '<label class="cbf"><input type="checkbox" id="'+esc(id)+'"'+data+(v===true?' checked':'')+'> '+esc(f.l)+'</label>';
+  const ctl=f.t==='select'
+    ?'<select id="'+esc(id)+'"'+data+'>'+f.o.map(function(op){ return '<option value="'+esc(op)+'"'+(String(v||'')===op?' selected':'')+'>'+esc(op||'Not set')+'</option>'; }).join('')+'</select>'
+    :'<input type="text" id="'+esc(id)+'"'+data+' value="'+esc(v)+'"'+(f.t==='num'?' inputmode="decimal"':'')+'>';
+  return '<div class="field"><label for="'+esc(id)+'">'+esc(f.l)+'</label>'+ctl+'</div>';
+}
+function scnRowHtml(s,list,row,gone,editable){
+  const sp=listSpec(list), mark=scnMark(s,list,row.id);
+  const rem=s.ops.find(function(o){ return o&&o.op==='remove'&&o.list===list&&o.rowId===row.id; });
+  return '<div class="srow'+(gone?' gone':'')+'" id="srow-'+esc(row.id)+'" data-srow="'+esc(row.id)+'" data-slist="'+esc(list)+'"><div class="sh"><span class="slab"><b>'+esc(scnRowLabel(sp,row))+'</b></span>'
+    +'<span class="chip chg" data-smark>'+esc(mark)+'</span>'
+    +(editable?(gone?'<button class="btn small" type="button" data-act="sundo" data-op="'+esc(rem?rem.id:'')+'">Undo removal</button>'
+      :'<button class="btn small" type="button" data-act="schange">'+(SCN_EDIT[row.id]?'Close':'Change')+'</button><button class="btn small danger" type="button" data-act="srem">Remove</button>'):'')+'</div>'
+    +((!gone&&editable&&SCN_EDIT[row.id])?'<div class="sfields">'+sp.fields.map(function(f){ return scnFieldHtml(list,row,f); }).join('')+'</div>':'')+'</div>';
+}
+function scnListBlock(s,ap,list,editable){
+  const sp=listSpec(list), cur=stateRows(ap.state,list)||[], ids=Object.create(null); cur.forEach(function(x){ ids[x.id]=1; });
+  const gone=leverRows(CUR,list).filter(function(x){ return !ids[x.id]&&s.ops.some(function(o){ return o&&o.op==='remove'&&o.list===list&&o.rowId===x.id; }); });
+  return '<div class="sect" id="slist-'+esc(list)+'"><div class="flabel">'+esc(sp.title)+'</div>'
+    +cur.map(function(x){ return scnRowHtml(s,list,x,false,editable); }).join('')+gone.map(function(x){ return scnRowHtml(s,list,x,true,editable); }).join('')
+    +((cur.length||gone.length)?'':'<div class="small muted">None recorded.</div>')
+    +(editable?'<button class="btn small" type="button" data-act="sadd" data-list="'+esc(list)+'">+ '+esc(sp.add)+'</button>':'')+'</div>';
+}
+function scnSetHtml(s,ap,editable){
+  const bs=baselineState(CUR);
+  return '<div class="sect" id="scnSets"><h3>Values</h3><div class="hint">Each value shows the baseline figure. Change a value to put it in the scenario. Basis Projected: the revenue figures are shown and Question 7 keeps the baseline figures. Basis Actual with a different fiscal year: Question 7 uses the scenario figures.</div><div class="grid2">'
+    +SET_PATHS.map(function(p){
+      const id='sv-'+p.replace(/\./g,'-'), v=getPath(ap.state,p), b=getPath(bs,p);
+      const ctl=p==='revenue.basis'
+        ?'<select id="'+id+'" data-spath="'+esc(p)+'"'+(editable?'':' disabled')+'>'+REVENUE_BASIS.map(function(o){ return '<option value="'+esc(o)+'"'+(String(v||'')===o?' selected':'')+'>'+esc(o||'Not set')+'</option>'; }).join('')+'</select>'
+        :'<input type="text" id="'+id+'" data-spath="'+esc(p)+'" value="'+esc(v)+'"'+(editable?'':' disabled')+'>';
+      return '<div class="field"><label for="'+id+'">'+esc(SET_LABELS[p])+'</label><div class="hint">Baseline: '+esc(txt(b)||'not set')+'</div>'+ctl+'</div>'; }).join('')+'</div></div>';
+}
+function opRow(s,o){
+  if(o.op==='add'&&plainObj(o.row)) return o.row;
+  const add=s.ops.find(function(x){ return x&&x.op==='add'&&x.list===o.list&&x.rowId===o.rowId&&plainObj(x.row); });
+  if(add) return add.row;
+  return listSpec(o.list)?leverRows(CUR,o.list).find(function(x){ return x.id===o.rowId; }):null;
+}
+function describeOp(s,o){
+  const sp=listSpec(o.list);
+  if(o.op==='set') return isSetPath(o.path)?'Set "'+SET_LABELS[o.path]+'" to "'+txt(o.value)+'"':'A change that cannot be read';
+  if(!sp) return 'A change that cannot be read';
+  const row=opRow(s,o), lab=row?scnRowLabel(sp,row):'(row no longer in the baseline)';
+  if(o.op==='add') return 'Add to '+sp.title+': '+lab;
+  if(o.op==='remove') return 'Remove from '+sp.title+': '+lab;
+  const names=Object.keys(plainObj(o.fields)?o.fields:{}).map(function(k){ const f=sp.fields.find(function(x){ return x.k===k; }); return f?f.l:k; });
+  return 'Change '+lab+' in '+sp.title+(names.length?': '+names.join('; '):'');
+}
+function scnOpsHtml(s,editable){
+  return '<h3>Changes in this scenario</h3>'+(s.ops.length?s.ops.map(function(o,i){
+    return '<div class="sop" data-sop="'+esc(o.id)+'"><div class="sh"><b>'+(i+1)+'.</b> <span>'+esc(describeOp(s,o))+'</span></div>'
+      +'<div class="field"><label for="snote-'+esc(o.id)+'">What changes in the real world (optional)</label><textarea id="snote-'+esc(o.id)+'" data-snote="'+esc(o.id)+'"'+(editable?'':' disabled')+'>'+esc(o.note)+'</textarea></div>'
+      +(editable?'<button class="btn small danger" type="button" data-act="sundo" data-op="'+esc(o.id)+'">Take out this change</button>':'')+'</div>'; }).join(''):'<div class="small muted">No changes yet. An empty scenario is evaluated as the baseline.</div>');
+}
+function scnDiffHtml(ev){
+  const ch=ev.diff.filter(function(x){ return x.change==='yes->no'||x.change==='no->yes'; }), und=ev.diff.filter(function(x){ return x.change==='undetermined'; });
+  const sum=(ch.length?plural(ch.length,'answer')+' differ from the baseline: '+ch.map(function(x){ return x.label+' ('+CHG_LABEL[x.change]+')'; }).join(', ')+'.':'No Yes or No answer differs from the baseline.')
+    +(und.length?' '+plural(und.length,'item')+' undetermined on one side or both.':'');
+  const block=function(title,reasons,causes){ return (reasons.length||causes.length)?'<div class="small"><b>'+esc(title)+'</b></div>'
+    +reasons.map(function(x){ return '<div class="small"><b>'+esc(x.rule)+'</b> '+esc(x.msg)+'</div>'; }).join('')+causes.map(function(x){ return '<div class="small muted">'+esc(x.msg)+'</div>'; }).join(''):''; };
+  return '<h3>The ten items: baseline and scenario</h3><p class="small" id="diffSummary">'+esc(sum)+'</p>'
+    +'<table class="eval" id="diffTable"><thead><tr><th>Item</th><th>Form wording</th><th>Baseline</th><th>Scenario</th><th>Change</th><th>Reasons</th></tr></thead><tbody>'
+    +ev.diff.map(function(d){
+      const bl=ANSWER_LABEL[d.baseline], sl=ANSWER_LABEL[d.scenario];
+      return '<tr data-item="'+esc(d.key)+'"><td>'+esc(d.label)+'</td><td>'+esc(d.wording)+'</td>'
+        +'<td class="base" data-answer="'+esc(d.baseline)+'"><span class="chip '+bl[1]+'">'+esc(bl[0])+'</span></td>'
+        +'<td class="scn" data-answer="'+esc(d.scenario)+'"><span class="chip '+sl[1]+'">'+esc(sl[0])+'</span></td>'
+        +'<td class="chg" data-change="'+esc(d.change)+'">'+esc(CHG_LABEL[d.change])+'</td>'
+        +'<td>'+block('Baseline',d.reasonsBaseline,d.causesBaseline)+block('Scenario',d.reasonsScenario,d.causesScenario)+'</td></tr>'; }).join('')+'</tbody></table>';
+}
+function scnFindHtml(ev){
+  const f=ev.findings.filter(function(x){ return !x.reviewed; }), t=tally(ev.findings);
+  return '<h3>Cross-checks for this scenario</h3><div class="counts">'+countChips(t)+(t.info?'<span class="chip info">'+esc(plural(t.info,'note'))+'</span>':'')+'</div>'
+    +f.map(function(x){ return '<div class="find '+esc(x.sev)+'" data-rule="'+esc(x.rule)+'"><div class="fh">'+esc(x.title)+'</div><div>'+esc(x.msg)+'</div><div class="fr">'+esc(x.rule)+' · '+esc(x.ref)+'</div></div>'; }).join('');
+}
+function scnEditorHtml(s){
+  const ap=applyScenario(CUR,s), editable=s.status==='draft';
+  return '<div class="entbar"><button class="btn" type="button" id="scnBack" data-act="sback">All scenarios</button><h2 id="scnTitle" style="margin:0">'+esc(txt(s.name)||'(unnamed scenario)')+'</h2>'+scnChip(s)+'</div>'
+    +(editable?'':'<div class="hint">This scenario is '+esc(SCN_STATUS_LABEL[s.status]||s.status).toLowerCase()+' and cannot be edited.'+(s.status==='set aside'?' Restore it to a draft from the scenario list to edit it.':'')+'</div>')
+    +'<div class="grid2"><div class="field"><label for="scnName">Name</label><input type="text" id="scnName" data-sname="1" value="'+esc(s.name)+'"'+(editable?'':' disabled')+'></div>'
+    +'<div class="field"><label for="scnDesc">Description</label><textarea id="scnDesc" data-sdesc="1"'+(editable?'':' disabled')+'>'+esc(s.description)+'</textarea></div></div>'
+    +'<div id="scnStatements"></div>'
+    +'<div class="hint">The baseline rows are listed with Change and Remove; Add puts a new row into the scenario. The baseline itself is not changed.</div>'
+    +Object.keys(LEVERS).map(function(l){ const lv=LEVERS[l]; return '<div class="sect" data-slever="'+esc(l)+'"><h3>'+esc(lv.title)+'</h3>'+lv.lists.map(function(list){ return scnListBlock(s,ap,list,editable); }).join('')+'</div>'; }).join('')
+    +scnSetHtml(s,ap,editable)
+    +'<div id="scnOps">'+scnOpsHtml(s,editable)+'</div><div id="scnDiffBox"></div><div id="scnFindBox"></div>';
+}
+function refreshScnResults(){
+  const s=curScn(); if(!s) return; const d=document.getElementById('scnDiffBox'), f=document.getElementById('scnFindBox'); if(!d||!f) return;
+  const ev=evaluateScenario(CUR,s); d.innerHTML=scnDiffHtml(ev); f.innerHTML=scnFindHtml(ev);
+}
+function refreshScnOps(){ const s=curScn(), o=document.getElementById('scnOps'); if(s&&o) o.innerHTML=scnOpsHtml(s,s.status==='draft'); }
+function updateScnMarks(){
+  const s=curScn(); if(!s) return;
+  Array.prototype.forEach.call(document.querySelectorAll('#scenView .srow'),function(r){ const m=r.querySelector('[data-smark]'); if(m&&listSpec(r.dataset.slist)) m.textContent=scnMark(s,r.dataset.slist,r.dataset.srow); });
+}
+function renderScenarios(){
+  const box=document.getElementById('scenView'); if(!box) return;
+  if(!CUR){ box.innerHTML=''; return; }
+  const s=curScn();
+  if(!s){ SCN_ID=''; box.innerHTML=scnListHtml(); return; }
+  box.innerHTML=scnEditorHtml(s);
+  document.getElementById('scnStatements').appendChild(statementsEl(true));
+  refreshScnResults();
+}
+/* The value a row's field holds in the scenario now; an edit that leaves it unchanged makes no change. */
+function scnCurrentValue(s,list,rowId,field,role){
+  const row=(stateRows(applyScenario(CUR,s).state,list)||[]).find(function(x){ return x.id===rowId; }); if(!row) return undefined;
+  return role?hasRole(row,role):row[field];
+}
+function scnEditField(s,el){
+  const d=el.dataset, sp=listSpec(d.slist); if(!sp) return false;
+  const f=sp.fields.find(function(x){ return x.k===d.sfield; }); if(!f) return false;
+  let val, fields={};
+  if(f.t==='roles'){ if(!d.srole||BAD_KEYS[d.srole]) return false; val=el.checked; fields.roles={}; fields.roles[d.srole]=val; }
+  else { val=el.type==='checkbox'?el.checked:el.value; fields[d.sfield]=val; }
+  const cur=scnCurrentValue(s,d.slist,d.srow,d.sfield,f.t==='roles'?d.srole:''); if(cur===undefined) return false;
+  if(cur===(f.t==='cb'||f.t==='roles'?val===true:String(val))) return false;
+  const added=s.ops.find(function(o){ return o&&o.op==='add'&&o.list===d.slist&&o.rowId===d.srow; });
+  if(added) return !!scenarioUpdateOp(CUR,s.id,added.id,{fields:fields});
+  const upd=s.ops.slice().reverse().find(function(o){ return o&&o.op==='update'&&o.list===d.slist&&o.rowId===d.srow; });
+  return upd?!!scenarioUpdateOp(CUR,s.id,upd.id,{fields:fields}):!!scenarioAddOp(CUR,s.id,{op:'update',list:d.slist,rowId:d.srow,fields:fields});
+}
+function scnEditSet(s,el){
+  const p=el.dataset.spath; if(!isSetPath(p)) return false;
+  const cur=getPath(applyScenario(CUR,s).state,p); if(String(cur==null?'':cur)===el.value) return false;
+  const op=s.ops.slice().reverse().find(function(o){ return o&&o.op==='set'&&o.path===p; });
+  return op?!!scenarioUpdateOp(CUR,s.id,op.id,{value:el.value}):!!scenarioAddOp(CUR,s.id,{op:'set',path:p,value:el.value});
+}
+function onScnInput(e){
+  const el=e.target, d=el&&el.dataset; if(!d||!CUR) return;
+  const s=curScn(); if(!s||s.status!=='draft') return;
+  if(d.snote){ const no=s.ops.find(function(o){ return o&&o.id===d.snote; }); if(no&&no.note!==txt(el.value)&&scenarioUpdateOp(CUR,s.id,d.snote,{note:el.value})) touch(); return; }
+  if(d.sdesc){ if(s.description!==el.value&&setScenarioDescription(CUR,s.id,el.value)) touch(); return; }
+  if(d.sname){ if(e.type==='change'&&txt(el.value)&&renameScenario(CUR,s.id,el.value)){ touch(); document.getElementById('scnTitle').textContent=txt(s.name); } return; }
+  let changed=false;
+  if(d.spath) changed=scnEditSet(s,el); else if(d.slist&&d.srow&&d.sfield) changed=scnEditField(s,el);
+  if(changed){ touch(); refreshScnOps(); refreshScnResults(); updateScnMarks(); }
+}
+async function onScnClick(e){
+  const b=e.target.closest('button'); if(!b||!CUR||!b.dataset.act) return;
+  const act=b.dataset.act, card=b.closest('[data-scn]'), id=card?card.dataset.scn:SCN_ID, s=findScenario(CUR,id);
+  if(act==='snew'){
+    const name=await window.uiPrompt('Name this scenario.',{ok:'Create',required:true}); if(name==null) return;
+    const n=createScenario(CUR,name); if(!n) return; SCN_ID=n.id; SCN_EDIT=Object.create(null); touch(); renderScenarios(); return; }
+  if(act==='sback'){ SCN_ID=''; renderScenarios(); return; }
+  if(!s) return;
+  if(act==='sopen'){ SCN_ID=s.id; SCN_EDIT=Object.create(null); renderScenarios(); return; }
+  if(act==='srename'){ const name=await window.uiPrompt('New name for this scenario.',{ok:'Rename',required:true,value:s.name}); if(name!=null&&renameScenario(CUR,s.id,name)){ touch(); renderScenarios(); } return; }
+  if(act==='saside'){ if(setAsideScenario(CUR,s.id,s.status!=='set aside')){ touch(); renderScenarios(); } return; }
+  if(act==='sdel'){
+    const ok=await window.uiConfirm('Delete the scenario “'+(txt(s.name)||'unnamed scenario')+'”?\n\nIts changes are removed from this record. The baseline is not affected.',{ok:'Delete',cancel:'Keep it'});
+    if(ok&&deleteScenario(CUR,s.id)){ if(SCN_ID===s.id) SCN_ID=''; touch(); renderScenarios(); } return; }
+  if(s.status!=='draft') return;
+  const rowEl=b.closest('.srow'), list=rowEl?rowEl.dataset.slist:b.dataset.list, rowId=rowEl?rowEl.dataset.srow:'';
+  if(act==='sadd'){
+    if(!listSpec(list)) return; const op=scenarioAddOp(CUR,s.id,{op:'add',list:list}); if(!op) return;
+    SCN_EDIT[op.rowId]=true; touch(); renderScenarios(); const f=document.getElementById('s-'+op.rowId+'-'+listSpec(list).fields[0].k); if(f) f.focus(); return; }
+  if(act==='schange'){ if(rowId){ SCN_EDIT[rowId]=!SCN_EDIT[rowId]; renderScenarios(); } return; }
+  if(act==='srem'){
+    if(!listSpec(list)||!rowId) return;
+    const added=s.ops.find(function(o){ return o&&o.op==='add'&&o.list===list&&o.rowId===rowId; });
+    const done=added?scenarioRemoveOp(CUR,s.id,added.id,true):!!scenarioAddOp(CUR,s.id,{op:'remove',list:list,rowId:rowId});
+    if(done){ delete SCN_EDIT[rowId]; touch(); renderScenarios(); } return; }
+  if(act==='sundo'){ if(scenarioRemoveOp(CUR,s.id,b.dataset.op,true)){ touch(); renderScenarios(); } }
 }
 
 /* ── findings panel ──────────────────────────────────────────── */
@@ -1222,6 +1650,8 @@ function bindGlobal(){
   ev.addEventListener('change',onRowInput);
   ev.addEventListener('click',onEntityClick);
   document.getElementById('findPanel').addEventListener('click',onFindingClick);
+  const sv=document.getElementById('scenView');
+  sv.addEventListener('input',onScnInput); sv.addEventListener('change',onScnInput); sv.addEventListener('click',onScnClick);
   document.getElementById('settingsView').addEventListener('click',function(e){ const b=e.target.closest('[data-set]'); if(b){ const p=b.dataset.set.split(':'); settingsSet(p[0],p[1]); showSettings(); return; } if(e.target.id==='setBack') showDashboard(); });
   document.addEventListener('visibilitychange',function(){ if(document.visibilityState==='hidden') flushSave(); });
   window.addEventListener('beforeunload',function(){ if(SAVE_T){ clearTimeout(SAVE_T); SAVE_T=null; saveNow(); } });

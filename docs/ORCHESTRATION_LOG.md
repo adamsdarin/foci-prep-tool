@@ -31,3 +31,6 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-12 | S5 fix: Q7-02 narrowed to its rules.md trigger; missing basis and same-year conflicting actuals make Q7 Undetermined; lenderForeignControlledUS counts as foreign-controlled | implementer | sonnet | done (same agent, resumed) | none |
 | 2026-12-12 | S5 tests: T3 for Q5/Q6/Q7/Q9/ORG/LEV, Q7 boundaries, interpretations, prototype keys, L6-L9 UI; complete clean fixture (755 pass). Found: setComplete throws without an audit array (fix in S6) | test-writer | sonnet | done | none |
 | 2026-12-12 | S5 verify and commit | mechanic | haiku | done | none |
+| 2026-12-12 | S6 scenario engine (apply, diff, evaluate), scenario editor, ADP-03, Q4-02/Q7-02/ORG-01 wired to real scenarios, setComplete audit fix | implementer | sonnet | done, about 199k tokens | none |
+| 2026-12-13 | S6 tests: T5 engine, scenario integration and lifecycle UI, T10 basics (838 pass). Run interrupted by a session restart and resumed. Note: it deleted its own temp copy through Python after a delete-confirmation hook; packets now say stop on any hook | test-writer | sonnet | done | none |
+| 2026-12-13 | S6 verify and commit | mechanic | haiku | done | none |
