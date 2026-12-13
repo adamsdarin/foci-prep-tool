@@ -3,10 +3,15 @@
 
     src/foci_app.html        the application (readable source)
 
-The release is FOCI_Prep_Tool_v<version>.HTM. There is nothing to embed, so
-the build is a checked copy: it verifies the source, then writes the same
-bytes. The output is byte-for-byte reproducible, and --check rebuilds in
-memory and compares, so the committed HTM cannot drift from its source.
+The release is FOCI_Prep_Tool_v<version>.HTM. There is nothing to embed
+except one thing: the SHA-256 hash of the single inline script block, which
+the build computes and writes into the Content-Security-Policy meta in place
+of the @@SCRIPT_HASH@@ marker (script-src allows that one block by hash, so no
+injected inline script or event handler can run). The build otherwise
+verifies the source and writes the same bytes. The output is byte-for-byte
+reproducible, and --check rebuilds in memory and compares, so the committed
+HTM cannot drift from its source, and re-derives the hash from the script in
+the committed HTM and fails if the CSP does not carry it.
 
 Adapted from the SF 328 tool's build_release.py (sf328-ref v1.0.0, 019e17d,
 MIT, same author).
@@ -16,6 +21,7 @@ Usage:
     python build_release.py --check    rebuild in memory and fail if the
                                        committed HTM differs
 """
+import base64
 import hashlib
 import os
 import re
@@ -25,10 +31,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 APP = os.path.join(HERE, "src", "foci_app.html")
 
 # The pinned Content-Security-Policy: the single source of truth (DESIGN.md
-# section 11). The CSP meta in the source must carry exactly this string.
-# Changing it is meant to be a deliberate, reviewed edit to this file.
+# section 11). The CSP meta in the source must carry exactly this template, and
+# the release carries it with the marker replaced by the base64 SHA-256 of the
+# one script block. Changing it is meant to be a deliberate, reviewed edit.
+HASH_MARKER = "@@SCRIPT_HASH@@"
 PINNED_CSP = (
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "default-src 'none'; script-src 'sha256-@@SCRIPT_HASH@@'; style-src 'unsafe-inline'; "
     "img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; "
     "base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'"
 )
@@ -61,13 +69,45 @@ def version_of(app):
     return ver
 
 
+CSP_META = r'<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"\s*>'
+SCRIPT_BLOCK = re.compile(r"<script\b[^>]*>(.*?)</script>", re.S | re.I)
+
+
+def script_hash(app):
+    """Base64 SHA-256 of the text of the single inline script block, which is
+    what a CSP hash source names (the bytes between the tags, as UTF-8)."""
+    blocks = SCRIPT_BLOCK.findall(app)
+    if len(blocks) != 1:
+        fail("expected exactly one script block, found %d" % len(blocks))
+    return base64.b64encode(hashlib.sha256(blocks[0].encode("utf-8")).digest()).decode("ascii")
+
+
 def check_csp(app):
-    metas = re.findall(
-        r'<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"\s*>', app)
+    metas = re.findall(CSP_META, app)
     if len(metas) != 1:
         fail("expected exactly one CSP meta tag, found %d" % len(metas))
     if metas[0] != PINNED_CSP:
         fail("CSP meta differs from PINNED_CSP in build_release.py")
+
+
+def with_hash(app):
+    """The source with the marker replaced by the script's own hash."""
+    if app.count(HASH_MARKER) != 1:
+        fail("the source must hold the %s marker exactly once" % HASH_MARKER)
+    return app.replace(HASH_MARKER, script_hash(app))
+
+
+def check_release_csp(release):
+    """The committed release's CSP must be the pinned template with the hash of
+    the release's own script block, and nothing else."""
+    metas = re.findall(CSP_META, release)
+    if len(metas) != 1:
+        fail("the release must hold exactly one CSP meta tag, found %d" % len(metas))
+    want = PINNED_CSP.replace(HASH_MARKER, script_hash(release))
+    if metas[0] != want:
+        fail("the release CSP does not carry the SHA-256 of its script block")
+    if "unsafe-inline" in metas[0].split("script-src", 1)[1].split(";", 1)[0]:
+        fail("script-src must not allow 'unsafe-inline'")
 
 
 def check_content(app):
@@ -90,7 +130,9 @@ def build():
     ver = version_of(app)
     check_csp(app)
     check_content(app)
-    return ver, app.encode("utf-8")
+    release = with_hash(app)
+    check_release_csp(release)
+    return ver, release.encode("utf-8")
 
 
 def main(argv):
@@ -100,6 +142,7 @@ def main(argv):
         if not os.path.exists(dst):
             fail("%s does not exist; run build_release.py" % os.path.basename(dst))
         have = read_bytes(dst)
+        check_release_csp(have.decode("utf-8"))
         if have != data:
             fail("%s (%s) differs from a fresh build (%s); rebuild and commit"
                  % (os.path.basename(dst), sha256(have), sha256(data)))

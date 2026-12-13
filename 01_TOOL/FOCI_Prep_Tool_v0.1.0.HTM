@@ -4,12 +4,18 @@
 <meta charset="UTF-8">
 <!-- Content security policy. The source of truth for this string is
      PINNED_CSP in build_release.py; the build refuses any other value.
-     connect-src 'none' makes the browser itself block every network
-     request; form-action, object-src, frame-src, worker-src and base-uri
-     are 'none' too. script-src and style-src allow 'unsafe-inline' because
-     the whole application is inline in this one file. Dynamic code is not
-     allowed and the tool has none. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'">
+     connect-src 'none' makes the browser block every fetch, script, image
+     and other resource request the page makes; form-action, object-src,
+     frame-src, worker-src and base-uri are 'none' too. A CSP does not
+     govern top-level navigation, so script that ran in the page could still
+     navigate away: script-src therefore allows only the one inline script
+     block, by its SHA-256 hash, and no inline event handler or injected
+     script can run. The build computes the hash from the script below and
+     writes it over the marker, so this source file is not meant to be
+     opened directly. style-src allows 'unsafe-inline' because the page
+     uses style attributes. Dynamic code is not allowed and the tool has
+     none. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CJLmYiPmfoG1pVRmVIhgeKPCa1D50N21JzrX0v1vCFo='; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FOCI Prep Tool v0.1.0</title>
 <style>
@@ -79,6 +85,8 @@ table.sum th,table.sum td{border-bottom:1px solid var(--line);padding:5px 6px;te
 .field.check>label{font-weight:400;color:var(--ink);font-size:13.5px}
 .statements{border:1px solid var(--line);border-left:3px solid var(--info);background:var(--info-bg);border-radius:0 6px 6px 0;padding:8px 12px;margin-bottom:12px;font-size:13px}
 .statements p{margin:4px 0}
+.statements.compact{font-size:12px;padding:4px 8px;margin-bottom:0}
+.statements.compact p{margin:2px 0}
 /* steps, lever tables, evaluation */
 .stepbar{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
 .stepbar .btn.on{background:var(--blue);border-color:var(--blue);color:#fff}
@@ -274,6 +282,8 @@ function normalizeRecord(r){
     if(!Array.isArray(v)){ v=[]; setPath(out,p,v); }
     for(let i=0;i<v.length;i++){ v[i]=(v[i]&&typeof v[i]==='object')?v[i]:{}; if(!txt(v[i].id)) v[i].id=uid('row'); }
   });
+  /* A row stored before a field was added gains it blank (build review m-5, OD-13), here and in a restored backup. */
+  rows(out,'baseline.people').forEach(function(p){ fillRowDefaults('people',p); });
   if(!Array.isArray(out.scenarios)) out.scenarios=[];
   out.scenarios=out.scenarios.filter(function(s){ return s&&typeof s==='object'&&!Array.isArray(s); }).map(normalizeScenario);
   ['dismissed'].forEach(function(k){ if(!out[k]||typeof out[k]!=='object'||Array.isArray(out[k])) out[k]={}; });
@@ -299,6 +309,11 @@ function normalizeScenario(s){
   o.sc=Object.assign({},sc,{answers:plainObj(sc.answers)?sc.answers:{},notes:plainObj(sc.notes)?sc.notes:{},confirmedRevision:(typeof sc.confirmedRevision==='number')?sc.confirmedRevision:null,confirmedAt:sc.confirmedAt==null?'':String(sc.confirmedAt),confirmedKey:typeof sc.confirmedKey==='string'?sc.confirmedKey:''});
   o.dismissed=plainObj(s.dismissed)?s.dismissed:{};
   o.adoption=plainObj(s.adoption)?s.adoption:null;
+  /* A frozen snapshot is rebuilt from its schema on every read and on a backup restore; one that fails is dropped with its reason (frozenOf then says there is none). */
+  if(o.adoption&&hasOwn(o.adoption,'snapshot')&&o.adoption.snapshot!=null){
+    const nz=normalizeSnapshot(o.adoption.snapshot); o.adoption=Object.assign({},o.adoption);
+    if(nz.ok){ o.adoption.snapshot=nz.snapshot; delete o.adoption.snapshotRefused; } else { o.adoption.snapshot=null; o.adoption.snapshotRefused=nz.reason; }
+  }
   o.audit=Array.isArray(s.audit)?s.audit.filter(plainObj):[];
   return o;
 }
@@ -451,10 +466,26 @@ async function readBackup(text){
 }
 async function backupAll(){ await flushSave(); const all=await storeAll(); const text=await makeBackup(all);
   downloadBytes(new TextEncoder().encode(text),'FOCI_Prep_Tool_backup_'+todayIso().replace(/-/g,'')+'.json','application/json'); toast('Backed up '+plural(all.length,'record')+'.'); return text; }
+/* snapshotProblems(records) -> a message for each adopted scenario whose frozen snapshot fails normalizeSnapshot, naming the record, the scenario and the reason. */
+function snapshotProblems(records){
+  const out=[];
+  asList(records).forEach(function(r,i){
+    if(!plainObj(r)) return;
+    asList(r.scenarios).forEach(function(sc){
+      if(!plainObj(sc)||!plainObj(sc.adoption)||sc.adoption.snapshot==null) return;
+      const nz=normalizeSnapshot(sc.adoption.snapshot);
+      if(!nz.ok) out.push('the frozen snapshot in record '+(i+1)+(plainObj(r.entity)&&txt(r.entity.legalName)?' (“'+txt(r.entity.legalName)+'”)':'')+', scenario “'+(txt(sc.name)||'unnamed scenario')+'”, was refused: '+nz.reason+'.');
+    });
+  });
+  return out;
+}
 /* importBackupText(text) -> {add, replace, skip}, {refused: message} or {cancelled:true}. Every record goes through normalizeRecord (which strips prototype keys);
    a record whose id is itself a prototype key is given a new id. A record is added when new, replaces yours only when its `updated` is later, and is otherwise left alone. */
 async function importBackupText(text){
   let p; try{ p=await readBackup(text); }catch(e){ await window.uiConfirm(e.message,{ok:'OK',cancel:'Close'}); return {refused:e.message}; }
+  /* Every frozen snapshot in the file is checked as it is read; one that fails refuses the whole file, naming it, before anything is shown or stored (review B-1). */
+  const probs=snapshotProblems(p.records);
+  if(probs.length){ const m='The backup was not imported: '+probs[0]+(probs.length>1?' ('+plural(probs.length-1,'more problem')+' follow.)':''); await window.uiConfirm(m,{ok:'OK',cancel:'Close'}); return {refused:m}; }
   const mine=await storeAll(); const byId=Object.create(null); mine.forEach(function(r){ byId[r.id]=r; });
   const plan=p.records.map(normalizeRecord).map(function(r){ if(BAD_KEYS[r.id]) r.id=uid('foci'); const have=byId[r.id];
     return {r:r,act:!have?'add':(String(r.updated)>String(have.updated)?'replace':'skip')}; });
@@ -541,15 +572,23 @@ rule('DATA-01','error',A_DATA,'Percentages are numbers from 0 to 100','A value t
     else if(n<0||n>100) out.push({msg:'The overall foreign revenue share is '+txt(rv.totalForeignPct)+', outside 0 to 100.',key:'revenue.totalForeignPct'}); }
   return out; });
 
-rule('DATA-02','error',A_DATA,'Dates are real; the adoption date is not in the future','An adoption attests that the changes have already taken effect.','Tool data check; Product safeguard (adoption)',function(r){
+/* The baseline date an adoption is held against (DATA-02, build review m-3): the frozen snapshot's own date once adopted, otherwise the live baseline's. Only a real date counts. */
+function adoptionAsOf(r,s){
+  const sn=plainObj(s&&s.adoption)?s.adoption.snapshot:null;
+  const v=(plainObj(sn)&&plainObj(sn.state))?txt(sn.state.asOf):txt(r&&r.baseline&&r.baseline.asOf);
+  return validIso(v)?v:'';
+}
+rule('DATA-02','error',A_DATA,'Dates are real; the adoption date is not in the future or before the baseline date','An adoption attests that the changes have already taken effect. The baseline records the structure as of its own date, so a change that took effect before that date would already be in it; the next baseline starts at the adoption date.','Tool data check; Product safeguard (adoption)',function(r){
   const out=[];
   [['entity.lastSf328Date','The date of the last SF 328'],['baseline.asOf','The baseline "as of" date']].forEach(function(d){
-    const v=getPath(r,d[0]); if(txt(v)&&!validIso(txt(v))) out.push({msg:d[1]+' "'+txt(v)+'" is not a real date (year-month-day).',go:d[0]==='entity.lastSf328Date'?fid(d[0]):'',key:d[0]}); });
+    const v=getPath(r,d[0]); if(txt(v)&&!validIso(txt(v))) out.push({msg:d[1]+' "'+txt(v)+'" is not a real date (year-month-day).',go:fid(d[0]),key:d[0]}); });
   const today=todayIso();
   (r.scenarios||[]).forEach(function(s){ const d=s&&s.adoption&&s.adoption.date; if(!txt(d)) return;
     const nm=txt(s.name)||'(unnamed scenario)';
     if(!validIso(txt(d))) out.push({msg:'Scenario "'+nm+'": the adoption date "'+txt(d)+'" is not a real date.',key:'adoption:'+s.id});
-    else if(txt(d)>today) out.push({msg:'Scenario "'+nm+'": the adoption date '+txt(d)+' is after today ('+today+'). An adoption attests that the changes have already taken effect.',key:'adoption:'+s.id}); });
+    else if(txt(d)>today) out.push({msg:'Scenario "'+nm+'": the adoption date '+txt(d)+' is after today ('+today+'). An adoption attests that the changes have already taken effect.',key:'adoption:'+s.id});
+    else { const asOf=adoptionAsOf(r,s);
+      if(asOf&&txt(d)<asOf) out.push({msg:'Scenario "'+nm+'": the adoption date '+txt(d)+' is earlier than the baseline date '+asOf+'. The baseline records the structure as of its own date, so a change that took effect before it is already in the baseline.',key:'adoption:'+s.id}); } });
   return out; });
 
 /* A parent counts as foreign for DATA-03 when it is foreign-controlled or its
@@ -557,17 +596,25 @@ rule('DATA-02','error',A_DATA,'Dates are real; the adoption date is not in the f
 /* A debt to a U.S. lender owned or controlled by a foreign person is the same fact as foreignControlled (DESIGN.md 2.4). */
 function isFC(x){ return !!x&&(x.foreignControlled===true||x.lenderForeignControlledUS===true); }
 function foreignParent(x){ return isFC(x)||(txt(x.country)!==''&&!isUS(x.country)); }
-/* DATA-03: a foreign parent with the same normalized name as an owner row is one holder, so it is not added twice; a parent with a blank country is ignored here (DATA-05 covers it). */
-rule('DATA-03','error',A_DATA,'Foreign equity and foreign voting totals are 100% or less','A total over 100% means a figure was mistyped or counted twice.','Tool data check',function(r){
+/* DATA-03 adds direct holdings only (build review M-6): an owner row not marked indirect, and a foreign parent of level Immediate (or none chosen) that is not already an owner row.
+   An indirect owner and an Intermediate or Ultimate parent hold through another holder, and a parent's `pctOfEntity` is the share it controls through the Immediate parent. */
+rule('DATA-03','error',A_DATA,'Foreign equity and foreign voting held directly total 100% or less','A total over 100% means a figure was mistyped or counted twice. An indirect owner or a higher-level parent holds through another holder, so adding it would count the same share twice.','Tool data check',function(r){
   const owners=rows(r,'baseline.owners'); const names=Object.create(null);
   owners.forEach(function(o){ const n=normName(o.name); if(n) names[n]=1; });
   let eq=0, vo=0;
-  owners.forEach(function(o){ const e=num(o.pctEquity), v=num(o.pctVoting); if(!isNaN(e)) eq+=e; if(!isNaN(v)) vo+=v; });
-  /* A parent that is also an owner row (same normalized name) is one holder, not two. */
-  rows(r,'baseline.parents').forEach(function(p){ if(!foreignParent(p)) return; const n=normName(p.name); if(n&&names[n]) return; const v=num(p.pctOfEntity); if(!isNaN(v)) vo+=v; });
+  owners.filter(function(o){ return o.indirect!==true; }).forEach(function(o){ const e=num(o.pctEquity), v=num(o.pctVoting); if(!isNaN(e)) eq+=e; if(!isNaN(v)) vo+=v; });
+  rows(r,'baseline.parents').forEach(function(p){ if(!foreignParent(p)||(txt(p.level)!==''&&p.level!=='Immediate')) return; const n=normName(p.name); if(n&&names[n]) return; const v=num(p.pctOfEntity); if(!isNaN(v)) vo+=v; });
   const out=[];
-  if(eq>100) out.push({msg:'Foreign equity recorded across owners totals '+pctOf(eq)+'%, which is over 100%.',key:'equity'});
-  if(vo>100) out.push({msg:'Foreign voting recorded across owners and foreign parents totals '+pctOf(vo)+'%, which is over 100%.',key:'voting'});
+  if(r6(eq)>100) out.push({msg:'Foreign equity held directly, recorded across owners not marked indirect, totals '+pctOf(eq)+'%, which is over 100%.',key:'equity'});
+  if(r6(vo)>100) out.push({msg:'Foreign voting held directly, recorded across owners not marked indirect and foreign Immediate parents, totals '+pctOf(vo)+'%, which is over 100%.',key:'voting'});
+  return out; });
+/* DATA-06: one holder recorded as a parent and as an owner is counted once, from its owner row, so two different voting figures cannot both be right. */
+rule('DATA-06','warn',A_DATA,'A parent also recorded as an owner carries the same voting figure in both rows','Questions 1 and 4 and DATA-03 count that holder once, from its owner row; two different figures for one holder mean one of them is mistyped.','Tool data check',function(r){
+  const out=[], owners=rows(r,'baseline.owners');
+  rows(r,'baseline.parents').forEach(function(p){
+    if(!foreignParent(p)) return; const n=normName(p.name); if(!n) return; const pv=num(p.pctOfEntity); if(isNaN(pv)) return;
+    owners.forEach(function(o){ if(normName(o.name)!==n) return; const ov=num(o.pctVoting); if(isNaN(ov)||r6(ov)===r6(pv)) return;
+      out.push({msg:'"'+rowLabel(p,'name')+'" is recorded as a parent with '+pct(pv)+' of the vote and as an owner with '+pct(ov)+' voting. It is counted once, from its owner row, and the two figures differ.',go:'l-'+o.id+'-pctVoting',key:p.id+':'+o.id}); }); });
   return out; });
 
 /* Lists that hold foreign persons only: [path, name field, label]. */
@@ -629,9 +676,9 @@ const LISTS={
     {k:'name',l:'Name'},{k:'title',l:'Title or position'},{k:'citizenship',l:'Citizenship'},{k:'immigration',l:'Immigration status (if not a U.S. citizen)'},
     {k:'residesUS',l:'Resides in the U.S.',t:'select',o:['','Yes','No']},{k:'clearance',l:'Clearance or exclusion status',t:'select',o:CLEARANCE},
     {k:'roles',l:'Roles',t:'roles'},{k:'requiresPCL',l:'Position requires a personnel security clearance',t:'cb'},
-    {k:'appointedBy',l:'Appointed by (name)'},{k:'appointedByForeign',l:'Appointed by a foreign person',t:'cb'},
+    {k:'appointedBy',l:'Appointed by (name)'},{k:'appointedByCountry',l:'Country of the person who appointed them (for an entity controlled by a foreign person, the controller\'s country)'},{k:'appointedByForeign',l:'Appointed by a foreign person',t:'cb'},
     {k:'foreignRole',l:'Position with, or consultant or representative for, a foreign person (capacity)'},{k:'foreignRoleParty',l:'Name of that foreign person'},{k:'foreignAddress',l:'Address of that foreign person'},{k:'foreignRoleCountry',l:'Country of that foreign person'},
-    {k:'reportsToForeign',l:'Takes direction from, or needs approval of, a foreign person',t:'cb'},{k:'reportsToParty',l:'Name of that foreign person'},
+    {k:'reportsToForeign',l:'Takes direction from, or needs approval of, a foreign person',t:'cb'},{k:'reportsToParty',l:'Name of that foreign person'},{k:'reportsToCountry',l:'Country of that foreign person (for an entity controlled by a foreign person, the controller\'s country)'},
     {k:'heldAt',l:'Held at (family member or segment; blank means the entity)'}]},
   /* L6 to L9 and Other factors (slice S5). Debt, arrangement and revenue-source fields follow the SF 328 tool's names so the S10 export maps them without conversion. */
   segments:{lever:'L6',title:'Divisions, branch offices, business units and locations',add:'Add segment',hint:'List each division, branch office, business unit or location, cleared or not. No SF 328 item turns on this table; it records where the classified work is done and what separates it.',fields:[
@@ -660,6 +707,13 @@ const LISTS={
   otherFactors:{lever:'OTHER',title:'Other factors',add:'Add other factor',hint:'Information not recorded in any other area indicating that a foreign person could control or influence the operations or management of the organization.',fields:[
     {k:'description',l:'Description'},{k:'party',l:'Foreign person'},{k:'country',l:'Citizenship or country of registration'}]}
 };
+/* Fields added after the first build, by list. A row written before they existed has them blank (normalizeRecord, the frozen snapshot's rows). */
+const ROW_DEFAULTS={people:{reportsToCountry:'',appointedByCountry:''}};
+function fillRowDefaults(list,row){
+  const d=hasOwn(ROW_DEFAULTS,list)?ROW_DEFAULTS[list]:null; if(!d||!plainObj(row)) return row;
+  Object.keys(d).forEach(function(k){ row[k]=(hasOwn(row,k)&&typeof row[k]==='string')?row[k]:d[k]; });
+  return row;
+}
 /* A list name or lever name comes from a page attribute or a file. Only the table's own entries count: a prototype
    key ("__proto__", "constructor", "toString") is not a list. These return null or false and never throw. */
 function listSpec(name){ return (typeof name==='string'&&hasOwn(LISTS,name))?LISTS[name]:null; }
@@ -761,6 +815,23 @@ function ownerGroups(r){
   return Object.keys(g).map(function(k){ return g[k]; }).filter(function(x){ return x.rows.length>=2; });
 }
 function groupSum(g,k){ return r6(g.rows.reduce(function(s,o){ const n=num(o[k]); return s+(isNaN(n)?0:n); },0)); }
+/* A right to acquire ownership on exercise counts at the larger of the present figure and the percentage on exercise (I-10, Q1-D4); a blank figure is 0. */
+function exFig(o,k){ const n=num(o[k]), ex=num(o.pctOnExercise), cur=isNaN(n)?0:n; return isNaN(ex)?cur:Math.max(cur,ex); }
+function groupSumEx(g,k){ return r6(g.rows.reduce(function(s,o){ return s+exFig(o,k); },0)); }
+/* Q1-D2 fires for a group when no member is at 5% alone and the summed equity or voting is 5 or more. Q1-D4 reads the same test as "does not fire". */
+function d2Fires(g){ return !g.rows.some(function(o){ return ownerMax(o)>=5; })&&(groupSum(g,'pctEquity')>=5||groupSum(g,'pctVoting')>=5); }
+function blankCountry(o){ return normCountry(effCountry(o))===''; }
+/* Q1, blank owner country (3.2, M-3): the largest same-country total any assignment of the blank countries could give, for equity and for voting separately.
+   Returns the metric that reaches 5% or more, or '' when no blank can change the answer. */
+function q1BlankCountryReach(r){
+  const fo=foreignOwners(r), blanks=fo.filter(blankCountry); if(!blanks.length) return '';
+  const hit=[['pctEquity','equity'],['pctVoting','voting']].filter(function(m){
+    const bs=blanks.reduce(function(s,o){ return s+exFig(o,m[0]); },0), by=Object.create(null);
+    fo.forEach(function(o){ if(blankCountry(o)) return; const c=normCountry(effCountry(o)); by[c]=(by[c]||0)+exFig(o,m[0]); });
+    const mx=Object.keys(by).reduce(function(a,c){ return Math.max(a,by[c]); },0);
+    return r6(bs+mx)>=5; });
+  return hit.length?hit.map(function(m){ return m[1]; }).join(' and '):'';
+}
 
 const A_Q1='Question 1: foreign ownership', A_Q2='Question 2: foreign interests the organization owns', A_Q4='Question 4: power to control', A_STR='Organization and structure';
 
@@ -777,25 +848,35 @@ rule('Q1-D2','info',A_Q1,'Same-country or affiliated holdings that reach 5% toge
 rule('Q1-D3','info',A_Q1,'A foreign or foreign-controlled parent counts as a foreign owner','A parent owns at least a majority of voting securities; an entity controlled by a foreign person is a foreign person; Q1 counts indirect ownership.','S03 §117.3(b) "Parent"; S12 §800.224(b); S01 Q1 [reg_117_foci.md §6, §9]',function(r){
   return parentsAsOwners(r).map(function(p){
     return {msg:'Parent '+rowLabel(p,'name')+' is '+(p.foreignControlled===true?'controlled by a foreign person':'organized abroad ('+txt(p.country)+')')+' and is not recorded as an owner, so it counts as a foreign owner and Question 1 is Yes.',go:'l-'+p.id+'-name',key:p.id}; }); },'1');
+/* Q1-D4 (I-10, OD-15): a right that would reach 5% or more on exercise, alone or added to same-country or affiliated holdings. */
+rule('Q1-D4','info',A_Q1,'A foreign right that would reach 5% or more on exercise makes Question 1 Yes','Q1 asks whether a foreign person owns, beneficially owns or subscribes to 5% or more. The tool reads a right to acquire ownership on exercise or conversion, recorded on an owner, as subscribing to the percentage it would give. That is the tool\'s own reading: no source defines "subscribe to" (I-10). Same-country and affiliated holdings are added as in Q1-D2 (I-1).','S01 Q1; S01 Instructions Q1 items (2), (5) [sf328.md §3, §4]; DESIGN.md I-10 (tool\'s own reading, OD-15)',function(r){
+  const out=[];
+  foreignOwners(r).filter(function(o){ return num(o.pctOnExercise)>=5&&!(ownerMax(o)>=5); }).forEach(function(o){
+    out.push({msg:rowLabel(o,'name')+' holds a right'+(txt(o.contingent)?' ("'+txt(o.contingent)+'")':'')+' that would bring it to '+pct(num(o.pctOnExercise))+' on exercise, which is 5% or more. The tool reads a right on exercise as subscribing to that percentage, so Question 1 is Yes.',go:'l-'+o.id+'-pctOnExercise',key:o.id}); });
+  ownerGroups(r).forEach(function(g){
+    if(!g.rows.some(function(o){ return !isNaN(num(o.pctOnExercise)); })||d2Fires(g)) return;
+    const e=groupSumEx(g,'pctEquity'), v=groupSumEx(g,'pctVoting');
+    if(e>=5||v>=5) out.push({msg:plural(g.rows.length,'foreign owner')+' '+(g.kind==='country'?'from '+g.label:'in the affiliated group "'+g.label+'"')+' would hold '+pct(Math.max(e,v))+' together ('+(e>=v?'equity':'voting')+') if the right recorded on exercise is exercised, which is 5% or more. The tool reads a right on exercise as subscribing to that percentage, so Question 1 is Yes.',go:'l-'+g.rows[0].id+'-pctOnExercise',key:'x:'+g.kind+':'+g.key}); });
+  return out; },'1');
 rule('Q1-01','warn',A_Q1,'A fund\'s or trust\'s 5% investors or beneficiaries are identified','Where a 5% foreign owner or voting interest cannot be ascertained, DSS may find the company not eligible; a private fund may send its information directly to the CSA; the instructions ask for trust beneficiaries, trustees and settlors.','S05 Encl. 3 para 3.c(5); S01 Instructions Q1 NOTE and item (6) [reg_117_foci.md §2; sf328.md §4]',function(r){
   return rows(r,'baseline.owners').filter(function(o){ return (o.kind==='Fund'||o.kind==='Trust')&&o.investorsIdentified==='No'; }).map(function(o){
     return {msg:rowLabel(o,'name')+' is a '+o.kind.toLowerCase()+' whose 5% investors or beneficiaries are recorded as not identified.',go:'l-'+o.id+'-investorsIdentified',key:o.id}; }); });
 rule('Q1-02','warn',A_Q1,'A nominee or proxy holding names its beneficial owner','Q1 covers beneficial ownership: the true owner with power to vote or direct the vote or disposition.','S01 Q1; S01 Definitions "Beneficial Owner", "Nominee Share", "Proxy" [sf328.md §5]',function(r){
   return rows(r,'baseline.owners').filter(function(o){ return o.nominee===true&&!txt(o.beneficialOwner); }).map(function(o){
     return {msg:rowLabel(o,'name')+' is recorded as held as nominee or proxy and no beneficial owner is named.',go:'l-'+o.id+'-beneficialOwner',key:o.id}; }); });
-rule('Q1-03','warn',A_Q1,'A contingent right that would reach 5% is recorded with its resulting percentage','Q1 includes subscription; the Q6 instructions ask the ownership percentage a convertible debenture would give.','S01 Q1; S01 Instructions Q6 [sf328.md §3, §4]',function(r){
+rule('Q1-03','warn',A_Q1,'A conversion right on a foreign debt that would give 5% or more ownership','Q1 includes subscription; the Q6 instructions ask the ownership percentage a convertible debenture would give. The tool makes Question 1 Yes for a right on exercise only when it is recorded on an owner (Q1-D4, OD-15); a conversion right recorded on a debt is not counted in Question 1 (DQ-5).','S01 Q1; S01 Instructions Q6 [sf328.md §3, §4]; DESIGN.md OD-15, DQ-5',function(r){
   const out=[];
-  rows(r,'baseline.owners').forEach(function(o){
-    if(!txt(o.contingent)) return;
-    const ex=num(o.pctOnExercise), cur=ownerMax(o);
-    if(isNaN(ex)) out.push({msg:rowLabel(o,'name')+' has a contingent right recorded ("'+txt(o.contingent)+'") and no percentage on exercise.',go:'l-'+o.id+'-pctOnExercise',key:o.id});
-    else if(ex>=5&&!(cur>=5)) out.push({msg:rowLabel(o,'name')+' has a contingent right that would bring it to '+pct(ex)+', and its current holding is '+(isNaN(cur)?'not recorded':'under 5%')+'.',go:'l-'+o.id+'-pctOnExercise',key:o.id}); });
   rows(r,'baseline.debts').forEach(function(d){ const c=num(d.conversionPct);
-    if(c>=5) out.push({msg:'Debt to '+rowLabel(d,'creditor')+' converts to '+pct(c)+' ownership, which is 5% or more.',key:'debt:'+d.id}); });
+    if(c>=5) out.push({msg:'Debt to '+rowLabel(d,'creditor')+' converts to '+pct(c)+' ownership, which is 5% or more. A conversion right recorded on a debt is not counted in Question 1.',go:'l-'+d.id+'-conversionPct',key:'debt:'+d.id});
+    else if(d.convertible===true&&isNaN(c)) out.push({msg:'Debt to '+rowLabel(d,'creditor')+' is recorded as convertible to ownership and no percentage on conversion is entered.',go:'l-'+d.id+'-conversionPct',key:'debt:'+d.id}); });
   return out; });
 rule('Q1-04','info',A_Q1,'Foreign government ownership or control is a separate FOCI factor','It is listed on its own among the factors DCSA considers.','S03 §117.11(b)(7) [reg_117_foci.md §2]',function(r){
   return rows(r,'baseline.owners').concat(rows(r,'baseline.parents')).filter(function(x){ return x.govt===true; }).map(function(x){
     return {msg:rowLabel(x,'name')+' is recorded as a foreign government owner or controller.',go:'l-'+x.id+'-govt',key:x.id}; }); });
+
+rule('Q1-05','warn',A_Q1,'Each foreign owner\'s citizenship or country of registration is recorded','The Q1 instructions ask each owner\'s citizenship and country of registration, and holdings from the same country are added together; a blank country can hide a same-country total of 5% or more.','S01 Instructions Q1 items (4), (5) [sf328.md §4]; DESIGN.md I-1',function(r){
+  return foreignOwners(r).filter(blankCountry).map(function(o){
+    return {msg:rowLabel(o,'name')+' has no '+(isFC(o)?'controller country':'citizenship or country of registration')+' recorded. Holdings from the same country are added together for Question 1.',go:'l-'+o.id+(isFC(o)?'-controllerCountry':'-country'),key:o.id}; }); });
 
 /* Q2 counts a foreign interest only when organized abroad (country has no U.S. token); a U.S.-organized, foreign-controlled affiliate does not count (DESIGN.md 2.4). */
 function foreignAffiliates(r){ return rows(r,'baseline.affiliates').filter(function(a){ return txt(a.country)!==''&&!isUS(a.country)&&num(a.pctOwned)>=10; }); }
@@ -859,10 +940,14 @@ rule('Q4-D4','info',A_Q4,'A foreign voting majority, a foreign parent, or foreig
 rule('Q4-D5','info',A_Q4,'A foreign lender\'s covenant to assume operational control makes Question 4 Yes','Power that may be invoked by contractual arrangement counts; the Q6 instructions ask for covenants allowing external parties to assume operational control.','S01 Instructions Q4 NOTE; S01 Instructions Q6 [sf328.md §4]',function(r){
   return rows(r,'baseline.debts').filter(function(d){ return d.controlCovenant===true&&(isForeignRow(d)||d.lenderForeignControlledUS===true); }).map(function(d){
     return {msg:'The debt to '+rowLabel(d,'creditor')+' carries a covenant that lets the lender assume operational control. Power invoked by contract counts, so Question 4 is Yes.',key:'debt:'+d.id}; }); },'4');
-rule('Q4-D6','info',A_Q4,'A manager who takes direction from, or needs approval of, a foreign person makes Question 4 Yes','That foreign person has the power to control or direct decisions or activities (I-4).','S01 Q4; lever_map.md §2 "Reporting lines and dual roles"',function(r){
+rule('Q4-D6','info',A_Q4,'A person who takes direction from, or needs the approval of, a foreign person makes Question 4 Yes','That foreign person has the power to control or direct decisions or activities (I-4).','S01 Q4; lever_map.md §2 "Reporting lines and dual roles"',function(r){
   return rows(r,'baseline.people').filter(function(p){ return p.reportsToForeign===true; }).map(function(p){
     return {msg:rowLabel(p,'name')+' is recorded as taking direction from, or needing the approval of, '+(txt(p.reportsToParty)?txt(p.reportsToParty):'a foreign person')+'. That person has power over decisions or activities, so Question 4 is Yes.',go:'l-'+p.id+'-reportsToForeign',key:p.id}; }); },'4');
-rule('Q4-01','warn',A_Q4,'A director appointed by a foreign person has a matching right recorded','Q4 asks about power over appointment and tenure, whether or not exercised; an appointment made by a foreign person indicates the power may exist.','S01 Q4; S01 Instructions Q4 NOTE [sf328.md §3, §4]',function(r){
+/* Q4-D7 (OD-13): a governing-body member (role director) appointed by a foreign person. Other management positions are not covered (DQ-4); Q4-01 warns for them. */
+rule('Q4-D7','info',A_Q4,'A governing-body member appointed by a foreign person makes Question 4 Yes','Q4 asks whether a foreign person has binding authority or the power, direct or indirect, whether or not exercised, to control the election, appointment or tenure of members of the governing body; an appointment made by a foreign person shows that power.','S01 Q4; S01 Instructions Q4 NOTE [sf328.md §3, §4]; DESIGN.md OD-13',function(r){
+  return rows(r,'baseline.people').filter(function(p){ return hasRole(p,'director')&&p.appointedByForeign===true; }).map(function(p){
+    return {msg:rowLabel(p,'name')+' is recorded as a director or governing-body member appointed by a foreign person'+(txt(p.appointedBy)?' ('+txt(p.appointedBy)+')':'')+'. An appointment made by a foreign person shows power over the appointment of governing-body members, whether or not exercised, so Question 4 is Yes.',go:'l-'+p.id+'-appointedByForeign',key:p.id}; }); },'4');
+rule('Q4-01','warn',A_Q4,'An appointment made by a foreign person has a matching right recorded','The Q4 instructions ask for each person holding the power, the authorities and decisions, and whether they are supported by governance documentation; a recorded right carries those details. Q4 also covers appointment to other management positions, whether or not exercised; for those the tool makes Question 4 Yes only through a recorded right (DQ-4).','S01 Q4; S01 Instructions Q4 and NOTE [sf328.md §3, §4]; DESIGN.md OD-13, DQ-4',function(r){
   if(foreignRightsOf(r,['Elect or appoint directors','Appoint or remove officers or managers']).length) return [];
   return rows(r,'baseline.people').filter(function(p){ return p.appointedByForeign===true; }).map(function(p){
     return {msg:rowLabel(p,'name')+' is recorded as appointed by a foreign person'+(txt(p.appointedBy)?' ('+txt(p.appointedBy)+')':'')+' and no foreign right to elect or appoint is recorded.',go:'l-'+p.id+'-appointedByForeign',key:p.id}; }); });
@@ -877,6 +962,15 @@ rule('Q4-02','warn',A_Q4,'A waived or unused right still counts','Power counts w
     const row=o.op==='add'?o.row:rows((ctx&&ctx.record)||r,'baseline.rights').find(function(x){ return x.id===o.rowId; });
     if(row&&!isForeignRow(row)) return;
     out.push({msg:'The scenario sets a foreign right'+(row&&txt(row.holder)?' ('+txt(row.holder)+')':'')+' as waived. A waived or unused right still counts toward Question 4 until it has ended.',key:String(o.id||i)}); });
+  return out; });
+
+rule('Q4-03','warn',A_Q4,'The foreign person behind a reporting line or a governing-body appointment is named, with its country','The Q4 instructions ask to identify each foreign person who holds the power and all details of control or influence; the export\'s control row carries that person\'s name and country.','S01 Instructions Q4 [sf328.md §4]',function(r){
+  const out=[];
+  rows(r,'baseline.people').forEach(function(p){
+    if(p.reportsToForeign===true&&(!txt(p.reportsToParty)||!txt(p.reportsToCountry)))
+      out.push({msg:rowLabel(p,'name')+' is recorded as taking direction from, or needing the approval of, a foreign person, and '+(!txt(p.reportsToParty)&&!txt(p.reportsToCountry)?'neither that person\'s name nor its country is':(!txt(p.reportsToParty)?'that person\'s name is':'that person\'s country is'))+' entered.',go:'l-'+p.id+(!txt(p.reportsToParty)?'-reportsToParty':'-reportsToCountry'),key:'report:'+p.id});
+    if(hasRole(p,'director')&&p.appointedByForeign===true&&(!txt(p.appointedBy)||!txt(p.appointedByCountry)))
+      out.push({msg:rowLabel(p,'name')+' is recorded as a director or governing-body member appointed by a foreign person, and '+(!txt(p.appointedBy)&&!txt(p.appointedByCountry)?'neither the appointer\'s name nor its country is':(!txt(p.appointedBy)?'the appointer\'s name is':'the appointer\'s country is'))+' entered.',go:'l-'+p.id+(!txt(p.appointedBy)?'-appointedBy':'-appointedByCountry'),key:'appoint:'+p.id}); });
   return out; });
 
 rule('STR-01','warn',A_STR,'A parent holds a majority of the voting securities','117.3(b) defines a parent that way; a minority holder belongs under owners.','S03 §117.3(b) "Parent" [reg_117_foci.md §6]',function(r){
@@ -986,7 +1080,7 @@ function revenueStatus(sc,baseRevenue,newRevenue){
 rule('Q7-02','warn',A_Q69,'Projected revenue does not change Question 7','Q7 asks about the last fiscal year. Projected figures are shown but Q7 uses actual figures for the last completed fiscal year (I-5).','S01 Q7 [sf328.md §3]',function(r,ctx){
   const sc=ctx&&ctx.scenario; if(!sc||!Array.isArray(sc.ops)) return [];
   if(!revenueOps(sc).length||scenarioRevenueBasis(sc)!=='Projected') return [];
-  return [{msg:'The scenario changes revenue with basis Projected. Question 7 asks about the last completed fiscal year, so it keeps the baseline figures.',key:'revenue'}]; });
+  return [{msg:'The scenario changes revenue with basis Projected. Question 7 asks about the last completed fiscal year, so it keeps the baseline figures. Question 5 reads the same revenue, so it keeps them too.',key:'revenue'}]; });
 rule('Q7-03','error',A_Q69,'The overall share is not smaller than the listed sources','A total smaller than its parts is a data error.','Tool data check',function(r){
   const t=num(r.baseline.revenue&&r.baseline.revenue.totalForeignPct); if(isNaN(t)) return [];
   const s=r6(rows(r,'baseline.revenue.sources').reduce(function(a,x){ const n=num(x.pct); return a+(isNaN(n)?0:n); },0));
@@ -1079,7 +1173,7 @@ const SC_QUESTIONS=[
   {id:'SC-5',rule:'SC-05',text:'Does the entity depend on a foreign person for funding, credit, guarantees, revenue or other financial support it needs to operate, including support proposed to replace what the scenario removes?',yes:'Financial dependence on a foreign person.',basis:'S01 Q6, Q7; S03 §117.11(d)(1)(iii), (d)(2)(iv)(C)'},
   {id:'SC-6',rule:'SC-06',text:'Does any U.S. officer, director, manager or employee report to, take direction from, or need the approval of a foreign person (including officers of a foreign parent or affiliate) on the entity\'s business?',yes:'A foreign person can direct the entity\'s people.',basis:'S01 Q4, Q8'},
   {id:'SC-7',rule:'SC-07',text:'Do any of this scenario\'s changes move a foreign person\'s power or interest into a different form (for example shares into debt, options or a trust; a board seat into an observer or adviser role; a direct holding into an intermediary; an office into a consulting agreement) while that person keeps the ability to direct or influence the entity?',yes:'Foreign control kept in a new form.',basis:'S05 Encl. 3 para 3.a; S01 Instructions Q4 NOTE; S12 §800.224(b)'},
-  {id:'SC-8',rule:'SC-08',text:'Does any foreign person hold an option, warrant, conversion right, buy-back, reversion or other right that would give, restore or increase ownership or control on an event or at its choice?',yes:'Contingent control or ownership.',basis:'S01 Q1 ("subscribe"); Instructions Q4 NOTE, Q6'}
+  {id:'SC-8',rule:'SC-08',text:'Does any foreign person hold an option, warrant, conversion right, buy-back, reversion or other right that would give, restore or increase ownership or control on an event or at its choice?',yes:'Contingent control or ownership.',basis:'S01 Q1 ("subscribe"; I-10); Instructions Q4 NOTE, Q6'}
 ];
 const SC_IDS=SC_QUESTIONS.map(function(q){ return q.id; });
 function scQuestion(id){ return SC_QUESTIONS.find(function(q){ return q.id===id; })||null; }
@@ -1122,16 +1216,35 @@ const SC_REFLECT={
   'SC-3':function(r,it){ return foreignRightsOf(r,[SC_RIGHT.observer]).length>0&&(it['4'].answer==='yes'||it['9'].answer==='yes'); },
   'SC-4':function(r){ return rows(r,'baseline.owners').some(function(x){ return x.nominee===true&&txt(x.beneficialOwner)!==''; })||foreignRightsOf(r,[SC_RIGHT.elect,SC_RIGHT.binding]).length>0; },
   'SC-5':function(r,it){ return ['5','6','7a','7b','9'].some(function(k){ return it[k].answer==='yes'; }); },
-  'SC-6':function(r){ return rows(r,'baseline.people').some(function(x){ return x.reportsToForeign===true||txt(x.foreignRole)!==''; }); },
+  /* SC-6 is reflected only where Q4-D6 or Q8-D1 fires: any person with reportsToForeign, or a person in a management position with foreignRole filled (build review M-4). */
+  'SC-6':function(r){ return rows(r,'baseline.people').some(function(x){ return x.reportsToForeign===true||(inMgmt(x)&&filled(x.foreignRole)); }); },
   'SC-7':function(r,it){ return it['4'].answer==='yes'||it['9'].answer==='yes'; },
-  'SC-8':function(r){ return rows(r,'baseline.owners').some(function(x){ return txt(x.contingent)!==''; })||rows(r,'baseline.debts').some(function(x){ return x.convertible===true; }); }
+  /* SC-8: the percentage fields count too, so a right recorded only by its percentage is reflected (OD-15, I-10). */
+  'SC-8':function(r){ return rows(r,'baseline.owners').some(function(x){ return txt(x.contingent)!==''||txt(x.pctOnExercise)!==''; })||rows(r,'baseline.debts').some(function(x){ return x.convertible===true||txt(x.conversionPct)!==''; }); }
 };
+/* Record tests (DESIGN.md 6.1, OD-14): the record wins. For each question that has a test, the rows of the applied scenario state that show what the question asks about;
+   an empty list means the test does not hold. Only the part of the "reflected" data that itself establishes the fact is used, never an item answer. SC-3, SC-5 and SC-7 have no test. */
+const SC_RECORD={
+  'SC-1':{shows:'a side letter, understanding or other arrangement, or one held orally or by implication',rows:function(r){
+    return rows(r,'baseline.arrangements').filter(function(a){ return ['Side letter','Understanding','Arrangement'].indexOf(a.kind)>=0||a.form==='Oral'||a.form==='Implied'; }).map(function(a){ return 'arrangement “'+rowLabel(a,'party')+'”'; })
+      .concat(rows(r,'baseline.rights').filter(function(x){ return isForeignRow(x)&&x.basis==='Informal or oral understanding'; }).map(function(x){ return 'right held by “'+rowLabel(x,'holder')+'” under an informal or oral understanding'; })); }},
+  'SC-2':{shows:'a foreign veto or consent right',rows:function(r){ return foreignRightsOf(r,[SC_RIGHT.veto]).map(function(x){ return 'right holder “'+rowLabel(x,'holder')+'”'; }); }},
+  'SC-4':{shows:'a holding held by a nominee or proxy',rows:function(r){ return rows(r,'baseline.owners').filter(function(x){ return x.nominee===true; }).map(function(x){ return 'owner “'+rowLabel(x,'name')+'”'; }); }},
+  'SC-6':{shows:'a person who takes direction from, or needs the approval of, a foreign person',rows:function(r){ return rows(r,'baseline.people').filter(function(x){ return x.reportsToForeign===true; }).map(function(x){ return 'person “'+rowLabel(x,'name')+'”'; }); }},
+  'SC-8':{shows:'an option, warrant, conversion or other contingent right',rows:function(r){
+    return rows(r,'baseline.owners').filter(function(x){ return txt(x.contingent)!==''||txt(x.pctOnExercise)!==''; }).map(function(x){ return 'owner “'+rowLabel(x,'name')+'”'; })
+      .concat(rows(r,'baseline.debts').filter(function(x){ return x.convertible===true||txt(x.conversionPct)!==''; }).map(function(x){ return 'debt to “'+rowLabel(x,'creditor')+'”'; })); }}
+};
+function scContradictionMsg(id,rowsShown){
+  return id+' is answered No, and the record shows '+SC_RECORD[id].shows+' ('+rowsShown.join('; ')+'). The record decides: '+id+' counts as Yes for the outcome, and adoption is blocked while the answer and the record disagree.';
+}
 function scRecOf(record,state){ const base=Object.assign({},state); delete base.entity; base.complete=(record&&record.baseline&&record.baseline.complete)||{}; return {entity:state.entity||{},baseline:base,scenarios:[],dismissed:{}}; }
 /* substanceCheck(record, scenario) -> the state of the check, for the outcome (S8) and adoption (S10). Pure; reads, never writes.
    answered: every question has an answer and each Yes or Unsure a note. current: confirmed for this revision and this key.
    complete: answered and current (the condition SC-00 tests). blocksNegated: true unless the check is complete and every answer is No.
    questions[i].reflected: for a Yes, whether the recorded structure reflects it (true or false), otherwise null; it is computed from the
-   answer as given. counted: the answer counts (the check is current). blocksAdoption: not complete, any Unsure, or a Yes not reflected. */
+   answer as given. counted: the answer counts (the check is current). contradicted (section 6.1, OD-14): a No on a current check that the record contradicts, with the rows that show it
+   (null for SC-3, SC-5 and SC-7, which have no test); it blocks Negated and adoption like a Yes. blocksAdoption: not complete, any Unsure, a Yes not reflected, or a contradicted No. */
 function substanceCheck(record,s){
   const fz=frozenOf(s); if(fz) return clone(fz.check);
   const ans=scAnswersOf(s), cur=scCurrent(record,s), conf=scConfirmed(s), key=scKey(record,s);
@@ -1141,10 +1254,13 @@ function substanceCheck(record,s){
   let rec=null, items=null;
   if(record&&record.baseline&&s){ try{ rec=scRecOf(record,applyScenario(record,s).state); items=itemsOf(rec); }catch(e){ rec=null; items=null; } }
   const questions=SC_QUESTIONS.map(function(q){
-    const a=ans[q.id]; let refl=null;
+    const a=ans[q.id]; let refl=null, contra=hasOwn(SC_RECORD,q.id)?false:null, shown=[];
     if(a==='yes'){ try{ refl=(rec&&items)?!!SC_REFLECT[q.id](rec,items):false; }catch(e){ refl=false; } }
-    return {id:q.id,rule:q.rule,answer:a,note:scNoteOf(s,q.id),reflected:refl,counted:cur};
+    /* The answer that counts is the one on a current check; a No on a stale check does not count, so it is not contradicted (the check is Incomplete first). */
+    if(cur&&a==='no'&&contra===false&&rec){ try{ shown=SC_RECORD[q.id].rows(rec); }catch(e){ shown=[]; } contra=shown.length>0; }
+    return {id:q.id,rule:q.rule,answer:a,note:scNoteOf(s,q.id),reflected:refl,counted:cur,contradicted:contra,rows:contra?shown:[]};
   });
+  const contradicted=questions.filter(function(x){ return x.contradicted===true; }).map(function(x){ return x.id; });
   const yes=SC_IDS.filter(function(id){ return ans[id]==='yes'; }), unsure=SC_IDS.filter(function(id){ return ans[id]==='unsure'; });
   const unreflected=questions.filter(function(x){ return x.reflected===false; }).map(function(x){ return x.id; });
   const causes=[];
@@ -1155,12 +1271,15 @@ function substanceCheck(record,s){
   const reasons=[];
   if(!complete) reasons.push({code:'incomplete',msg:'The check is not complete and current, so it counts as not answered.'});
   else { yes.forEach(function(id){ reasons.push({code:'yes',id:id,msg:id+' is Yes.'}); }); unsure.forEach(function(id){ reasons.push({code:'unsure',id:id,msg:id+' is Unsure.'}); }); }
+  const contraReasons=questions.filter(function(x){ return x.contradicted===true; }).map(function(x){ return {code:'contradicted',id:x.id,msg:scContradictionMsg(x.id,x.rows)}; });
+  contraReasons.forEach(function(c){ reasons.push(c); });
   const adopt=[];
   if(!complete) adopt.push({code:'incomplete',msg:'The check is not complete and current.'});
   unsure.forEach(function(id){ adopt.push({code:'unsure',id:id,msg:id+' is Unsure.'}); });
   unreflected.forEach(function(id){ adopt.push({code:'unreflected',id:id,msg:id+' is Yes and is not reflected in the recorded structure.'}); });
+  contraReasons.forEach(function(c){ adopt.push(c); });
   return {total:SC_IDS.length,answeredCount:SC_IDS.length-missing.length,missing:missing,needNote:needNote,answered:answered,confirmed:conf,current:cur,stale:stale,complete:complete,key:key,
-    questions:questions,yes:yes,unsure:unsure,unreflected:unreflected,causes:causes,
+    questions:questions,yes:yes,unsure:unsure,unreflected:unreflected,contradicted:contradicted,causes:causes,
     blocksNegated:reasons.length>0,blockReasons:reasons,blocksAdoption:adopt.length>0,adoptionReasons:adopt};
 }
 /* Change APIs, on the user's own action; a draft only. An edit to an answer or a note withdraws the confirmation. */
@@ -1206,13 +1325,17 @@ scConsistency(2,'SC-02','A veto or consent right is recorded as a control right'
 scConsistency(3,'SC-03','An observer with influence is recorded and reflected in Question 4 or 9','"Influence" covers overt and covert efforts affecting decision-making; no source addresses observers (OD-4).','S01 Definitions "Influence"; S01 Q9; foci_sources.md G11, OQ-6 [sf328.md §5]','SC-3 is Yes and either no observer right is recorded or neither Question 4 nor Question 9 is Yes.');
 scConsistency(4,'SC-04','A nominee or proxy arrangement names the foreign principal','Q1 covers beneficial ownership; a seat or office held for a foreign person is a power under Q4.','S01 Q1; S01 Definitions "Beneficial Owner", "Nominee Share", "Proxy"; S12 §800.224(b) [sf328.md §5]','SC-4 is Yes and no owner is recorded as nominee with a beneficial owner filled, and no foreign elect/appoint or binding-authority right exists.');
 scConsistency(5,'SC-05','Funding dependence is recorded','Q6 and Q7 cover foreign debt and revenue; 117.11 lists financial viability independent of foreign interests as a measure and requires a VT or PA entity to be financed to operate independently.','S01 Q6, Q7; S03 §117.11(d)(1)(iii), (d)(2)(iv)(C) [sf328.md §3; reg_117_foci.md §3, §4]','SC-5 is Yes and none of Question 5, 6, 7a, 7b or 9 is Yes.');
-scConsistency(6,'SC-06','A reporting line to a foreign person is recorded','Q4 covers the power to direct decisions; Q8 covers managers who hold positions with or represent foreign persons.','S01 Q4, Q8 [sf328.md §3]','SC-6 is Yes and no person is recorded as reporting to a foreign person or as holding a position with one.');
+scConsistency(6,'SC-06','A reporting line to a foreign person is recorded and reflected in Question 4 or 8','Q4 covers the power to direct decisions; Q8 covers managers who hold positions with or represent foreign persons.','S01 Q4, Q8 [sf328.md §3]','SC-6 is Yes and neither Q4-D6 nor Q8-D1 fires on the scenario state: no person is recorded as taking direction from a foreign person, and no person in a management position is recorded as holding a position with one.');
 scConsistency(7,'SC-07','Control kept while its form changes is reflected in Question 4 or 9','FOCI is power, direct or indirect, whether or not exercised, by securities, contract or other means; an entity controlled by a foreign person is a foreign person.','S05 Encl. 3 para 3.a; S01 Instructions Q4 NOTE; S01 Definitions "Influence"; S12 §800.224(b) [reg_117_foci.md §1; lever_map.md §2]','SC-7 is Yes and neither Question 4 nor Question 9 is Yes.');
-scConsistency(8,'SC-08','A contingent or springing right is recorded','Q1 includes subscription; the Q6 instructions ask about convertible debentures; Q4 counts power whether or not exercised.','S01 Q1; S01 Instructions Q4 NOTE, Q6 [sf328.md §3, §4]','SC-8 is Yes and no owner has a contingent right filled and no debt is convertible.');
+scConsistency(8,'SC-08','A contingent or springing right is recorded','Q1 includes subscription (I-10); the Q6 instructions ask about convertible debentures; Q4 counts power whether or not exercised.','S01 Q1; S01 Instructions Q4 NOTE, Q6 [sf328.md §3, §4]; DESIGN.md I-10','SC-8 is Yes and no owner has a contingent right or a percentage on exercise filled, and no debt is convertible or has a conversion percentage filled.');
 rule('SC-09','error',A_SC,'No substance-check answer left Unsure','The SF 328 is certified under 18 U.S.C. 1001; partial answers are within the penalty notice. Unsure also blocks Negated (DESIGN.md section 5).','S01 PENALTY NOTICE [sf328.md §8]',function(r,ctx){
   const s=scScenarioCtx(ctx); if(!s) return [];
   const a=scEffective(ctx.record,s);
   return SC_IDS.filter(function(id){ return a[id]==='unsure'; }).map(function(id){ return {msg:id+' is Unsure.',go:'sc-q-'+id,key:id}; }); });
+/* SC-10 (OD-14): the record wins. One finding for each No that the recorded structure contradicts; the message states the fact and the rows, never which answer to give. */
+rule('SC-10','error',A_SC,'A No answer agrees with the recorded structure','The check guards against foreign control kept outside the recorded structure; a No that the recorded structure itself contradicts cannot clear it, so the record decides. Misrepresentation by omission and partial answers are within the penalty notice.','Product safeguard (OD-14); S01 PENALTY NOTICE [sf328.md §8]; per-question bases in DESIGN.md 6.1',function(r,ctx){
+  const s=scScenarioCtx(ctx); if(!s) return [];
+  return substanceCheck(ctx.record,s).questions.filter(function(q){ return q.contradicted===true; }).map(function(q){ return {msg:scContradictionMsg(q.id,q.rows),go:'sc-q-'+q.id,key:q.id}; }); });
 
 /* ── slice S8: instrument tier indication, remaining 117.11(b) factors, outcome (DESIGN.md sections 3.4, 5, 7) ──────────
    Pure functions, no DOM. The tier is derived only from the qualitative triggers in 117.11(d)(2) and the facts the user recorded;
@@ -1537,6 +1660,11 @@ function blankCauses(r,key){
   if(key==='1'){
     foreignOwners(r).forEach(function(o){ if(!ownerFigures(o).length) out.push({kind:'blank',msg:'Owner '+rowLabel(o,'name')+' has no percentage entered.',go:'l-'+o.id+'-pctEquity'}); });
     rows(r,'baseline.parents').forEach(function(p){ if(!txt(p.country)||isNaN(num(p.pctOfEntity))) out.push({kind:'blank',msg:'Parent '+rowLabel(p,'name')+' has no country or no percentage of the vote entered.',go:'l-'+p.id+'-name'}); });
+    /* A right on exercise can now make Q1 Yes (Q1-D4, OD-15), so its percentage is a needed input. */
+    foreignOwners(r).forEach(function(o){ if(txt(o.contingent)!==''&&isNaN(num(o.pctOnExercise))) out.push({kind:'blank',msg:'Owner '+rowLabel(o,'name')+' has a right recorded ("'+txt(o.contingent)+'") and no percentage on exercise entered.',go:'l-'+o.id+'-pctOnExercise'}); });
+    /* A blank owner country is a needed input only when some assignment of it could reach 5% from one country (3.2, M-3). */
+    const bc=q1BlankCountryReach(r);
+    if(bc){ const nm=foreignOwners(r).filter(blankCountry); out.push({kind:'blank',msg:plural(nm.length,'owner')+' ('+nm.map(function(o){ return rowLabel(o,'name'); }).join(', ')+') with no citizenship or country of registration entered could bring foreign '+bc+' from one country to 5% or more.',go:'l-'+nm[0].id+(isFC(nm[0])?'-controllerCountry':'-country')}); }
   }
   if(key==='3'||key==='8') rows(r,'baseline.people').forEach(function(p){ if(noRole(p)) out.push({kind:'blank',msg:'Person '+rowLabel(p,'name')+' has no role chosen.',go:'l-'+p.id+'-roles-director'}); });
   if(key==='3') rows(r,'baseline.people').forEach(function(p){ if(!txt(p.citizenship)) out.push({kind:'blank',msg:'Person '+rowLabel(p,'name')+' has no citizenship entered.',go:'l-'+p.id+'-citizenship'}); });
@@ -1597,7 +1725,7 @@ function evaluate(state,complete,ctx){
   const findings=validate(rec,vctx).filter(function(f){ return !f.item; });
   return {items:items,facts:facts,tier:tier,factors:remainingFactors(rec,items,facts,null),findings:findings};
 }
-function evaluateBaseline(r){ return evaluate(baselineState(r),r.baseline.complete); }
+function evaluateBaseline(r){ return evaluate(baselineState(r),r.baseline.complete,{dismissed:plainObj(r.dismissed)?r.dismissed:{}}); }
 
 /* ── scenario engine (DESIGN.md 2.6, 3.1, 3.3) ───────────────────
    Pure functions, no DOM. A scenario is a list of changes the user entered; nothing here creates one. The baseline is never
@@ -1753,6 +1881,157 @@ function scenarioRemoveOp(r,scId,opId,cascade){
    the substance check and the baseline hash as they were. From then on the result, the check and the export are read from the snapshot, so a
    baseline edit changes neither the adopted scenario nor its check; ADP-04 warns that the baseline changed. An adopted scenario is read-only
    (every change API refuses a scenario that is not a draft). Reopen as draft clears the adoption and writes an audit entry. */
+/* ── the frozen snapshot, checked and rebuilt on every read and on a backup restore (review B-1, m-2) ──────────────────────────────────────────
+   A snapshot comes from storage or from a backup file, so it is not trusted to have the shape snapshotOf() gave it. normalizeSnapshot(sn)
+   rebuilds it from a schema: every value is the expected type, an answer is one of the allowed set, a number is finite, an array holds
+   elements of the expected shape, a key the schema does not name is dropped, and the outcome's label, definition and Negated sentence are
+   the tool's own text for its class. A snapshot that fails is refused with a named reason (never repaired, never rendered): normalizeScenario
+   drops it and records the reason, and a backup holding one is not imported. The schema is a few tagged values: 'str' (text; a number or boolean
+   is made text, an object is a failure), 'bool', 'int', 'num' (finite), SnEnum, SnArr, SnNull, and an object with its keys (a trailing ? marks a key that may be absent). */
+function SnapBad(msg){ this.snapBad=msg; }
+const SnEnum=function(l){ return {k:'enum',l:l}; }, SnArr=function(e,n){ return {k:'arr',e:e,n:n}; }, SnNull=function(e){ return {k:'null',e:e}; };
+function snV(sch,v,p){
+  if(typeof sch==='function') return sch(v,p);
+  if(typeof sch==='string'){
+    if(sch==='str'){ if(v==null) return ''; if(typeof v==='string') return v; if((typeof v==='number'&&isFinite(v))||typeof v==='boolean') return String(v); throw new SnapBad(p+' is not text'); }
+    if(sch==='bool'){ if(v==null) return false; if(typeof v==='boolean') return v; throw new SnapBad(p+' is not true or false'); }
+    if(sch==='int'){ if(typeof v==='number'&&isFinite(v)&&Math.floor(v)===v) return v; throw new SnapBad(p+' is not a whole number'); }
+    if(sch==='num'){ if(typeof v==='number'&&isFinite(v)) return v; throw new SnapBad(p+' is not a finite number'); }
+    throw new SnapBad(p+': unknown schema');
+  }
+  if(sch.k==='enum'){ if(sch.l.indexOf(v)>=0) return v; throw new SnapBad(p+' is not one of the allowed values'); }
+  if(sch.k==='null') return v===null?null:snV(sch.e,v,p);
+  if(sch.k==='arr'){
+    if(!Array.isArray(v)) throw new SnapBad(p+' is not a list');
+    if(sch.n!=null&&v.length!==sch.n) throw new SnapBad(p+' does not hold '+sch.n+' entries');
+    return v.map(function(x,i){ return snV(sch.e,x,p+'['+i+']'); });
+  }
+  if(!plainObj(v)) throw new SnapBad(p+' is not a record');
+  const out={};
+  Object.keys(sch).forEach(function(k0){
+    const opt=k0.slice(-1)==='?', k=opt?k0.slice(0,-1):k0, has=hasOwn(v,k)&&v[k]!==undefined;
+    if(!has&&opt) return;
+    const s=sch[k0];
+    if(!has&&s!=='str'&&s!=='bool') throw new SnapBad(p+'.'+k+' is missing');
+    out[k]=snV(s,has?v[k]:undefined,p+'.'+k);
+  });
+  return out;
+}
+const SN_ANS=SnEnum(['yes','no','undetermined']), SN_CHG=SnEnum(['unchanged','yes->no','no->yes','undetermined']), SN_TCHG=SnEnum(['unknown','higher','lower','same']);
+const SN_SCV=SnEnum(['yes','no','unsure']), SN_IDS=SnEnum(SC_IDS), SN_ITEMK=SnEnum(ITEM_KEYS);
+const SN_REASON={rule:'str',msg:'str',go:'str'}, SN_CAUSE={'kind?':'str','code?':'str','key?':'str','lever?':'str','go?':'str',msg:'str'};
+const SN_FINDING={rule:'str',sev:SnEnum(['error','warn','info']),area:'str',title:'str',ref:'str','item?':'str',msg:'str',go:'str',key:'str',reviewed:'bool'};
+const SN_TIERV=SnNull(SnEnum(['T0','T1','T2','T3','T4']));
+const SN_TIER={notice:'str',partial:'bool',undetermined:'int',indicated:'bool',step:'int',low:SN_TIERV,high:SN_TIERV,lowN:SnNull('int'),highN:SnNull('int'),range:'bool',usesVote:'bool',basis:'str',text:'str','voteNote?':'str'};
+const SN_FACTORS=SnArr({n:'int',ref:'str',text:'str',status:SnEnum(['present','not present','undetermined','considered by DCSA']),detail:'str'},FACTOR_TEXT.length);
+const SN_FACTS={maj:'bool',majVote:'bool',majParent:'bool',majSeats:'bool',rep:'bool',ctrl:'bool',veto:'bool',agg:'bool',own:'bool',seatsBlank:'bool',foreignVotePct:'num',govt:SnArr('str'),position:SnEnum(['majority','minority','not shown'])};
+const SN_ITEM={key:'str',label:'str',wording:'str',live:'bool',answer:SN_ANS,reasons:SnArr(SN_REASON),causes:SnArr(SN_CAUSE)};
+const SN_STATUS=SnEnum(['none','projected','nobasis','counts','same','conflict']);
+/* A row of a list: its id and the list's own fields. A checkbox field is a boolean (true only when it was true), a role map holds booleans for the known roles. */
+function snRow(list,noId){
+  return function(v,p){
+    if(!plainObj(v)) throw new SnapBad(p+' is not a row');
+    const sp=listSpec(list), out={};
+    if(!noId||hasOwn(v,'id')){ out.id=snV('str',v.id,p+'.id'); if(!txt(out.id)&&!noId) throw new SnapBad(p+' has no id'); }
+    sp.fields.forEach(function(f){
+      if(!hasOwn(v,f.k)||v[f.k]===undefined) return;
+      if(f.t==='cb') out[f.k]=v[f.k]===true;
+      else if(f.t==='roles'){ const ro={}; if(plainObj(v[f.k])) ROLE_KEYS.forEach(function(x){ if(hasOwn(v[f.k],x[0])) ro[x[0]]=v[f.k][x[0]]===true; }); out[f.k]=ro; }
+      else out[f.k]=snV('str',v[f.k],p+'.'+f.k);
+    });
+    if(!noId) fillRowDefaults(list,out);
+    return out;
+  };
+}
+function snRevenue(v,p){
+  const o=snV({fiscalYear:'str',totalForeignPct:'str','basis?':SnEnum(REVENUE_BASIS),sources:SnArr(snRow('revenue.sources'))},v,p); return o;
+}
+function snEntity(v,p){
+  if(!plainObj(v)) throw new SnapBad(p+' is not a record');
+  const b=blankRecord().entity, out={};
+  Object.keys(b).forEach(function(k){ if(!hasOwn(v,k)||v[k]===undefined) return; out[k]=typeof b[k]==='boolean'?v[k]===true:snV('str',v[k],p+'.'+k); });
+  return out;
+}
+function snState(v,p){
+  if(!plainObj(v)) throw new SnapBad(p+' is not a record');
+  const out={entity:snEntity(v.entity,p+'.entity'),asOf:snV('str',v.asOf,p+'.asOf'),board:snV({votingSeats:'str'},plainObj(v.board)?v.board:{},p+'.board')};
+  Object.keys(LISTS).forEach(function(l){ if(l==='revenue.sources') return; out[l]=snV(SnArr(snRow(l)),v[l],p+'.'+l); });
+  out.revenue=snRevenue(v.revenue,p+'.revenue');
+  if(plainObj(v.revenueQ7)) out.revenueQ7=snRevenue(v.revenueQ7,p+'.revenueQ7');
+  out.revenueStatus=snV(SN_STATUS,v.revenueStatus==null?'none':v.revenueStatus,p+'.revenueStatus');
+  return out;
+}
+/* One evaluation (the scenario's or the baseline's): the ten items under their own keys, with the tool's own label and form wording. */
+function snEval(v,p){
+  if(!plainObj(v)||!plainObj(v.items)) throw new SnapBad(p+' is not an evaluation');
+  const o=snV({facts:SN_FACTS,tier:SN_TIER,factors:SN_FACTORS,findings:SnArr(SN_FINDING)},v,p), items={};
+  FORM_ITEMS.forEach(function(it){
+    const x=snV(SN_ITEM,v.items[it.key],p+'.items.'+it.key);
+    x.key=it.key; x.label=it.label; x.wording=it.wording; items[it.key]=x;
+  });
+  o.items=items;
+  o.factors.forEach(function(f,i){ if(f.n!==i+1) throw new SnapBad(p+'.factors['+i+'] is out of order'); });
+  return o;
+}
+function snOp(v,p){
+  if(!plainObj(v)) throw new SnapBad(p+' is not a change');
+  const o=snV({id:'str',op:'str',lever:'str',list:'str',rowId:'str',path:'str',note:'str'},v,p), sp=listSpec(o.list);
+  o.value=v.value==null?'':snV('str',v.value,p+'.value');
+  o.row=(plainObj(v.row)&&sp)?snRow(o.list,true)(v.row,p+'.row'):null;
+  o.fields=(plainObj(v.fields)&&sp)?cleanFields(sp,v.fields).clean:null;
+  return o;
+}
+function snAnswers(v,p){
+  if(!plainObj(v)) throw new SnapBad(p+' is not a record');
+  const out={}; SC_IDS.forEach(function(id){ if(hasOwn(v,id)&&v[id]!==''&&v[id]!=null) out[id]=snV(SN_SCV,v[id],p+'.'+id); }); return out;
+}
+function snNotes(v,p){
+  if(!plainObj(v)) throw new SnapBad(p+' is not a record');
+  const out={}; SC_IDS.forEach(function(id){ if(hasOwn(v,id)) out[id]=snV('str',v[id],p+'.'+id); }); return out;
+}
+const SN_QUESTION={id:SN_IDS,rule:'str',answer:SnEnum(['','yes','no','unsure']),note:'str',reflected:SnNull('bool'),counted:'bool','contradicted?':SnNull('bool'),'rows?':SnArr('str')};
+const SN_CHECK={total:'int',answeredCount:'int',missing:SnArr(SN_IDS),needNote:SnArr(SN_IDS),answered:'bool',confirmed:'bool',current:'bool',stale:'bool',complete:'bool',key:'str',
+  questions:SnArr(SN_QUESTION),yes:SnArr(SN_IDS),unsure:SnArr(SN_IDS),unreflected:SnArr(SN_IDS),'contradicted?':SnArr(SN_IDS),causes:SnArr({code:'str',ids:SnArr(SN_IDS),msg:'str'}),
+  blocksNegated:'bool',blockReasons:SnArr({code:'str','id?':'str',msg:'str'}),blocksAdoption:'bool',adoptionReasons:SnArr({code:'str','id?':'str',msg:'str'})};
+const SN_OUTCOME={cls:SnEnum(Object.keys(OUTCOME_CLASSES)),label:'str',definition:'str',negatedLine:'str',causes:SnArr({code:'str','key?':'str',msg:'str'}),
+  baselineYes:SnArr(SN_ITEMK),scenarioYes:SnArr(SN_ITEMK),added:SnArr(SN_ITEMK),cleared:SnArr(SN_ITEMK),tierChange:SN_TCHG,errorsOpen:'int',provisional:'bool',provisionalText:'str'};
+const SN_COST={entries:SnArr({instrument:'str',figure:'str',source:{id:'str',title:'str',date:'str',pinpoint:'str'}}),dropped:SnArr('int'),ok:'bool',message:'str',note:'str'};
+const SN_APPLIED={orphans:SnArr({opId:'str',index:'int',op:'str',list:'str',rowId:'str',kind:'str'}),touched:SnArr({opId:'str',op:'str',list:'str',rowId:'str',path:'str',fields:SnArr('str')}),
+  refused:SnArr({opId:'str',index:'int',reason:'str','field?':'str'}),revenueStatus:SN_STATUS};
+const SN_DIFF=SnArr({key:SN_ITEMK,label:'str',wording:'str',baseline:SN_ANS,scenario:SN_ANS,change:SN_CHG,reasonsBaseline:SnArr(SN_REASON),reasonsScenario:SnArr(SN_REASON),causesBaseline:SnArr(SN_CAUSE),causesScenario:SnArr(SN_CAUSE)},ITEM_KEYS.length);
+/* normalizeSnapshot(sn) -> {ok:true, snapshot} (a rebuilt copy) or {ok:false, reason}. */
+function normalizeSnapshot(sn){
+  try{
+    if(!plainObj(sn)) throw new SnapBad('the snapshot is not a record');
+    const o=snV({edition:'str',release:'str',baselineHash:'str'},sn,'snapshot');
+    o.scenario=snV({id:'str',name:'str',description:'str',created:'str',revision:'int',ops:SnArr(snOp),
+      sc:function(v,p){ const w=snV({confirmedRevision:SnNull('int'),confirmedAt:'str',confirmedKey:'str'},plainObj(v)?v:{},p); w.answers=snAnswers(plainObj(v)?v.answers:{},p+'.answers'); w.notes=snNotes(plainObj(v)?v.notes:{},p+'.notes'); return w; }},sn.scenario,'snapshot.scenario');
+    o.state=snState(sn.state,'snapshot.state');
+    o.applied=snV(SN_APPLIED,sn.applied,'snapshot.applied');
+    o.evaluation=snEval(sn.evaluation,'snapshot.evaluation'); o.baselineEval=snEval(sn.baselineEval,'snapshot.baselineEval');
+    o.diff=snV(SN_DIFF,sn.diff,'snapshot.diff');
+    o.diff.forEach(function(d,i){
+      const it=FORM_ITEMS[i], b=o.baselineEval.items[it.key].answer, s=o.evaluation.items[it.key].answer;
+      if(d.key!==it.key) throw new SnapBad('snapshot.diff['+i+'] is out of order');
+      if(d.baseline!==b||d.scenario!==s) throw new SnapBad('snapshot.diff['+i+'] disagrees with the recorded answers');
+      d.label=it.label; d.wording=it.wording;
+    });
+    o.outcome=snV(SN_OUTCOME,sn.outcome,'snapshot.outcome');
+    const oc=OUTCOME_CLASSES[o.outcome.cls]; o.outcome.label=oc.label; o.outcome.definition=oc.definition; o.outcome.negatedLine=NEGATED_LINE;
+    o.check=snV(SN_CHECK,sn.check,'snapshot.check');
+    o.tier=snV({baseline:SN_TIER,scenario:SN_TIER,change:SN_TCHG},sn.tier,'snapshot.tier');
+    o.factors=snV({baseline:SN_FACTORS,scenario:SN_FACTORS},sn.factors,'snapshot.factors');
+    ['baseline','scenario'].forEach(function(w){ o.factors[w].forEach(function(f,i){ if(f.n!==i+1) throw new SnapBad('snapshot.factors.'+w+'['+i+'] is out of order'); }); });
+    o.cost=snV(SN_COST,sn.cost,'snapshot.cost');
+    const known=costSlot().entries.map(function(e){ return JSON.stringify(e); });
+    o.cost.entries.forEach(function(e,i){ if(known.indexOf(JSON.stringify(e))<0) throw new SnapBad('snapshot.cost.entries['+i+'] is not a cost figure this tool holds'); });
+    o.changes=snV(SnArr({n:'int',lever:'str',action:'str',text:'str',note:'str'}),sn.changes,'snapshot.changes');
+    return {ok:true,snapshot:o};
+  }catch(e){
+    if(e&&typeof e.snapBad==='string') return {ok:false,reason:e.snapBad};
+    return {ok:false,reason:'the snapshot could not be read: '+(e&&e.message?e.message:String(e))};
+  }
+}
 function frozenValid(sn){
   return plainObj(sn)&&plainObj(sn.state)&&plainObj(sn.applied)&&plainObj(sn.evaluation)&&plainObj(sn.evaluation.items)&&Array.isArray(sn.evaluation.findings)
     &&plainObj(sn.baselineEval)&&plainObj(sn.baselineEval.items)&&Array.isArray(sn.diff)&&plainObj(sn.outcome)&&plainObj(sn.check)&&plainObj(sn.tier)
@@ -1807,7 +2086,9 @@ function adoptScenario(record,scenarioId,input){
   const reasons=adoptionRefusals(record,scenarioId,input);
   if(reasons.length) return {ok:false,reasons:reasons};
   const s=findScenario(record,scenarioId), now=nowIso();
-  const snap=snapshotOf(record,s);
+  const snap0=snapshotOf(record,s), nz=normalizeSnapshot(snap0);
+  if(!nz.ok) return {ok:false,reasons:[{code:'snapshot',group:'state',rule:'',msg:'The frozen snapshot could not be built: '+nz.reason}]};
+  const snap=nz.snapshot;
   s.adoption={date:txt(input.date),attest:{confirmed:true,textVersion:ATTEST_VERSION,text:ATTEST_TEXT,byName:txt(input.byName),byTitle:txt(input.byTitle),at:now},
     adoptedAt:now,baselineHash:baselineHashOf(record),snapshot:snap};
   s.status='adopted';
@@ -1840,18 +2121,19 @@ function nextBaselineRecord(record,scenarioId){
   const st=clone(sn.state), t=nowIso(), base={asOf:validIso(txt(s.adoption.date))?txt(s.adoption.date):'',complete:{L1:false,L2:false,L3:false,L5:false,L7:false,L8:false,L9:false,OTHER:false},board:plainObj(st.board)?st.board:{votingSeats:''}};
   LIST_PATHS.forEach(function(p){ const k=p.slice('baseline.'.length); base[k]=Array.isArray(st[k])?st[k]:[]; });
   base.revenue=plainObj(st.revenueQ7)?st.revenueQ7:(plainObj(st.revenue)?st.revenue:{fiscalYear:'',totalForeignPct:'',sources:[]});
+  const note=sn.edition!==FORM_EDITION?'The adopted scenario was prepared for '+txt(sn.edition)+'; this tool is built for '+FORM_EDITION+'. The new baseline is copied as it was frozen, with every completeness confirmation cleared: check each area against the current form edition.':'';
   const r=normalizeRecord({id:uid('foci'),schema:SCHEMA_VERSION,created:t,updated:t,parentId:record.id,entity:plainObj(st.entity)?st.entity:{},baseline:base,scenarios:[],dismissed:{},
-    audit:[{ts:t,action:'Created',detail:'Next baseline from the adopted scenario “'+(txt(s.name)||'unnamed scenario')+'” (adopted '+txt(s.adoption.date)+') of “'+(txt(record.entity&&record.entity.legalName)||'unnamed entity')+'” '+record.id}]});
-  return {ok:true,record:r};
+    audit:[{ts:t,action:'Created',detail:'Next baseline from the adopted scenario “'+(txt(s.name)||'unnamed scenario')+'” (adopted '+txt(s.adoption.date)+') of “'+(txt(record.entity&&record.entity.legalName)||'unnamed entity')+'” '+record.id}].concat(note?[{ts:t,action:'Form edition differs',detail:note}]:[])});
+  return {ok:true,record:r,note:note};
 }
 /* On the user's click: confirm, store the new record, open it. The earlier record is not written. */
 async function startNextBaseline(scenarioId){
   if(!CUR) return {ok:false,reasons:[{code:'record',msg:'No entity is open.'}]};
   const res=nextBaselineRecord(CUR,scenarioId); if(!res.ok){ toast(res.reasons[0].msg); return res; }
   const s=findScenario(CUR,scenarioId);
-  const ok=await window.uiConfirm('Start a next baseline from “'+(txt(s.name)||'unnamed scenario')+'”?\n\nA new entity record is created whose baseline is the structure frozen when this scenario was adopted. The completeness confirmations are cleared, so each area is confirmed again. This record and its scenarios are not changed.',{ok:'Start next baseline',cancel:'Cancel'});
+  const ok=await window.uiConfirm('Start a next baseline from “'+(txt(s.name)||'unnamed scenario')+'”?\n\nA new entity record is created whose baseline is the structure frozen when this scenario was adopted. The completeness confirmations are cleared, so each area is confirmed again. This record and its scenarios are not changed.'+(res.note?'\n\nNote: '+res.note:''),{ok:'Start next baseline',cancel:'Cancel'});
   if(!ok) return {ok:false,cancelled:true};
-  await flushSave(); await storePut(res.record); await openRecord(res.record.id); toast('Next baseline started.');
+  await flushSave(); await storePut(res.record); await openRecord(res.record.id); toast('Next baseline started.'+(res.note?' Note: '+res.note:''));
   return res;
 }
 
@@ -1859,6 +2141,14 @@ async function startNextBaseline(scenarioId){
 const EXPORT_FORMAT='foci-prep-sf328-handoff', EXPORT_FORMAT_VERSION=1;
 const RESEARCH_BASIS={date:'2026-12-12',libraryRelease:'policy-nisp-20261210-fr-2026-25027',
   note:'DCSA web pages returned HTTP 403 and could not be read, so DCSA guidance on instruments, durations, fees, material change and changed-condition reporting is not represented.'};
+/* The ten items from a snapshot's own state, as evaluate() derives them. Every area counts as confirmed: the snapshot holds no confirmations, and an item that is Yes or No
+   in a snapshot can only have been so with its areas confirmed (an unconfirmed area makes a would-be No Undetermined). null when the derivation throws. */
+function snapshotItemsRederived(sn){
+  try{
+    const base=Object.assign({},sn.state); delete base.entity; base.complete={}; COMPLETE_KEYS.forEach(function(k){ base.complete[k]=true; });
+    return itemsOf({entity:plainObj(sn.state.entity)?sn.state.entity:{},baseline:base,scenarios:[],dismissed:{}});
+  }catch(e){ return null; }
+}
 /* exportRefusals(record, scenarioId) -> [{code, msg}]: every condition of 10.1, read from the adoption and its frozen snapshot only. Empty means export is allowed. */
 function exportRefusals(record,scenarioId){
   const out=[], add=function(code,msg){ out.push({code:code,msg:msg}); };
@@ -1876,7 +2166,17 @@ function exportRefusals(record,scenarioId){
   if(!txt(at.byName)) add('attestation','ADP-02: no name is entered with the attestation.');
   if(!txt(at.byTitle)) add('attestation','ADP-02: no title is entered with the attestation.');
   const sn=a.snapshot;
-  if(!frozenValid(sn)){ add('snapshot','The adoption has no readable frozen snapshot.'); return out; }
+  if(!frozenValid(sn)){ add('snapshot','The adoption has no readable frozen snapshot.'+(txt(a.snapshotRefused)?' It was refused: '+txt(a.snapshotRefused)+'.':'')); return out; }
+  /* DATA-02 (m-3): the adoption date is not earlier than the baseline date the snapshot was frozen against. An equal date is accepted. */
+  if(validIso(d)&&validIso(txt(sn.state.asOf))&&d<txt(sn.state.asOf)) add('date','DATA-02: the adoption date '+d+' is earlier than the baseline date '+txt(sn.state.asOf)+' in the snapshot.');
+  /* The answers are re-derived from the snapshot's own state: a state edited after adoption, or a crafted file, no longer matches the answers it carries (review m-1). */
+  const rd=snapshotItemsRederived(sn);
+  if(!rd) add('items','The ten items could not be re-derived from the state in the snapshot.');
+  else ITEM_KEYS.forEach(function(k){ const a0=sn.evaluation.items[k], b0=rd[k];
+    if(a0.answer!=='yes'&&a0.answer!=='no') return;
+    const rs=function(o){ return JSON.stringify(asList(o.reasons).map(function(x){ return [x&&x.rule,x&&x.msg]; })); };
+    if(a0.answer!==b0.answer) add('items',itemLabels([k])+' is '+a0.answer+' in the snapshot, but the state in the snapshot gives '+b0.answer+'.');
+    else if(rs(a0)!==rs(b0)) add('items',itemLabels([k])+': the reasons in the snapshot differ from the ones the state in the snapshot gives.'); });
   sn.evaluation.findings.filter(function(f){ return plainObj(f)&&f.sev==='error'; }).forEach(function(f){ add('error','Open error '+txt(f.rule)+': '+txt(f.msg)); });
   ITEM_KEYS.forEach(function(k){ const x=sn.evaluation.items[k].answer; if(x!=='yes'&&x!=='no') add('undetermined',itemLabels([k])+' is undetermined in the snapshot.'); });
   ITEM_KEYS.forEach(function(k){ const x=sn.baselineEval.items[k].answer; if(x!=='yes'&&x!=='no') add('undetermined','Baseline '+itemLabels([k])+' is undetermined in the snapshot.'); });
@@ -1903,6 +2203,14 @@ function q5JointVentureText(rec,answers,arrangements){
     return 'Joint venture '+(txt(a.name)||'(unnamed joint venture)')+(c?' ('+c+')':'')+': technology or IP is shared with a partner; no description of the technology is recorded.'
       +(txt(a.purpose)?' Purpose of the venture as recorded: '+txt(a.purpose)+'.':'')+(txt(a.controlling)?' Controlling partner as recorded: '+txt(a.controlling)+'.':''); }).join('\n');
 }
+/* Question 1 explanation when Yes rests only on a right on exercise (rule Q1-D4, OD-15): the owners rows then show holdings under 5% and nothing else says why Q1 is Yes.
+   Built only from the recorded rights (holder, effective country, the right as described, the percentage on exercise); it states facts and nothing else. */
+function q1ExerciseText(rec,items){
+  const it=items&&items['1']; if(!it||it.answer!=='yes'||!Array.isArray(it.reasons)||!it.reasons.length||!it.reasons.every(function(x){ return x&&x.rule==='Q1-D4'; })) return '';
+  return foreignOwners(rec).filter(function(o){ return txt(o.contingent)!==''||!isNaN(num(o.pctOnExercise)); }).map(function(o){
+    const c=effC(o);
+    return 'Right held by '+(txt(o.name)||'(unnamed holder)')+(c?' ('+c+')':'')+': '+(txt(o.contingent)||'right as recorded, not described')+'; percentage if the right is exercised: '+(isNaN(num(o.pctOnExercise))?'not recorded':pct(num(o.pctOnExercise)))+'.'; }).join('\n');
+}
 /* buildSf328Record(snapshot) -> the sf328Record of DESIGN.md 10.3, from the frozen state only. Rows carry no ids; the certification, documents, financials,
    remarks, other explanations and the audit trail are not exported. */
 function buildSf328Record(sn){
@@ -1917,15 +2225,19 @@ function buildSf328Record(sn){
       indirect:p.level==='Intermediate'||p.level==='Ultimate',rights:hasRights(p.name)}; }));
   const holdings=rows(rec,'baseline.affiliates').filter(function(a){ return txt(a.country)!==''&&!isUS(a.country); }).map(function(a){
     const jv=a.relation==='Joint venture';
-    return {name:txt(a.name),country:effC(a),address:txt(a.address),pct:txt(a.pctOwned),owner:txt(a.owner),mgmtOwned:false,mgmtDetail:'',jv:jv,purpose:txt(a.purpose),controlling:txt(a.controlling),techShare:jv&&a.techShare===true}; });
+    return {name:txt(a.name),country:txt(a.country),address:txt(a.address),pct:txt(a.pctOwned),owner:txt(a.owner),mgmtOwned:false,mgmtDetail:'',jv:jv,purpose:txt(a.purpose),controlling:txt(a.controlling),techShare:jv&&a.techShare===true}; });
   const mgmtForeign=rows(rec,'baseline.people').filter(function(p){ return inMgmt(p)&&nonUS(p.citizenship); }).map(function(p){
     return {name:txt(p.name),title:txt(p.title),roles:sfRoles(p),citizenship:txt(p.citizenship),immigration:txt(p.immigration),status:txt(p.clearance),ties:''}; });
+  const noMatchingAppointRight=foreignRightsOf(rec,['Elect or appoint directors','Appoint or remove officers or managers']).length===0;
   const controls=foreignRightsOf(rec,OWN_RIGHT_KINDS).map(function(x){
     const auth=txt(x.kind)+(txt(x.decisions)?': '+txt(x.decisions):'');
     return {person:txt(x.holder),title:'',citizenship:effC(x),authority:(x.basis==='Informal or oral understanding'?'Informal or oral understanding: ':'')+auth,basis:sfBasis(x.basis),
       consent:txt(x.acts),consentForeign:x.acts==='Only with consent of others'&&x.consentForeign===true}; })
     .concat(rows(rec,'baseline.people').filter(function(p){ return p.reportsToForeign===true; }).map(function(p){
-      return {person:txt(p.reportsToParty),title:'',citizenship:'',authority:'Takes direction from, or needs the approval of, this foreign person: '+(txt(p.name)||'(unnamed person)')+(txt(p.title)?', '+txt(p.title):''),basis:'Other',consent:'',consentForeign:false}; }));
+      return {person:txt(p.reportsToParty),title:'',citizenship:txt(p.reportsToCountry),authority:'Takes direction from, or needs the approval of, this foreign person: '+(txt(p.name)||'(unnamed person)')+(txt(p.title)?', '+txt(p.title):''),basis:'Other',consent:'',consentForeign:false}; }))
+    /* One row for each governing-body member whose Q4 Yes rests on the appointment alone: Q4-D7 and Q4-01 both fire (no foreign elect or appoint right is recorded) (OD-13, 10.3). */
+    .concat(noMatchingAppointRight?rows(rec,'baseline.people').filter(function(p){ return hasRole(p,'director')&&p.appointedByForeign===true; }).map(function(p){
+      return {person:txt(p.appointedBy),title:'',citizenship:txt(p.appointedByCountry),authority:'Appointed a member of the governing body: '+(txt(p.name)||'(unnamed person)')+(txt(p.title)?', '+txt(p.title):''),basis:'Other',consent:'',consentForeign:false}; }):[]);
   const arr=function(party,country,address,nature,pct){ return {party:party,country:country,address:address,nature:nature,pctIncome:pct,tech:'',sensitive:false,exportCtl:false,usgSupplier:false,usgDetail:'',substantial:false}; };
   const arrangements=rows(rec,'baseline.arrangements').map(function(a){ return {party:txt(a.party),country:effC(a),address:txt(a.address),nature:txt(a.nature),pctIncome:txt(a.pctIncome),tech:txt(a.tech),
       sensitive:a.sensitive===true,exportCtl:a.exportCtl===true,usgSupplier:a.usgSupplier===true,usgDetail:txt(a.usgDetail),substantial:a.substantial===true}; })
@@ -1946,6 +2258,7 @@ function buildSf328Record(sn){
   const nine=rows(rec,'baseline.otherFactors').map(function(x){ return txt(x.description); }).filter(Boolean).join('\n');
   const explain={}; if(nine) explain['9']=nine;
   const q5=q5JointVentureText(rec,answers,arrangements); if(q5) explain['5']=q5;
+  const q1=q1ExerciseText(rec,items); if(q1) explain['1']=q1;
   return {schema:SCHEMA_VERSION,
     org:{legalName:txt(ent.legalName),cage:txt(ent.cage),address:txt(ent.address),orgType:txt(ent.orgType),publiclyTraded:txt(ent.publiclyTraded),fyEnd:txt(ent.fyEnd),natureOfBusiness:txt(ent.natureOfBusiness),csa:'DCSA'},
     submission:{reason:'',consolidated:false,covered:covered,priorDate:validIso(txt(ent.lastSf328Date))?txt(ent.lastSf328Date):'',changeExplanation:''},
@@ -2086,11 +2399,12 @@ const ENTITY_FIELDS=[
   {path:'entity.isSubcontractor',label:'Performs as a subcontractor',type:'check'},
   {path:'entity.existingMitigation',label:'Existing FOCI mitigation instrument',type:'select',opts:MITIGATION.map(function(o){return [o,o||'Not set'];})},
   {path:'entity.proscribedAccess',label:'Requires or expects access to proscribed information',type:'check'},
-  {path:'entity.lastSf328Date',label:'Date of the last SF 328 submitted',type:'date'}
+  {path:'entity.lastSf328Date',label:'Date of the last SF 328 submitted',type:'date'},
+  {path:'baseline.asOf',label:'Baseline "as of" date',type:'date',hint:'The date the baseline describes. An adoption date cannot be earlier than it.'}
 ];
-function fid(path){ return 'f-'+path.replace(/\./g,'-'); }
+function fid(path){ if(path==='baseline.asOf') return 'baselineAsOf'; return 'f-'+path.replace(/\./g,'-'); }
 function fieldHtml(f){
-  const v=getPath(CUR,f.path), id=fid(f.path), lab='<label for="'+id+'">'+esc(f.label)+(f.req?' <span class="req">*</span>':'')+'</label>';
+  const v=getPath(CUR,f.path), id=esc(fid(f.path)), lab='<label for="'+id+'">'+esc(f.label)+(f.req?' <span class="req">*</span>':'')+'</label>';
   const hidden=(f.only&&CUR.entity.clearance!==f.only)?' hidden':'';
   if(f.type==='check') return '<div class="field check'+hidden+'" id="w-'+id+'"><input type="checkbox" id="'+id+'" data-path="'+esc(f.path)+'"'+(v===true?' checked':'')+'>'+lab+'</div>';
   let ctl;
@@ -2169,17 +2483,23 @@ function renderL4(){
 }
 /* Baseline evaluation page (DESIGN.md section 12, item 3). */
 const ANSWER_LABEL={yes:['Yes','warn'],no:['No','ok'],undetermined:['Undetermined','warn']};
+/* Lookups by a value that may have come from a file: an unknown answer or change is shown as undetermined, never thrown on. */
+function ansLabel(a){ return (typeof a==='string'&&hasOwn(ANSWER_LABEL,a))?ANSWER_LABEL[a]:ANSWER_LABEL.undetermined; }
+function chgLabel(c){ return (typeof c==='string'&&hasOwn(CHG_LABEL,c))?CHG_LABEL[c]:CHG_LABEL.undetermined; }
+function asList(x){ return Array.isArray(x)?x:[]; }
 function renderEval(){
   const box=document.getElementById('evalView'); if(!box) return;
   if(!CUR){ box.innerHTML=''; return; }
   const ev=evaluateBaseline(CUR);
   const body=FORM_ITEMS.map(function(it){
-    const o=ev.items[it.key], lab=ANSWER_LABEL[o.answer];
+    const o=ev.items[it.key], lab=ansLabel(o.answer);
     const detail=o.reasons.map(function(x){ return '<div class="small"><b>'+esc(x.rule)+'</b> '+esc(x.msg)+'</div>'; }).join('')
       +o.causes.map(function(x){ return '<div class="small muted">'+esc(x.msg)+'</div>'; }).join('');
-    return '<tr data-item="'+esc(it.key)+'"><td>'+esc(it.label)+'</td><td>'+esc(it.wording)+'</td><td class="ans" data-answer="'+esc(o.answer)+'"><span class="chip '+lab[1]+'">'+esc(lab[0])+'</span></td><td>'+detail+'</td></tr>';
+    return '<tr data-item="'+esc(it.key)+'"><td>'+esc(it.label)+'</td><td>'+esc(it.wording)+'</td><td class="ans" data-answer="'+esc(o.answer)+'"><span class="chip '+esc(lab[1])+'">'+esc(lab[0])+'</span></td><td>'+detail+'</td></tr>';
   }).join('');
-  const fnd=ev.findings.filter(function(f){ return !f.reviewed; });
+  const fnd=ev.findings.filter(function(f){ return !f.reviewed; }), rvd=ev.findings.filter(function(f){ return f.reviewed; });
+  const findOne=function(f){ return '<div class="find '+esc(f.sev)+'" data-rule="'+esc(f.rule)+'"><div class="fh">'+esc(f.title)+'</div><div>'+esc(f.msg)+'</div><div class="fr">'+esc(f.rule)+' \u00b7 '+esc(f.ref)+'</div>'
+    +(f.reviewed?'<div class="fa"><span class="small muted">Reviewed: '+esc((hasOwn(CUR.dismissed,f.key)&&CUR.dismissed[f.key].note)||'(no note)')+'</span></div>':'')+'</div>'; };
   box.innerHTML='<h2>Baseline evaluation</h2>'
     +'<p class="small">Form edition: <b id="evalEdition">'+esc(FORM_EDITION)+'</b>. This page shows the ten Yes/No items of the form for the baseline recorded so far. An item that depends on an area not yet confirmed complete, or on a blank entry, is shown as Undetermined, never as No. There is no outcome class until a scenario exists.</p>'
     +'<div id="evalStatements"></div>'
@@ -2188,8 +2508,9 @@ function renderEval(){
     +'<p class="small" id="evalTierNotice">'+esc(TIER_NOTICE)+'</p>'+(ev.tier.usesVote?'<p class="small" id="evalVoteNote">'+esc(TIER_VOTE_NOTE)+'</p>':'')
     +costBlockHtml(costSlot(),'evalCost')+'</div>'
     +'<h3 style="margin-top:12px">Remaining 117.11(b) factors</h3><table class="eval" id="evalFactors"><thead><tr><th>Factor</th><th>Baseline</th></tr></thead><tbody>'
-    +ev.factors.map(function(f){ return '<tr data-factor="'+f.n+'"><td><b>'+esc(f.ref)+'</b> '+esc(f.text)+'</td><td data-status="'+esc(f.status)+'">'+esc(f.status)+'. '+esc(f.detail)+'</td></tr>'; }).join('')+'</tbody></table>'
-    +(fnd.length?'<h3 style="margin-top:12px">Findings</h3>'+fnd.map(function(f){ return '<div class="find '+esc(f.sev)+'" data-rule="'+esc(f.rule)+'"><div class="fh">'+esc(f.title)+'</div><div>'+esc(f.msg)+'</div><div class="fr">'+esc(f.rule)+' \u00b7 '+esc(f.ref)+'</div></div>'; }).join(''):'');
+    +ev.factors.map(function(f){ return '<tr data-factor="'+esc(f.n)+'"><td><b>'+esc(f.ref)+'</b> '+esc(f.text)+'</td><td data-status="'+esc(f.status)+'">'+esc(f.status)+'. '+esc(f.detail)+'</td></tr>'; }).join('')+'</tbody></table>'
+    +(fnd.length?'<h3 style="margin-top:12px">Findings</h3>'+fnd.map(findOne).join(''):'')
+    +(rvd.length?'<details id="evalReviewed"><summary class="small">'+esc(String(rvd.length))+' reviewed warning(s)</summary>'+rvd.map(findOne).join('')+'</details>':'');
   document.getElementById('evalStatements').appendChild(statementsEl(true));
 }
 function renderEntity(){
@@ -2248,6 +2569,9 @@ function scnListHtml(){
     const locked=s.status==='adopted';
     return '<div class="dcard" data-scn="'+esc(s.id)+'"><h3>'+esc(txt(s.name)||'(unnamed scenario)')+'</h3>'
       +'<div class="meta">'+scnChip(s)+'<span>'+esc(plural(s.ops.length,'change'))+'</span><span data-scn-class="'+esc(res.outcome.cls)+'">Outcome: '+esc(res.outcome.label)+'</span><span data-scn-tier="1">Tier indication: '+esc(tierShort(res.tier.scenario))+'</span>'+(ch.length?'<span>Answers that differ: '+esc(ch.map(function(x){ return x.label; }).join(', '))+'</span>':'')+'</div>'
+      +'<div class="small" data-scn-classdef="1">'+esc(res.outcome.label)+': '+esc(res.outcome.definition)+'</div>'
+      +'<div class="small" data-scn-negated="1">'+esc(res.outcome.negatedLine)+'</div>'
+      +statementsHtml(true)
       +(txt(s.description)?'<div class="small muted">'+esc(s.description)+'</div>':'')
       +'<div class="acts"><button class="btn primary small" type="button" data-act="sopen">Open</button>'
       +(locked?'':'<button class="btn small" type="button" data-act="srename">Rename</button>'
@@ -2299,9 +2623,9 @@ function scnSetHtml(s,ap,editable){
     +SET_PATHS.map(function(p){
       const id='sv-'+p.replace(/\./g,'-'), v=getPath(ap.state,p), b=getPath(bs,p);
       const ctl=p==='revenue.basis'
-        ?'<select id="'+id+'" data-spath="'+esc(p)+'"'+(editable?'':' disabled')+'>'+REVENUE_BASIS.map(function(o){ return '<option value="'+esc(o)+'"'+(String(v||'')===o?' selected':'')+'>'+esc(o||'Not set')+'</option>'; }).join('')+'</select>'
-        :'<input type="text" id="'+id+'" data-spath="'+esc(p)+'" value="'+esc(v)+'"'+(editable?'':' disabled')+'>';
-      return '<div class="field"><label for="'+id+'">'+esc(SET_LABELS[p])+'</label><div class="hint">Baseline: '+esc(txt(b)||'not set')+'</div>'+ctl+'</div>'; }).join('')+'</div></div>';
+        ?'<select id="'+esc(id)+'" data-spath="'+esc(p)+'"'+(editable?'':' disabled')+'>'+REVENUE_BASIS.map(function(o){ return '<option value="'+esc(o)+'"'+(String(v||'')===o?' selected':'')+'>'+esc(o||'Not set')+'</option>'; }).join('')+'</select>'
+        :'<input type="text" id="'+esc(id)+'" data-spath="'+esc(p)+'" value="'+esc(v)+'"'+(editable?'':' disabled')+'>';
+      return '<div class="field"><label for="'+esc(id)+'">'+esc(SET_LABELS[p])+'</label><div class="hint">Baseline: '+esc(txt(b)||'not set')+'</div>'+ctl+'</div>'; }).join('')+'</div></div>';
 }
 function opRow(s,o,rec){
   if(o.op==='add'&&plainObj(o.row)) return o.row;
@@ -2321,25 +2645,25 @@ function describeOp(s,o,rec){
 }
 function scnOpsHtml(s,editable){
   return '<h3>Changes in this scenario</h3>'+(s.ops.length?s.ops.map(function(o,i){
-    return '<div class="sop" data-sop="'+esc(o.id)+'"><div class="sh"><b>'+(i+1)+'.</b> <span>'+esc(describeOp(s,o))+'</span></div>'
+    return '<div class="sop" data-sop="'+esc(o.id)+'"><div class="sh"><b>'+esc(i+1)+'.</b> <span>'+esc(describeOp(s,o))+'</span></div>'
       +'<div class="field"><label for="snote-'+esc(o.id)+'">What changes in the real world (optional)</label><textarea id="snote-'+esc(o.id)+'" data-snote="'+esc(o.id)+'"'+(editable?'':' disabled')+'>'+esc(o.note)+'</textarea></div>'
       +(editable?'<button class="btn small danger" type="button" data-act="sundo" data-op="'+esc(o.id)+'">Take out this change</button>':'')+'</div>'; }).join(''):'<div class="small muted">No changes yet. An empty scenario is evaluated as the baseline.</div>');
 }
 function scnDiffHtml(ev){
   const ch=ev.diff.filter(function(x){ return x.change==='yes->no'||x.change==='no->yes'; }), und=ev.diff.filter(function(x){ return x.change==='undetermined'; });
-  const sum=(ch.length?plural(ch.length,'answer')+' differ from the baseline: '+ch.map(function(x){ return x.label+' ('+CHG_LABEL[x.change]+')'; }).join(', ')+'.':'No Yes or No answer differs from the baseline.')
+  const sum=(ch.length?plural(ch.length,'answer')+' differ from the baseline: '+ch.map(function(x){ return x.label+' ('+chgLabel(x.change)+')'; }).join(', ')+'.':'No Yes or No answer differs from the baseline.')
     +(und.length?' '+plural(und.length,'item')+' undetermined on one side or both.':'');
   const block=function(title,reasons,causes){ return (reasons.length||causes.length)?'<div class="small"><b>'+esc(title)+'</b></div>'
     +reasons.map(function(x){ return '<div class="small"><b>'+esc(x.rule)+'</b> '+esc(x.msg)+'</div>'; }).join('')+causes.map(function(x){ return '<div class="small muted">'+esc(x.msg)+'</div>'; }).join(''):''; };
   return '<h3>The ten items: baseline and scenario</h3><p class="small" id="diffSummary">'+esc(sum)+'</p>'
     +'<table class="eval" id="diffTable"><thead><tr><th>Item</th><th>Form wording</th><th>Baseline</th><th>Scenario</th><th>Change</th><th>Reasons</th></tr></thead><tbody>'
     +ev.diff.map(function(d){
-      const bl=ANSWER_LABEL[d.baseline], sl=ANSWER_LABEL[d.scenario];
+      const bl=ansLabel(d.baseline), sl=ansLabel(d.scenario);
       return '<tr data-item="'+esc(d.key)+'"><td>'+esc(d.label)+'</td><td>'+esc(d.wording)+'</td>'
-        +'<td class="base" data-answer="'+esc(d.baseline)+'"><span class="chip '+bl[1]+'">'+esc(bl[0])+'</span></td>'
-        +'<td class="scn" data-answer="'+esc(d.scenario)+'"><span class="chip '+sl[1]+'">'+esc(sl[0])+'</span></td>'
-        +'<td class="chg" data-change="'+esc(d.change)+'">'+esc(CHG_LABEL[d.change])+'</td>'
-        +'<td>'+block('Baseline',d.reasonsBaseline,d.causesBaseline)+block('Scenario',d.reasonsScenario,d.causesScenario)+'</td></tr>'; }).join('')+'</tbody></table>';
+        +'<td class="base" data-answer="'+esc(d.baseline)+'"><span class="chip '+esc(bl[1])+'">'+esc(bl[0])+'</span></td>'
+        +'<td class="scn" data-answer="'+esc(d.scenario)+'"><span class="chip '+esc(sl[1])+'">'+esc(sl[0])+'</span></td>'
+        +'<td class="chg" data-change="'+esc(d.change)+'">'+esc(chgLabel(d.change))+'</td>'
+        +'<td>'+block('Baseline',asList(d.reasonsBaseline),asList(d.causesBaseline))+block('Scenario',asList(d.reasonsScenario),asList(d.causesScenario))+'</td></tr>'; }).join('')+'</tbody></table>';
 }
 function scnFindHtml(ev){
   const f=ev.findings.filter(function(x){ return !x.reviewed; }), t=tally(ev.findings);
@@ -2350,20 +2674,21 @@ function scnFindHtml(ev){
    Each view builds its HTML from scenarioResult(). All user text goes through esc(). The three required statements and the disclaimer
    are the constants of section 9; every view shows them and the form edition. The order of scenarios is the order they were created;
    nothing here sorts or marks a scenario by class, tier or outcome. Nothing here proposes a change. */
-function statementsHtml(){
-  return '<div class="statements" role="note">'+STATEMENTS.map(function(s){ return '<p data-statement="'+esc(s.id)+'">'+esc(s.text)+'</p>'; }).join('')
+function statementsHtml(compact){
+  return '<div class="statements'+(compact?' compact':'')+'" role="note">'+STATEMENTS.map(function(s){ return '<p data-statement="'+esc(s.id)+'">'+esc(s.text)+'</p>'; }).join('')
     +'<p class="small muted" data-statement="disclaimer">'+esc(DISCLAIMER)+'</p></div>';
 }
-function answerChip(a){ const l=ANSWER_LABEL[a]||ANSWER_LABEL.undetermined; return '<span class="chip '+l[1]+'">'+esc(l[0])+'</span>'; }
-function tierShort(t){ return (t&&t.indicated)?(t.range?t.low+' to '+t.high:t.low):'not indicated yet'; }
-function itemLabels(keys){ return keys.map(function(k){ return FORM_ITEMS.find(function(i){ return i.key===k; }).label; }).join(', ')||'none'; }
+function answerChip(a){ const l=ansLabel(a); return '<span class="chip '+esc(l[1])+'">'+esc(l[0])+'</span>'; }
+function tierShort(t){ return (t&&t.indicated)?(t.range?String(t.low)+' to '+String(t.high):String(t.low)):'not indicated yet'; }
+function itemLabels(keys){ return asList(keys).map(function(k){ const it=FORM_ITEMS.find(function(i){ return i.key===k; }); return it?it.label:'(unknown item)'; }).join(', ')||'none'; }
 function outcomeHtml(res,pre){
   const o=res.outcome;
-  let h='<div class="outcome" id="'+pre+'Outcome" data-class="'+esc(o.cls)+'"><p class="oc"><b id="'+pre+'Class">'+esc(o.label)+'</b>'
-    +(o.provisional&&o.cls!=='incomplete'?' <span class="chip warn" id="'+pre+'Prov">'+esc(o.provisionalText)+'</span>':'')+'</p>'
-    +'<p id="'+pre+'ClassDef">'+esc(o.definition)+'</p><p class="small" id="'+pre+'NegatedDef">'+esc(o.negatedLine)+'</p>';
-  if(o.causes.length) h+='<ul class="small" id="'+pre+'Causes">'+o.causes.map(function(c){ return '<li>'+esc(c.msg)+'</li>'; }).join('')+'</ul>';
-  else h+='<ul class="small" id="'+pre+'Lists"><li>Yes in the baseline: '+esc(itemLabels(o.baselineYes))+'.</li><li>Yes in this scenario: '+esc(itemLabels(o.scenarioYes))+'.</li>'
+  const ep=esc(pre);
+  let h='<div class="outcome" id="'+ep+'Outcome" data-class="'+esc(o.cls)+'"><p class="oc"><b id="'+ep+'Class">'+esc(o.label)+'</b>'
+    +(o.provisional&&o.cls!=='incomplete'?' <span class="chip warn" id="'+ep+'Prov">'+esc(o.provisionalText)+'</span>':'')+'</p>'
+    +'<p id="'+ep+'ClassDef">'+esc(o.definition)+'</p><p class="small" id="'+ep+'NegatedDef">'+esc(o.negatedLine)+'</p>';
+  if(asList(o.causes).length) h+='<ul class="small" id="'+ep+'Causes">'+o.causes.map(function(c){ return '<li>'+esc(c.msg)+'</li>'; }).join('')+'</ul>';
+  else h+='<ul class="small" id="'+ep+'Lists"><li>Yes in the baseline: '+esc(itemLabels(o.baselineYes))+'.</li><li>Yes in this scenario: '+esc(itemLabels(o.scenarioYes))+'.</li>'
     +'<li>Yes in the scenario and No in the baseline: '+esc(itemLabels(o.added))+'.</li><li>Yes in the baseline and No in the scenario: '+esc(itemLabels(o.cleared))+'.</li>'
     +'<li>Instrument tier indication compared with the baseline: '+esc(o.tierChange)+'.</li></ul>';
   return h+'</div>';
@@ -2371,35 +2696,36 @@ function outcomeHtml(res,pre){
 function diffTableHtml(res,pre){
   const block=function(title,reasons,causes){ return (reasons.length||causes.length)?'<div class="small"><b>'+esc(title)+'</b></div>'
     +reasons.map(function(x){ return '<div class="small"><b>'+esc(x.rule)+'</b> '+esc(x.msg)+'</div>'; }).join('')+causes.map(function(x){ return '<div class="small muted">'+esc(x.msg)+'</div>'; }).join(''):''; };
-  return '<table class="eval" id="'+pre+'DiffTable"><thead><tr><th>Item</th><th>Form wording</th><th>Baseline</th><th>Scenario</th><th>Change</th><th>Reasons</th></tr></thead><tbody>'
+  return '<table class="eval" id="'+esc(pre)+'DiffTable"><thead><tr><th>Item</th><th>Form wording</th><th>Baseline</th><th>Scenario</th><th>Change</th><th>Reasons</th></tr></thead><tbody>'
     +res.evaluation.diff.map(function(d){
       return '<tr data-item="'+esc(d.key)+'"><td>'+esc(d.label)+'</td><td>'+esc(d.wording)+'</td><td data-answer="'+esc(d.baseline)+'">'+answerChip(d.baseline)+'</td>'
-        +'<td data-answer="'+esc(d.scenario)+'">'+answerChip(d.scenario)+'</td><td data-change="'+esc(d.change)+'">'+esc(CHG_LABEL[d.change])+'</td>'
-        +'<td>'+block('Baseline',d.reasonsBaseline,d.causesBaseline)+block('Scenario',d.reasonsScenario,d.causesScenario)+'</td></tr>'; }).join('')+'</tbody></table>';
+        +'<td data-answer="'+esc(d.scenario)+'">'+answerChip(d.scenario)+'</td><td data-change="'+esc(d.change)+'">'+esc(chgLabel(d.change))+'</td>'
+        +'<td>'+block('Baseline',asList(d.reasonsBaseline),asList(d.causesBaseline))+block('Scenario',asList(d.reasonsScenario),asList(d.causesScenario))+'</td></tr>'; }).join('')+'</tbody></table>';
 }
 function factorsHtml(res,pre){
-  return '<table class="eval" id="'+pre+'Factors"><thead><tr><th>Factor</th><th>Baseline</th><th>Scenario</th></tr></thead><tbody>'
-    +res.factors.scenario.map(function(f,i){ const b=res.factors.baseline[i];
-      return '<tr data-factor="'+f.n+'"><td><b>'+esc(f.ref)+'</b> '+esc(f.text)+'</td><td data-status="'+esc(b.status)+'">'+esc(b.status)+'. '+esc(b.detail)+'</td><td data-status="'+esc(f.status)+'">'+esc(f.status)+'. '+esc(f.detail)+'</td></tr>'; }).join('')+'</tbody></table>';
+  const fb=asList(res.factors&&res.factors.baseline);
+  return '<table class="eval" id="'+esc(pre)+'Factors"><thead><tr><th>Factor</th><th>Baseline</th><th>Scenario</th></tr></thead><tbody>'
+    +asList(res.factors&&res.factors.scenario).map(function(f,i){ const b=plainObj(fb[i])?fb[i]:{status:'',detail:''};
+      return '<tr data-factor="'+esc(f.n)+'"><td><b>'+esc(f.ref)+'</b> '+esc(f.text)+'</td><td data-status="'+esc(b.status)+'">'+esc(b.status)+'. '+esc(b.detail)+'</td><td data-status="'+esc(f.status)+'">'+esc(f.status)+'. '+esc(f.detail)+'</td></tr>'; }).join('')+'</tbody></table>';
 }
 /* The cost slot, shown the same way on the baseline evaluation page and the result page: cited entries when there are any, otherwise TIER-11's message. */
 function costBlockHtml(c,id){
-  return '<div id="'+id+'" class="small">'+(c.entries.length?c.entries.map(function(e){ return '<div data-cost="1">'+esc(e.instrument)+': '+esc(e.figure)+' ('+esc(e.source.id)+', '+esc(e.source.title)+', '+esc(e.source.date)+', '+esc(e.source.pinpoint)+')</div>'; }).join(''):'<div data-rule="TIER-11">'+esc(c.message)+'</div>')
+  return '<div id="'+esc(id)+'" class="small">'+(c.entries.length?c.entries.map(function(e){ return '<div data-cost="1">'+esc(e.instrument)+': '+esc(e.figure)+' ('+esc(e.source.id)+', '+esc(e.source.title)+', '+esc(e.source.date)+', '+esc(e.source.pinpoint)+')</div>'; }).join(''):'<div data-rule="TIER-11">'+esc(c.message)+'</div>')
     +(c.note?'<div>'+esc(c.note)+'</div>':'')+'</div>';
 }
 function costHtml(res,pre){ return costBlockHtml(res.cost,pre+'Cost'); }
 function tierHtml(res,pre){
   const b=res.tier.baseline, s=res.tier.scenario;
   const over=res.evaluation.evaluation.findings.filter(function(x){ return /^TIER-(06|07|08|09|10)$/.test(x.rule)&&!x.reviewed; });
-  return '<div id="'+pre+'Tier"><p>Baseline: <span id="'+pre+'TierBase">'+esc(b.text)+'</span></p>'
-    +'<p>This scenario: <b id="'+pre+'TierScn">'+esc(s.text)+'</b>'+(s.indicated?' <span class="muted small">(basis '+esc(s.basis)+')</span>':'')+'</p>'
-    +'<p class="small" id="'+pre+'TierNotice">'+esc(TIER_NOTICE)+'</p>'
-    +((b.usesVote||s.usesVote)?'<p class="small" id="'+pre+'VoteNote">'+esc(TIER_VOTE_NOTE)+'</p>':'')
+  return '<div id="'+esc(pre)+'Tier"><p>Baseline: <span id="'+esc(pre)+'TierBase">'+esc(b.text)+'</span></p>'
+    +'<p>This scenario: <b id="'+esc(pre)+'TierScn">'+esc(s.text)+'</b>'+(s.indicated?' <span class="muted small">(basis '+esc(s.basis)+')</span>':'')+'</p>'
+    +'<p class="small" id="'+esc(pre)+'TierNotice">'+esc(TIER_NOTICE)+'</p>'
+    +((b.usesVote||s.usesVote)?'<p class="small" id="'+esc(pre)+'VoteNote">'+esc(TIER_VOTE_NOTE)+'</p>':'')
     +over.map(function(x){ return '<div class="find '+esc(x.sev)+'" data-rule="'+esc(x.rule)+'"><div class="fh">'+esc(x.title)+'</div><div>'+esc(x.msg)+'</div><div class="fr">'+esc(x.rule)+' · '+esc(x.ref)+'</div></div>'; }).join('')
     +costHtml(res,pre)+'</div>';
 }
 /* Agency names (OD-12 (a)): user text says DCSA; this line maps the names the sources use, from foci_sources.md OQ-9. It states no relationship between them. */
-const AGENCY_GLOSSARY='Names in the sources: 32 CFR Part 117 says "CSA" [S03]; DoDM 5220.22 Volume 2 says "DSS" [S05]; SF 328 REV. 7/2026 names the Department of War [S01]. This tool says "DCSA".';
+const AGENCY_GLOSSARY='Names in the sources: 32 CFR Part 117 says "CSA" [S03]; DoDM 5220.32 Volume 2 says "DSS" [S05]; SF 328 REV. 7/2026 names the Department of War [S01]. This tool says "DCSA".';
 /* Reporting panel (DESIGN.md section 8): REP warnings for a cleared entity, ELIG notes for an uncleared one. It states duties and their sources; it proposes nothing. */
 function reportingHtml(res,pre){
   const rp=reportingOf(res), list=rp.clearance==='cleared'?rp.rep:(rp.clearance==='uncleared'?rp.elig:[]);
@@ -2407,8 +2733,8 @@ function reportingHtml(res,pre){
     :(rp.clearance==='uncleared'?'This entity is not cleared, so the changed-condition reporting duties of 32 CFR 117.8(c)(7) are not shown. Eligibility notes are shown instead.'
     :'Clearance status is not set on the entity profile, so neither reporting warnings nor eligibility notes are shown.');
   const none=rp.clearance==='unset'?'':'<p class="small" data-reporting-none="1">'+esc(rp.clearance==='cleared'?'None of this tool\'s reporting rules fires for the changes entered. That is not a statement that no report is due.':'None of this tool\'s eligibility notes applies to the changes entered.')+'</p>';
-  return '<div id="'+pre+'Reporting" class="reporting" data-clearance="'+esc(rp.clearance)+'"><p class="small" id="'+pre+'ReportingIntro">'+esc(intro)+'</p>'
-    +'<p class="small muted" id="'+pre+'ReportingGlossary">'+esc(AGENCY_GLOSSARY)+'</p>'
+  return '<div id="'+esc(pre)+'Reporting" class="reporting" data-clearance="'+esc(rp.clearance)+'"><p class="small" id="'+esc(pre)+'ReportingIntro">'+esc(intro)+'</p>'
+    +'<p class="small muted" id="'+esc(pre)+'ReportingGlossary">'+esc(AGENCY_GLOSSARY)+'</p>'
     +(list.length?list.map(function(x){ return '<div class="find '+esc(x.sev)+'" data-rule="'+esc(x.rule)+'"><div class="fh">'+esc(x.title)+'</div><div>'+esc(x.msg)+'</div><div class="fr">'+esc(x.rule)+' \u00b7 '+esc(x.ref)+'</div></div>'; }).join(''):none)+'</div>';
 }
 /* The findings the result page lists and counts: the TIER, REP and ELIG findings have their own sections. The printed report counts the same ones. */
@@ -2421,12 +2747,14 @@ function resFindingsHtml(res){
 function adoptionBlockHtml(s,pre){
   const a=s.adoption; if(s.status!=='adopted'||!plainObj(a)) return '';
   const at=plainObj(a.attest)?a.attest:{};
-  return '<div class="statements" id="'+pre+'Adoption"><p><b>Adopted</b> on <span id="'+pre+'AdoptedDate">'+esc(a.date)+'</span> by '+esc(at.byName)+', '+esc(at.byTitle)+'.</p><p class="small" id="'+pre+'AttestText">'+esc(at.text)+'</p></div>';
+  return '<div class="statements" id="'+esc(pre)+'Adoption"><p><b>Adopted</b> on <span id="'+esc(pre)+'AdoptedDate">'+esc(a.date)+'</span> by '+esc(at.byName)+', '+esc(at.byTitle)+'.</p><p class="small" id="'+esc(pre)+'AttestText">'+esc(at.text)+'</p></div>';
 }
 /* Actions on the result page. The export button exists only on an adopted scenario. */
 function resultActionsHtml(s){
+  const refused=(s.status==='adopted'&&!frozenOf(s))?'<div class="find error" id="resSnapshotRefused" role="alert"><div class="fh">The frozen snapshot of this adoption was not accepted</div><div>'
+    +esc(txt(plainObj(s.adoption)&&s.adoption.snapshotRefused)||'It is missing or not readable.')+' The figures below are evaluated live from the baseline and are not the adopted result; nothing can be exported from this adoption.</div></div>':'';
   if(s.status==='draft') return '<div class="scn-actions" id="resActions"><button class="btn primary" type="button" id="btnAdopt" data-act="sadopt">Mark adopted…</button></div>';
-  if(s.status==='adopted') return adoptionBlockHtml(s,'res')+'<div class="scn-actions" id="resActions"><button class="btn primary" type="button" id="btnExport" data-act="sexport">Export for the SF 328 tool…</button>'
+  if(s.status==='adopted') return adoptionBlockHtml(s,'res')+refused+'<div class="scn-actions" id="resActions"><button class="btn primary" type="button" id="btnExport" data-act="sexport">Export for the SF 328 tool…</button>'
     +'<button class="btn" type="button" id="btnReopen" data-act="sreopen">Reopen as draft</button>'
     +'<button class="btn" type="button" id="btnNextBaseline" data-act="snext">Start next baseline from this scenario…</button></div>';
   return '';
@@ -2452,7 +2780,7 @@ function compareHtml(r){
     return '<tr data-item="'+esc(it.key)+'"><td>'+esc(it.label)+'</td><td>'+answerChip(be.items[it.key].answer)+'</td>'
       +rs.map(function(x,i){ const a=x.evaluation.evaluation.items[it.key].answer; return '<td data-scn="'+esc(list[i].id)+'" data-answer="'+esc(a)+'">'+answerChip(a)+'</td>'; }).join('')+'</tr>'; }).join('');
   const cls='<tr data-row="class"><td>Outcome</td><td class="muted">None: the baseline has no outcome class</td>'
-    +rs.map(function(x,i){ const o=x.outcome; return '<td data-scn="'+esc(list[i].id)+'" data-class="'+esc(o.cls)+'">'+esc(o.label)+(o.provisional&&o.cls!=='incomplete'?' ('+esc(o.provisionalText)+')':'')+'</td>'; }).join('')+'</tr>';
+    +rs.map(function(x,i){ const o=x.outcome; return '<td data-scn="'+esc(list[i].id)+'" data-class="'+esc(o.cls)+'"><b>'+esc(o.label)+'</b>'+(o.provisional&&o.cls!=='incomplete'?' ('+esc(o.provisionalText)+')':'')+'<div class="small" data-class-def="1">'+esc(o.definition)+'</div><div class="small" data-negated-def="1">'+esc(o.negatedLine)+'</div></td>'; }).join('')+'</tr>';
   const tr='<tr data-row="tier"><td>Instrument tier indication</td><td>'+esc(be.tier.text)+'</td>'
     +rs.map(function(x,i){ return '<td data-scn="'+esc(list[i].id)+'">'+esc(x.tier.scenario.text)+'</td>'; }).join('')+'</tr>';
   return '<h2>Compare scenarios</h2><p class="small">Form edition: <b id="compareEdition">'+esc(FORM_EDITION)+'</b>. The baseline and each scenario are shown in the order they were created. The tool evaluates only the changes you entered.</p>'
@@ -2469,7 +2797,7 @@ function printHtml(r,s){
   const keep=CUR; CUR=r;
   try{
     const res=scenarioResult(r,s), t=tally(resCountedFindings(res));
-    const ops=s.ops.map(function(o,i){ return '<tr><td>'+(i+1)+'</td><td>'+esc(describeOp(s,o))+'</td><td>'+esc(o.note)+'</td></tr>'; }).join('');
+    const ops=s.ops.map(function(o,i){ return '<tr><td>'+esc(i+1)+'</td><td>'+esc(describeOp(s,o))+'</td><td>'+esc(o.note)+'</td></tr>'; }).join('');
     return '<h1>FOCI Prep Tool scenario report: '+esc(txt(r.entity.legalName)||'untitled entity')+'</h1>'
       +'<p>Scenario: <b>'+esc(txt(s.name)||'(unnamed scenario)')+'</b> ('+esc(SCN_STATUS_LABEL[s.status]||s.status)+') · Form edition: <b id="printEdition">'+esc(res.edition)+'</b> · prepared with '+esc(PRODUCT)+' v'+esc(RELEASE_VERSION)+' on '+esc(todayIso())+'</p>'
       +adoptionBlockHtml(s,'prt')
@@ -2534,10 +2862,13 @@ function openExportDialog(scId){
     if(sn){
       let sf=null; try{ sf=buildSf328Record(sn); }catch(e){ sf=null; }
       const t=mk('table',{cls:'sum',id:'expSummaryTable'});
-      const row=function(l,v){ const tr=mk('tr'); tr.appendChild(mk('td',null,l)); tr.appendChild(mk('td',null,v)); t.appendChild(tr); };
+      /* A value given as a list is shown as one line each (the outcome class is followed by its definition and the Negated sentence). */
+      const row=function(l,v){ const tr=mk('tr'), td=mk('td'); tr.appendChild(mk('td',null,l));
+        if(Array.isArray(v)) v.forEach(function(x,i){ td.appendChild(mk('div',i?{cls:'small'}:null,x)); }); else td.textContent=v;
+        tr.appendChild(td); t.appendChild(tr); };
       row('Form edition',sn.edition); row('Entity',(txt(sn.state.entity&&sn.state.entity.legalName)||'(unnamed entity)')+(txt(sn.state.entity&&sn.state.entity.cage)?' (CAGE '+txt(sn.state.entity.cage)+')':''));
       row('Scenario',txt(sn.scenario.name)||'(unnamed scenario)'); row('Adopted',txt(a.date)+' by '+txt(at.byName)+', '+txt(at.byTitle));
-      row('Outcome',sn.outcome.label); row('Instrument tier indication',sn.tier.scenario.text);
+      row('Outcome',[sn.outcome.label,sn.outcome.definition,sn.outcome.negatedLine]); row('Instrument tier indication',sn.tier.scenario.text);
       row('Substance check',sn.check.complete?'Complete and current':'Not complete and current');
       ITEM_KEYS.forEach(function(k){ row(sn.evaluation.items[k].label,(sn.evaluation.items[k].answer==='yes'?'Yes':(sn.evaluation.items[k].answer==='no'?'No':'Undetermined'))+' (baseline: '+(sn.baselineEval.items[k].answer==='yes'?'Yes':(sn.baselineEval.items[k].answer==='no'?'No':'Undetermined'))+')'); });
       if(sf) exportRowCounts(sf).forEach(function(x){ row(x[0]+' exported',String(x[1])); });
@@ -2590,7 +2921,8 @@ function refreshSC(){
   c.questions.forEach(function(q){
     const el=document.getElementById('sc-ref-'+q.id); if(!el) return;
     el.innerHTML=q.reflected===true?'<span class="chip ok" data-reflected="yes">Reflected in the recorded structure</span>'
-      :q.reflected===false?'<span class="chip err" data-reflected="no">Not reflected in the recorded structure</span> <span class="muted">'+esc(q.rule)+'</span>':''; });
+      :q.reflected===false?'<span class="chip err" data-reflected="no">Not reflected in the recorded structure</span> <span class="muted">'+esc(q.rule)+'</span>'
+      :q.contradicted===true?'<span class="chip err" data-contradicted="yes">The record shows what this question asks about</span> <span>'+esc(scContradictionMsg(q.id,q.rows))+'</span>':''; });
 }
 function scnEditorHtml(s){
   const ap=applyScenario(CUR,s), editable=s.status==='draft';

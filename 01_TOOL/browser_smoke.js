@@ -4,6 +4,11 @@
    release in headless Chrome (or Edge) from a file:// URL, exactly as a user
    would, and checks the things only a real browser can show:
      - the CSP really blocks a network request (a page fetch is refused)
+     - the CSP allows only the application's own script block by hash: injected
+       markup with an inline event handler does not run (review B-1)
+     - a crafted backup (a frozen snapshot whose factor number breaks out of an
+       attribute, with its count and SHA-256 recomputed) is refused on import,
+       and the same hostile value renders as inert text
      - storage is the browser's IndexedDB and hashing is Web Crypto
      - a record made through the UI is stored, listed, and written to a real
        backup download whose bytes are what the page produced
@@ -193,8 +198,55 @@ class CDP {
     fs.writeFileSync(path.join(OUT, 'smoke-backup.json'), onDisk);
     await shot(isDemo ? 'smoke-demo-3-after-backup.png' : 'smoke-3-after-backup.png');
 
-    /* Last: prove the CSP, not the code, is what stops the network. */
+    /* Load errors are read now: the blocked handlers below log CSP errors on purpose, and those are not load errors. */
     const before = cdp.events.filter(e => e.method === 'Log.entryAdded' && e.params.entry.level === 'error').map(e => e.params.entry.text);
+    /* The hash-only script-src (review B-1): markup with an inline handler, put into the page, is present but never runs. */
+    Object.assign(value, await evaluate(`(async function(){
+      const o={}, sleep=ms=>new Promise(r=>setTimeout(r,ms)), seen=[];
+      document.addEventListener('securitypolicyviolation',e=>seen.push(e.violatedDirective));
+      window.__pwn=0;
+      const host=document.createElement('div');
+      host.innerHTML='<div id="injClick" onclick="window.__pwn=1">x</div><img id="injImg" src="data:image/gif;base64,AAAA" onerror="window.__pwn=2">';
+      document.body.appendChild(host);
+      o.injectedPresent=!!document.getElementById('injClick')&&document.getElementById('injClick').hasAttribute('onclick');
+      document.getElementById('injClick').click();
+      await sleep(500);
+      o.injectedRan=window.__pwn!==0; o.injectedViolations=seen.join(',');
+      host.remove();
+      return o;
+    })()`));
+    /* The review's crafted-backup probe: an adopted scenario's frozen snapshot with a factor number that closes the attribute and adds an
+       element with an event handler, in a backup whose count and SHA-256 are recomputed. It must be refused, and the same value must be inert if rendered. */
+    Object.assign(value, await evaluate(`(async function(){
+      const o={}, sleep=ms=>new Promise(r=>setTimeout(r,ms));
+      window.__pwn=0;
+      const r=blankRecord(); r.id='smoke-crafted'; r.entity.legalName='Crafted Example Co (fictitious)'; r.entity.clearance='cleared';
+      r.baseline.complete={L1:true,L2:true,L3:true,L5:true,L7:true,L8:true,L9:true,OTHER:true};
+      r.baseline.revenue={fiscalYear:'2025',totalForeignPct:'0',sources:[]}; r.baseline.board={votingSeats:'5'};
+      const sc=createScenario(r,'Crafted scenario','');
+      ['SC-1','SC-2','SC-3','SC-4','SC-5','SC-6','SC-7','SC-8'].forEach(q=>setScAnswer(r,sc.id,q,'no'));
+      confirmSubstanceCheck(r,sc.id);
+      const ad=adoptScenario(r,sc.id,{date:todayIso(),confirmed:true,byName:'Smoke Tester (fictitious)',byTitle:'Tester (fictitious)'});
+      o.craftBuilt=ad.ok===true;
+      const rec=JSON.parse(JSON.stringify(r)), sn=rec.scenarios[0].adoption.snapshot;
+      const payload='1"><img id="craftImg" src="data:image/gif;base64,AAAA" onerror="window.__pwn=3">';
+      sn.factors.scenario[0].n=payload; sn.evaluation.factors[0].n=payload;
+      const body=JSON.stringify([rec]);
+      const text=JSON.stringify({format:BACKUP_FORMAT,formatVersion:1,release:RELEASE_VERSION,created:nowIso(),count:1,sha256:await sha256Hex(body),records:[rec]});
+      const real=window.uiConfirm; window.uiConfirm=async function(){ return true; };
+      let res; try{ res=await importBackupText(text); } finally { window.uiConfirm=real; }
+      o.craftRefused=!!(res&&res.refused)&&/snapshot/.test(res.refused)&&/refused/.test(res.refused); o.craftReason=String(res&&res.refused||'').slice(0,240);
+      o.craftStored=(await storeAll()).some(x=>x.id==='smoke-crafted');
+      const host=document.createElement('table'); document.body.appendChild(host);
+      host.innerHTML=factorsHtml({factors:{baseline:[],scenario:[{n:payload,ref:'r',text:'t',status:'present',detail:'d'}]}},'res');
+      await sleep(500);
+      o.craftInert=!document.getElementById('craftImg')&&window.__pwn===0&&host.textContent.length>0;
+      host.remove();
+      o.noHandlerRan=window.__pwn===0;
+      return o;
+    })()`));
+
+    /* Last: prove the CSP, not the code, is what stops the network. */
     Object.assign(value, await evaluate(`(async function(){
       const seen=[]; document.addEventListener('securitypolicyviolation',e=>seen.push(e.violatedDirective));
       let blocked=false; try{ await fetch('https://example.com/'); }catch(e){ blocked=true; }
@@ -212,6 +264,8 @@ class CDP {
       sha: value.sha === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
       disclaimer: value.disclaimer === true,
       formOpen: value.formOpen, cardListed: value.cardListed, downloadOk: value.downloadOk,
+      injectedBlocked: value.injectedPresent === true && value.injectedRan === false && /script-src/.test(value.injectedViolations || ''),
+      craftBuilt: value.craftBuilt === true, craftRefused: value.craftRefused === true && value.craftStored === false, craftInert: value.craftInert === true && value.noHandlerRan === true,
       fetchBlocked: value.fetchBlocked, cspConnect: /connect-src/.test(value.cspDirective || ''),
       noLoadErrors: value.loadErrors.length === 0, noExceptions: exceptions.length === 0, noConsoleErrors: consoleErrors.length === 0
     };

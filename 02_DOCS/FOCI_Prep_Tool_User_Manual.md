@@ -61,7 +61,7 @@ banner under the tool's header.
 
 ### Names of the agency
 
-Names in the sources: 32 CFR Part 117 says "CSA" [S03]; DoDM 5220.22 Volume 2 says "DSS" [S05]; SF 328 REV. 7/2026 names the Department of War [S01]. This tool says "DCSA".
+Names in the sources: 32 CFR Part 117 says "CSA" [S03]; DoDM 5220.32 Volume 2 says "DSS" [S05]; SF 328 REV. 7/2026 names the Department of War [S01]. This tool says "DCSA".
 
 ## 2. Opening it
 
@@ -89,7 +89,7 @@ year end, organization type, whether publicly traded, **clearance status**
 for a cleared entity whether it is the highest cleared entity in its
 organization; whether it is a subcontractor; existing mitigation; whether it
 requires or expects access to proscribed information; and the date of its last
-SF 328. The clearance status decides whether you see reporting warnings or
+SF 328. The profile also has the baseline "as of" date, the date the baseline describes; an adoption date cannot be earlier than it. The clearance status decides whether you see reporting warnings or
 eligibility notes (section 8).
 
 ### The nine levers and other factors
@@ -113,6 +113,35 @@ own grouping, not a source's.
 "Foreign only" tables (owners, rights, debt, arrangements) hold foreign
 persons only. A blank country or citizenship is treated as unknown, never as
 U.S. A dual national who holds U.S. citizenship is not treated as foreign.
+
+**Foreign owners.** Enter each owner's citizenship or country of registration,
+and every percentage you know. Holdings from the same country, or in the same
+affiliated group, are added together for Question 1. If an owner's country is
+blank and a blank could bring the total from one country to 5% or more,
+Question 1 is Undetermined until you enter it; a warning (Q1-05) asks for every
+blank owner country. If an owner holds an option, warrant, conversion right or
+buy-back, describe it and enter "% if the right is exercised". The tool reads
+a right that would give 5% or more on exercise as subscribing to that
+percentage, so Question 1 is Yes (Q1-D4). That is the tool's own reading: no
+source defines "subscribe to". With a right described and no percentage on
+exercise, Question 1 is Undetermined. A conversion right recorded only on a
+debt is not counted in Question 1; a warning (Q1-03) says so.
+
+**People.** For a person who takes direction from, or needs the approval of, a
+foreign person, enter that foreign person's name and country. For a director or
+other governing-body member appointed by a foreign person, enter the
+appointer's name and country. Where the person is an entity controlled by a
+foreign person, enter the controller's country. A director appointed by a
+foreign person makes Question 4 Yes (Q4-D7); an officer or manager appointed by
+a foreign person does not by itself, and a warning (Q4-01) asks for the
+matching right. A warning (Q4-03) asks for any name or country left blank.
+
+**Totals.** The check that foreign equity and foreign voting total 100% or less
+adds only direct holdings: owners not marked "held indirectly" and foreign
+Immediate parents. An Intermediate or Ultimate parent controls the same share
+through the Immediate parent, so it is not added again. A parent that is also
+an owner row is counted once, from its owner row; a warning (DATA-06) appears
+when the two rows carry different voting figures.
 
 ### Completeness confirmations
 
@@ -157,6 +186,13 @@ export; while errors are open, the outcome class is shown as "Provisional". A
 **note** is information. Every finding states the reason and the source it
 rests on. The full list of rules is in `FOCI_Rule_Catalog.md`.
 
+Warnings on the baseline are marked reviewed from the cross-checks panel, and
+the baseline evaluation page shows them as reviewed, with your note. Warnings
+that appear only on a scenario (REP, ORG-01, Q4-02, Q7-02 and ADP-04) have no
+"Mark reviewed" control. This is deliberate: a warning does not block adoption or
+export, so there is nothing for a review to unlock, and keeping the warning in
+view on every result is the more conservative choice.
+
 ## 6. The substance check
 
 The substance check is asked on every scenario, including an empty one, about
@@ -178,9 +214,29 @@ for Yes and Unsure. They ask about:
 form's own questions. The substance check asks whether foreign ownership,
 control or influence remains in a form those questions would not capture.
 Because the tool cannot tell, a Yes or an Unsure keeps the scenario out of the
-Negated class. An Unsure also blocks adoption. A Yes must also be reflected in
-the recorded structure, so that the exported answers agree with it; an error
-appears if it is not.
+Negated class. An Unsure also blocks adoption.
+
+**The record wins.** The reverse also holds. When the recorded structure
+already shows what a question asks about, a No answer is contradicted: it
+counts as Yes for the outcome (so the scenario cannot be Negated), and an error
+(SC-10) blocks adoption until the answer and the record agree. The page shows
+the message and the rows beside the answer; it does not say which one to
+change. The tests are: SC-1, an arrangement of kind side letter, understanding
+or arrangement, or one held orally or by implication, or a right resting on an
+informal or oral understanding; SC-2, a foreign veto or consent right (waived
+or not); SC-4, an owner marked as held by a nominee or proxy; SC-6, a person
+recorded as taking direction from a foreign person; SC-8, an option, warrant,
+conversion or other right recorded on an owner (including by its percentage on
+exercise) or on a debt. SC-3, SC-5 and SC-7 have no test, and a No stands.
+
+A Yes to SC-6 is reflected only when a person is recorded as taking direction
+from a foreign person, or a person in a management position is recorded as
+holding a position with one. An observer's foreign position does not reflect it. A Yes must also be reflected in
+the recorded structure: an error appears if the recorded fields the check reads
+do not show it. "Reflected" is a test of those recorded fields only. It does
+not mean the exported SF 328 answers will change: the exported answers are
+worked out from the recorded facts, never from the substance-check answers, so
+check the ten items on the result page against what the facts show.
 
 Your answers are tied to the current version of the scenario. Any change to the
 scenario marks them **stale**, and the scenario cannot be classified until you
@@ -198,8 +254,9 @@ The first matching step decides the class.
 | Reduced | An SF 328 item that is Yes in the baseline is No in this scenario, or the Yes items are the same and the instrument tier indication is lower. The scenario does not add a Yes item. |
 | Not reduced by these changes | The Yes items are the same as the baseline's and the instrument tier indication is unchanged. This describes only the changes entered in this scenario. |
 
-Every class line is followed by its definition. Negated always carries this
-line:
+Every class line is followed by its definition, wherever it appears: the
+result page, the printed report, the scenario list (with the three statements),
+the Compare view and the export dialog. Negated always carries this line:
 
 Negated is this tool's term for a structure in which every SF 328 item is No and the substance check found nothing. It is not a finding that the entity is free of FOCI, and it is not negation in DoD's sense, which refers to voting trust and proxy agreements [S05 Glossary Part II].
 
@@ -250,7 +307,9 @@ already been submitted while in process.
 
 A scenario becomes final only when you **adopt** it. The Adopt dialog asks for:
 
-- the **adoption date**, which cannot be in the future;
+- the **adoption date**, which cannot be in the future and cannot be earlier
+  than the baseline's own date (an equal date is accepted), because the
+  baseline records the structure as of that date;
 - your **name** and **title**;
 - the **attestation**, with its checkbox. Its text (version 1) is stored with
   the record:
@@ -269,7 +328,7 @@ again. **Set aside** marks a scenario you are not pursuing.
 
 The Export button exists only on an adopted scenario. The export refuses
 unless all of these hold: the scenario is adopted; the adoption date is a valid
-date not after today; the attestation is confirmed with a name and title; and
+date, not after today and not earlier than the baseline date; the attestation is confirmed with a name and title; and
 the snapshot has no open error and no Undetermined item. Each refusal names its
 reason. The export reads only the frozen snapshot, never the live record.
 
@@ -278,6 +337,16 @@ SF 328 (Rev. 7/2026), the evaluation, the three statements and the disclaimer,
 and a SHA-256 of its payload. It is **CUI when it holds a filled SF 328's
 facts**: handle it as you would the SF 328 [S01 header]. The tool reminds you
 when you export.
+
+What the export carries for the new entries: a person who takes direction from a
+foreign person becomes a control row carrying that foreign person's name and
+country; a director appointed by a foreign person, with no matching right
+recorded, becomes a control row naming the appointer and its country, so a
+Question 4 Yes that rests only on the appointment is not exported without one.
+Foreign holdings (affiliates organized abroad) carry the affiliate's own
+country, where it is organized. When Question 1 is Yes only because of a right
+on exercise, the export adds a short factual explanation built from the
+recorded rights, because the owner rows then show holdings under 5%.
 
 ### What the SF 328 tool will still need
 
@@ -319,8 +388,15 @@ It then asks before it acts:
 - a record newer in the backup than yours replaces yours;
 - a record the same age or older than yours is left alone.
 
-The integrity check catches damage and hand edits. It is not a signature:
-import only backups you made or received through a channel you trust.
+The integrity check catches damage only. Anyone who edits a file can
+recompute the hash, so it does not detect a deliberate edit and it does not
+show who made the file. It is not a signature: import only backups you made
+or received through a channel you trust. As a further check, the frozen
+snapshot of each adopted scenario in a backup is rebuilt from the tool's own
+schema as the file is read; a file holding a snapshot that fails (an answer
+outside Yes, No and Undetermined, a number that is not a finite number, a list
+of the wrong shape) is refused, and the message names the record and the
+scenario.
 
 ## 13. Form edition and research basis
 
@@ -340,8 +416,10 @@ those pages into the library and have the rule list re-checked.
 
 ## 14. Settings and where the data goes
 
-**Settings** holds the theme (light or dark), the layout, and the About page
-(release, form edition, storage mode, research basis). Nothing is sent
-anywhere: a Content-Security-Policy in the file blocks every network request.
+**Settings** holds the theme (light or dark) and the About page (release, form
+edition, storage mode, research basis). Nothing is sent anywhere: a
+Content-Security-Policy in the file blocks fetches and resource loads, and
+allows only the page's own script, by hash, so markup from a file cannot run
+script.
 Files leave the browser only when you press an export, print or backup button.
 See `FOCI_Prep_Tool_Security_Fact_Sheet.md`.

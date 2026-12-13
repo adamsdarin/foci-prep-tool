@@ -2,7 +2,7 @@
 
 Generated from `FOCI_Prep_Tool_v0.1.0.HTM` by `01_TOOL/make_rule_catalog.py`. Do not edit by hand; the check fails if this file and the build disagree.
 
-Form: SF 328 (Rev. 7/2026). 98 rules: 24 errors, 25 warnings, 49 notes.
+Form: SF 328 (Rev. 7/2026). 104 rules: 25 errors, 28 warnings, 51 notes.
 
 - **Error**: blocks adoption (and so export); the result is shown as provisional.
 - **Warning**: needs a human decision; can be marked reviewed with a note kept on the record.
@@ -26,12 +26,13 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 | ID | Severity | Rule | Why | Reference |
 |---|---|---|---|---|
 | DATA-01 | Error | Percentages are numbers from 0 to 100 | A value the tool cannot read cannot decide a threshold. | Tool data check |
-| DATA-02 | Error | Dates are real; the adoption date is not in the future | An adoption attests that the changes have already taken effect. | Tool data check; Product safeguard (adoption) |
-| DATA-03 | Error | Foreign equity and foreign voting totals are 100% or less | A total over 100% means a figure was mistyped or counted twice. | Tool data check |
+| DATA-02 | Error | Dates are real; the adoption date is not in the future or before the baseline date | An adoption attests that the changes have already taken effect. The baseline records the structure as of its own date, so a change that took effect before that date would already be in it; the next baseline starts at the adoption date. | Tool data check; Product safeguard (adoption) |
+| DATA-03 | Error | Foreign equity and foreign voting held directly total 100% or less | A total over 100% means a figure was mistyped or counted twice. An indirect owner or a higher-level parent holds through another holder, so adding it would count the same share twice. | Tool data check |
 | DATA-04 | Error | Rows in foreign-only tables are foreign persons, and a foreign-controlled row names its controller's country | These tables list foreign persons; the engine does not count a U.S. person. An entity controlled by a foreign person is itself a foreign person; its controller's country is the effective country used for aggregation and the export (DESIGN.md 2.4). | S12 §800.224(a)-(b); S01 Definitions "Foreign Person"; S03 §117.3(b) [reg_117_foci.md §9] |
 | DATA-05 | Error | Citizenship or country recorded where an answer depends on it | People, parents and affiliates are mixed lists; a blank leaves Question 2, 3 or 4 undetermined. | S01 Instructions Q3; S01 Q2 [sf328.md §3, §4] |
 | LEV-01 | Error | Each area that decides an answer is confirmed complete | An empty table cannot show that nothing exists. Until the area is confirmed, an answer it decides that would otherwise be No is Undetermined. Omission and partial answers are within the penalty notice. | S01 PENALTY NOTICE; S01 Provisions 8 [sf328.md §2, §8] |
 | LEV-02 | Error | Every SF 328 item is determined | The form requires Yes or No for each question; failure to answer all questions may be a basis for denial or revocation. | S01 Provisions 8; S01 PENALTY NOTICE [sf328.md §2, §8] |
+| DATA-06 | Warning | A parent also recorded as an owner carries the same voting figure in both rows | Questions 1 and 4 and DATA-03 count that holder once, from its owner row; two different figures for one holder mean one of them is mistyped. | Tool data check |
 
 ### Question 1: foreign ownership
 
@@ -39,11 +40,13 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 |---|---|---|---|---|
 | Q1-01 | Warning | A fund's or trust's 5% investors or beneficiaries are identified | Where a 5% foreign owner or voting interest cannot be ascertained, DSS may find the company not eligible; a private fund may send its information directly to the CSA; the instructions ask for trust beneficiaries, trustees and settlors. | S05 Encl. 3 para 3.c(5); S01 Instructions Q1 NOTE and item (6) [reg_117_foci.md §2; sf328.md §4] |
 | Q1-02 | Warning | A nominee or proxy holding names its beneficial owner | Q1 covers beneficial ownership: the true owner with power to vote or direct the vote or disposition. | S01 Q1; S01 Definitions "Beneficial Owner", "Nominee Share", "Proxy" [sf328.md §5] |
-| Q1-03 | Warning | A contingent right that would reach 5% is recorded with its resulting percentage | Q1 includes subscription; the Q6 instructions ask the ownership percentage a convertible debenture would give. | S01 Q1; S01 Instructions Q6 [sf328.md §3, §4] |
+| Q1-03 | Warning | A conversion right on a foreign debt that would give 5% or more ownership | Q1 includes subscription; the Q6 instructions ask the ownership percentage a convertible debenture would give. The tool makes Question 1 Yes for a right on exercise only when it is recorded on an owner (Q1-D4, OD-15); a conversion right recorded on a debt is not counted in Question 1 (DQ-5). | S01 Q1; S01 Instructions Q6 [sf328.md §3, §4]; DESIGN.md OD-15, DQ-5 |
+| Q1-05 | Warning | Each foreign owner's citizenship or country of registration is recorded | The Q1 instructions ask each owner's citizenship and country of registration, and holdings from the same country are added together; a blank country can hide a same-country total of 5% or more. | S01 Instructions Q1 items (4), (5) [sf328.md §4]; DESIGN.md I-1 |
 | Q1-04 | Note | Foreign government ownership or control is a separate FOCI factor | It is listed on its own among the factors DCSA considers. | S03 §117.11(b)(7) [reg_117_foci.md §2] |
 | Q1-D1 | Note | A foreign owner at 5% or more makes Question 1 Yes | Q1 is Yes when a foreign person directly or indirectly owns, beneficially owns or subscribes to 5% or more of any class of stock, participation interest, units or total capital commitment. | S01 Q1 [sf328.md §3] |
 | Q1-D2 | Note | Same-country or affiliated holdings that reach 5% together make Question 1 Yes | The Q1 instructions ask for each interest and the overall percentage where 5% or more is held in aggregate by foreign persons from the same country or within affiliated entities (I-1). | S01 Instructions Q1 item (5) [sf328.md §4] |
 | Q1-D3 | Note | A foreign or foreign-controlled parent counts as a foreign owner | A parent owns at least a majority of voting securities; an entity controlled by a foreign person is a foreign person; Q1 counts indirect ownership. | S03 §117.3(b) "Parent"; S12 §800.224(b); S01 Q1 [reg_117_foci.md §6, §9] |
+| Q1-D4 | Note | A foreign right that would reach 5% or more on exercise makes Question 1 Yes | Q1 asks whether a foreign person owns, beneficially owns or subscribes to 5% or more. The tool reads a right to acquire ownership on exercise or conversion, recorded on an owner, as subscribing to the percentage it would give. That is the tool's own reading: no source defines "subscribe to" (I-10). Same-country and affiliated holdings are added as in Q1-D2 (I-1). | S01 Q1; S01 Instructions Q1 items (2), (5) [sf328.md §3, §4]; DESIGN.md I-10 (tool's own reading, OD-15) |
 
 ### Question 2: foreign interests the organization owns
 
@@ -64,14 +67,16 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 
 | ID | Severity | Rule | Why | Reference |
 |---|---|---|---|---|
-| Q4-01 | Warning | A director appointed by a foreign person has a matching right recorded | Q4 asks about power over appointment and tenure, whether or not exercised; an appointment made by a foreign person indicates the power may exist. | S01 Q4; S01 Instructions Q4 NOTE [sf328.md §3, §4] |
+| Q4-01 | Warning | An appointment made by a foreign person has a matching right recorded | The Q4 instructions ask for each person holding the power, the authorities and decisions, and whether they are supported by governance documentation; a recorded right carries those details. Q4 also covers appointment to other management positions, whether or not exercised; for those the tool makes Question 4 Yes only through a recorded right (DQ-4). | S01 Q4; S01 Instructions Q4 and NOTE [sf328.md §3, §4]; DESIGN.md OD-13, DQ-4 |
 | Q4-02 | Warning | A waived or unused right still counts | Power counts whether or not exercised; only a right that has ended takes it out of Question 4 (I-7). | S01 Q4; S05 Encl. 3 para 3.a [sf328.md §3; reg_117_foci.md §1] |
+| Q4-03 | Warning | The foreign person behind a reporting line or a governing-body appointment is named, with its country | The Q4 instructions ask to identify each foreign person who holds the power and all details of control or influence; the export's control row carries that person's name and country. | S01 Instructions Q4 [sf328.md §4] |
 | Q4-D1 | Note | A foreign right to elect, appoint or remove a director or a manager makes Question 4 Yes | Q4 covers power, direct or indirect, whether or not exercised, over the election, appointment or tenure of governing-body members or management positions. | S01 Q4; S03 §117.11(a)(1)(ii)(B) (see OQ-4) [sf328.md §3; reg_117_foci.md §1] |
 | Q4-D2 | Note | A foreign veto or consent right, or other power over decisions, makes Question 4 Yes | Q4 covers the power to control or direct any decisions; the instructions ask which decisions a person may make unilaterally or with consent, and count power invoked by contract or other means. Depends on OD-5. | S01 Q4; S01 Instructions Q4 and NOTE; foci_sources.md OQ-6 [sf328.md §3, §4] |
 | Q4-D3 | Note | Foreign binding authority makes Question 4 Yes | Q4 was updated to include binding authority as a means of foreign control. | S01 Q4; S07 SF 328 UPDATES b [sf328.md §3] |
 | Q4-D4 | Note | A foreign voting majority, a foreign parent, or foreign rights to appoint a board majority make Question 4 Yes | A holder of a majority of voting securities is a parent and can control the election of the governing body (I-2). | S01 Q4; S03 §117.3(b) "Parent"; S05 Encl. 3 para 3.a [reg_117_foci.md §1, §6] |
 | Q4-D5 | Note | A foreign lender's covenant to assume operational control makes Question 4 Yes | Power that may be invoked by contractual arrangement counts; the Q6 instructions ask for covenants allowing external parties to assume operational control. | S01 Instructions Q4 NOTE; S01 Instructions Q6 [sf328.md §4] |
-| Q4-D6 | Note | A manager who takes direction from, or needs approval of, a foreign person makes Question 4 Yes | That foreign person has the power to control or direct decisions or activities (I-4). | S01 Q4; lever_map.md §2 "Reporting lines and dual roles" |
+| Q4-D6 | Note | A person who takes direction from, or needs the approval of, a foreign person makes Question 4 Yes | That foreign person has the power to control or direct decisions or activities (I-4). | S01 Q4; lever_map.md §2 "Reporting lines and dual roles" |
+| Q4-D7 | Note | A governing-body member appointed by a foreign person makes Question 4 Yes | Q4 asks whether a foreign person has binding authority or the power, direct or indirect, whether or not exercised, to control the election, appointment or tenure of members of the governing body; an appointment made by a foreign person shows that power. | S01 Q4; S01 Instructions Q4 NOTE [sf328.md §3, §4]; DESIGN.md OD-13 |
 
 ### Organization and structure
 
@@ -139,10 +144,11 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 | SC-03 | Error | An observer with influence is recorded and reflected in Question 4 or 9 | "Influence" covers overt and covert efforts affecting decision-making; no source addresses observers (OD-4). | S01 Definitions "Influence"; S01 Q9; foci_sources.md G11, OQ-6 [sf328.md §5] |
 | SC-04 | Error | A nominee or proxy arrangement names the foreign principal | Q1 covers beneficial ownership; a seat or office held for a foreign person is a power under Q4. | S01 Q1; S01 Definitions "Beneficial Owner", "Nominee Share", "Proxy"; S12 §800.224(b) [sf328.md §5] |
 | SC-05 | Error | Funding dependence is recorded | Q6 and Q7 cover foreign debt and revenue; 117.11 lists financial viability independent of foreign interests as a measure and requires a VT or PA entity to be financed to operate independently. | S01 Q6, Q7; S03 §117.11(d)(1)(iii), (d)(2)(iv)(C) [sf328.md §3; reg_117_foci.md §3, §4] |
-| SC-06 | Error | A reporting line to a foreign person is recorded | Q4 covers the power to direct decisions; Q8 covers managers who hold positions with or represent foreign persons. | S01 Q4, Q8 [sf328.md §3] |
+| SC-06 | Error | A reporting line to a foreign person is recorded and reflected in Question 4 or 8 | Q4 covers the power to direct decisions; Q8 covers managers who hold positions with or represent foreign persons. | S01 Q4, Q8 [sf328.md §3] |
 | SC-07 | Error | Control kept while its form changes is reflected in Question 4 or 9 | FOCI is power, direct or indirect, whether or not exercised, by securities, contract or other means; an entity controlled by a foreign person is a foreign person. | S05 Encl. 3 para 3.a; S01 Instructions Q4 NOTE; S01 Definitions "Influence"; S12 §800.224(b) [reg_117_foci.md §1; lever_map.md §2] |
-| SC-08 | Error | A contingent or springing right is recorded | Q1 includes subscription; the Q6 instructions ask about convertible debentures; Q4 counts power whether or not exercised. | S01 Q1; S01 Instructions Q4 NOTE, Q6 [sf328.md §3, §4] |
+| SC-08 | Error | A contingent or springing right is recorded | Q1 includes subscription (I-10); the Q6 instructions ask about convertible debentures; Q4 counts power whether or not exercised. | S01 Q1; S01 Instructions Q4 NOTE, Q6 [sf328.md §3, §4]; DESIGN.md I-10 |
 | SC-09 | Error | No substance-check answer left Unsure | The SF 328 is certified under 18 U.S.C. 1001; partial answers are within the penalty notice. Unsure also blocks Negated (DESIGN.md section 5). | S01 PENALTY NOTICE [sf328.md §8] |
+| SC-10 | Error | A No answer agrees with the recorded structure | The check guards against foreign control kept outside the recorded structure; a No that the recorded structure itself contradicts cannot clear it, so the record decides. Misrepresentation by omission and partial answers are within the penalty notice. | Product safeguard (OD-14); S01 PENALTY NOTICE [sf328.md §8]; per-question bases in DESIGN.md 6.1 |
 
 ### Instrument tier indication
 

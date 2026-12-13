@@ -6,8 +6,10 @@ An offline, single-user drafting aid for working out how changes to an
 entity's structure would affect the answers on the SF 328, *Certificate
 Pertaining to Foreign Interests* (REV. 7/2026). One HTML file carries its own
 JavaScript. It has no server, account, telemetry, remote data store or network
-request, and the page's Content-Security-Policy makes the browser refuse one if
-the code ever tried. It embeds no PDF library and no copy of the form.
+request, and the page's Content-Security-Policy makes the browser block fetches
+and resource loads if the code ever tried. (A CSP does not govern top-level
+navigation; the script policy below is what keeps injected script from running
+at all.) It embeds no PDF library and no copy of the form.
 
 ## What it is
 
@@ -16,29 +18,43 @@ the code ever tried. It embeds no PDF library and no copy of the form.
 - **No dynamic code.** No `eval`, `new Function`, string timers, `import()`,
   service worker, or network API (`fetch`, `XMLHttpRequest`, `WebSocket`,
   `sendBeacon`, `EventSource`, `importScripts`).
-- **Escaping.** User text reaches the page only through `esc()` or
-  `textContent`; dialogs set `textContent`; buttons use `data-act` attributes
-  with delegated listeners, never inline handlers built from data.
+- **Escaping.** Every value placed into generated HTML goes through `esc()`,
+  whatever its type: text, numbers, ids, attribute values and anything read from
+  a snapshot, a backup or storage. Dialogs set `textContent`; buttons use
+  `data-act` attributes with delegated listeners. The page has no inline event
+  handler attribute anywhere, in the source or in generated HTML.
 - **Printing** uses the browser's own print function and a print stylesheet.
 
 ## Content-Security-Policy
 
-Pinned in `01_TOOL/build_release.py` as `PINNED_CSP`; the build fails if the
-file's CSP meta tag differs from it:
+Pinned in `01_TOOL/build_release.py` as `PINNED_CSP`, a template with one slot:
+the source's CSP meta tag must equal it, and the build writes the SHA-256 of the
+page's one script block over the slot (`@@SCRIPT_HASH@@`):
 
 ```
-default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'
+default-src 'none'; script-src 'sha256-@@SCRIPT_HASH@@'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'
 ```
 
-`'unsafe-inline'` is how a single file carries its own script; there is no
-other origin to load it from. There is no `'unsafe-eval'`.
+- **Scripts run only by hash.** `script-src` names the SHA-256 of the single
+  inline script block and nothing else; there is no `'unsafe-inline'` for
+  scripts, so markup injected into the page cannot run an inline event handler
+  or a new script block. `build_release.py --check` recomputes the hash from the
+  script in the committed release and fails if the CSP does not carry it. There
+  is no `'unsafe-eval'`.
+- **The demo build** carries a second inline script (the fictitious seed), so
+  its CSP names that script's hash after the application's own.
+- **Fetches and resource loads** are blocked by `default-src 'none'` and
+  `connect-src 'none'`. `form-action` and `base-uri` are `'none'` too.
+- `style-src 'unsafe-inline'` remains because the page uses style attributes.
+- A CSP does not stop top-level navigation (for example, assigning
+  `location`). That is why script injection is blocked at the source, above.
 
 ## Storage and recovery
 
 Records are stored in the browser's IndexedDB (database `foci_prep_tool`,
 store `records`), in the browser profile that opened the file. If IndexedDB is
 unavailable, records fall back to `localStorage`, and **Settings → About** says
-so. Theme and layout settings are in `localStorage`.
+so. The theme setting is in `localStorage`.
 
 **Data at rest is not encrypted** (OD-10). A filled SF 328 is CUI (PROPIN,
 FEDCON) [S01 header], and this tool holds the same facts plus planned
@@ -57,6 +73,14 @@ loses the records unless a backup exists.
 - **Prototype-key stripping.** Every imported record, and every scenario change,
   has prototype keys (`__proto__`, `constructor`, `prototype`) removed or
   refused, and is normalized to the current record shape.
+- **Frozen snapshots are rebuilt, not trusted.** The snapshot of an adopted
+  scenario is rebuilt from a schema whenever a record is read or a backup is
+  imported: answers must be from the allowed set, numbers finite, lists of the
+  expected shape, unknown keys are dropped, and the outcome's definition and
+  Negated sentence are the tool's own text. A snapshot that fails is refused
+  with a named reason and never shown; a backup holding one is not imported.
+  At export, the ten answers are re-derived from the snapshot's own state and
+  the export is refused if they differ.
 - **Merge.** A record newer in the backup replaces yours; one the same age or
   older is left alone.
 - **Scenario export** (format `foci-prep-sf328-handoff`, version 1) carries a
@@ -64,8 +88,8 @@ loses the records unless a backup exists.
   check before showing anything. The export is written only when you press the
   button, only for an adopted scenario with an adoption date and attestation,
   and it reads only the frozen snapshot.
-- The hash detects damage and hand edits. It does not authenticate who made the
-  file.
+- The hash detects damage only. Anyone who edits a file can recompute it, so it
+  does not detect a deliberate edit and does not authenticate who made the file.
 
 ## Inputs and outputs
 
@@ -92,7 +116,7 @@ the browser smoke test cover fourteen areas (DESIGN.md section 14):
 | T10 | Phrase lint so no message suggests a change; scenario order never depends on class or tier |
 | T11 | Adoption and export gating, read-only adopted scenarios, reopen, snapshot-only export, envelope and hash, vocabulary match with the SF 328 tool |
 | T12 | Storage round trip, `localStorage` fallback, backup hash and count refusal, tampered file, prototype keys, newer replaces older, oversize file |
-| T13 | Hostile text renders as text on every view |
+| T13 | Hostile text typed into text fields renders as text on every view |
 | T14 | No network: recorders on `fetch`, `XMLHttpRequest`, `WebSocket`, `sendBeacon` see zero calls in a full walk-through; in a real browser a page `fetch` is blocked by the CSP and there are no load errors or console errors |
 
 A passing run establishes tested behaviour. It is not a security assessment of
@@ -106,7 +130,8 @@ The release `FOCI_Prep_Tool_vX.Y.Z.HTM` is built from one source,
 1. Run `python 01_TOOL/build_release.py --check`. It rebuilds the release in
    memory and fails if the committed file differs from its source.
 2. The build also fails if the version in the source disagrees with the
-   `<title>` or header label, if the CSP differs from `PINNED_CSP`, if there is
+   `<title>` or header label, if the CSP differs from `PINNED_CSP` (or, in the
+   release, does not carry the SHA-256 of its script block), if there is
    more than one script block, or if the source holds `<script src`,
    `href="http`, `url(http` or `@import`.
 3. Compute the SHA-256 of the file you were given and compare it with the one

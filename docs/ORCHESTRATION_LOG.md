@@ -54,3 +54,9 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-13 | S12 tooling: browser smoke (Chrome, CSP blocks fetch), demo build with --check, check_scripts, CI workflow (written, not pushed), RUN_TESTS, CHANGELOG, SECURITY.md | implementer | sonnet | done, about 118k tokens | none |
 | 2026-12-13 | S12 documents: user manual and security fact sheet; fix: About shows the research basis (DESIGN.md 12.12) | implementer | sonnet | done | none |
 | 2026-12-13 | S12 tests: T14 no-network walk-through, About, DOCS verbatim-quote checks (1643 pass) | test-writer | sonnet | done | none |
+| 2026-12-13 | Independent full-build review: 1 Blocker (script injection via crafted backup), 7 Major, 6 Minor, 9 Notes; docs/reviews/BUILD_REVIEW_2026-12-13.md | reviewer | opus | done, about 161k tokens | none |
+| 2026-12-13 | Owner decisions OD-13 (foreign-appointed director makes Q4 Yes), OD-14 (record wins over a substance-check No), OD-15 (exercisable right reaching 5% makes Q1 Yes, I-10) | owner | - | decided | none |
+| 2026-12-13 | Design amendments for the review: DESIGN.md and rules.md, 104 rules | architect | opus | done, about 285k tokens | none |
+| 2026-12-13 | Review fixes batch 1: escaping sweep, snapshot schema validation, hash-based CSP, M-5, M-7, m-1, m-2, m-4, N-2, N-3, N-5, N-6 | implementer | sonnet | done, about 256k tokens | none |
+| 2026-12-13 | Review fixes batch 2: rule amendments built (Q4-D7, SC-10, Q1-D4, Q1-05, Q4-03, DATA-02/03/06 and others); baseline as-of input | implementer | sonnet | done, about 360k tokens | none |
+| 2026-12-13 | Tests for the review fixes: fixtures repaired, new rule and hostile-snapshot tests (1885 pass) | test-writer | sonnet | done, about 164k tokens | none |

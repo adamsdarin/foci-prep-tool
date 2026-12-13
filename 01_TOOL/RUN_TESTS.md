@@ -8,8 +8,8 @@ each a different kind of evidence.
 | `foci_regression.js` (`npm test`) | jsdom, real IndexedDB (fake-indexeddb), every network API replaced by a recorder | the rules, the engine, the UI, adoption and export, storage, escaping, no network calls |
 | `browser_smoke.js` | headless Chrome or Edge | what jsdom cannot: the Content-Security-Policy, Web Crypto, a real download |
 | `check_scripts.py` | Node | every script block of the release and the demo parses |
-| `build_release.py --check` | Python | the release is the byte-for-byte build of `src/foci_app.html` |
-| `make_demo.py --check` | Python | the demo is the release plus `demo_seed.html`, byte for byte |
+| `build_release.py --check` | Python | the release is the byte-for-byte build of `src/foci_app.html`, and its CSP carries the SHA-256 of its one script block |
+| `make_demo.py --check` | Python | the demo is the release plus `demo_seed.html`, with the seed script's hash added to the CSP |
 | `make_rule_catalog.py --check` | Node and Python | `02_DOCS/FOCI_Rule_Catalog.md` matches the rules in the build |
 
 ## Running them
@@ -66,7 +66,7 @@ Sections are labeled with the test-plan numbers of `docs/DESIGN.md` section 14.
 | T10 | The tool never suggests a change: phrase lint, and no control creates an operation except the user's own add, change and remove |
 | T11 | Adoption and export gating; the export envelope and its hash; optional cross-tool checks |
 | T12 | Storage and backup: round trip, reload, hash and count refusal, tampered file refused, prototype keys stripped, oversize file refused |
-| T13 | Escaping: hostile text renders as text everywhere |
+| T13 | Escaping: hostile text typed into text fields renders as text everywhere |
 | T14 | No network: the jsdom walk-through ends with zero network calls (the browser half is `browser_smoke.js`) |
 
 T2 is also what keeps `docs/design/rules.md` and the shipped code in step:
@@ -82,6 +82,13 @@ It opens the build from disk in a fresh, throwaway browser profile and:
 - takes a full backup, compares the file that landed in the download folder
   with what the page produced, and checks its format, record count and SHA-256;
 - confirms a `fetch` from the page is blocked by the CSP (T14);
+- puts injected markup with inline event handlers into the page and confirms
+  the CSP blocks them (`script-src` allows only the page's own script, by
+  hash), so nothing runs;
+- builds a crafted backup (an adopted scenario's snapshot with a factor number
+  that breaks out of an attribute, count and SHA-256 recomputed), confirms
+  import refuses it by name, and confirms the same hostile value renders as
+  inert text;
 - fails on any load error, uncaught exception or console error.
 
 Against the demo build it also checks that the seed ran: one fictitious entity,

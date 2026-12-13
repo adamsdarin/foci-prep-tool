@@ -43,11 +43,16 @@ urgent, say so in the title.
 The tool is a static HTML file run locally in the user's own browser. It has no
 server, no accounts, no authentication and **no network access**: a
 Content-Security-Policy in the file (`default-src 'none'`, `connect-src 'none'`,
-no remote fonts, scripts or images, no `unsafe-eval`) makes the browser refuse
-any request, and the source contains no network API, `eval` or `new Function`.
-Both are tested: in the source by the regression suite (T1), and in a real
-browser by `browser_smoke.js`, which shows a page `fetch` being blocked (T14).
-Exports are written only when you click, as ordinary downloads.
+no remote fonts, scripts or images, no `unsafe-eval`) makes the browser block
+fetches and resource loads, and the source contains no network API, `eval` or
+`new Function`. Both are tested: in the source by the regression suite (T1),
+and in a real browser by `browser_smoke.js`, which shows a page `fetch` being
+blocked (T14). A CSP does not govern top-level navigation, so the policy also
+limits scripts: `script-src` names only the SHA-256 hash of the page's one
+inline script block (no `'unsafe-inline'`), computed by the build and checked by
+`build_release.py --check`, so injected markup cannot run an inline handler or
+script. The smoke test injects such markup and shows it does not run. Exports
+are written only when you click, as ordinary downloads.
 
 The realistic risks are narrow:
 
@@ -56,7 +61,10 @@ The realistic risks are narrow:
    verify workflow runs that on every push.
 2. **Untrusted input.** A backup file may come from someone else. It is parsed
    as JSON, checked against its record count and SHA-256, refused over 20 MB,
-   stripped of prototype keys, and normalized before anything is shown.
+   stripped of prototype keys, and normalized before anything is shown. The
+   frozen snapshot of each adopted scenario is rebuilt from a schema, and a file
+   holding one that fails is refused. Every value placed into generated HTML is
+   escaped, whatever its type.
 3. **Correctness.** A result that understates foreign ownership, control or
    influence can do more harm than a memory-safety bug. A safeguard that stays
    silent when it should not (the substance check, the required statements,
@@ -70,9 +78,11 @@ The realistic risks are narrow:
   FEDCON), and the tool's export carries its answers; use the tool only on a
   machine and browser profile approved for that, and handle exports and backups
   under your CUI procedures. The tool does not encrypt files.
-- **A forged backup.** The SHA-256 in a backup detects a file damaged or edited
-  by hand after it was made. It is a checksum, not a signature. Import only
-  backups you made yourself or received through a channel you trust.
+- **A forged backup.** The SHA-256 in a backup detects damage only. Anyone who
+  edits a file can recompute it, so it is a checksum, not a signature, and it
+  does not detect a deliberate edit. The checks above limit what a crafted file
+  can do in the tool, but import only backups you made yourself or received
+  through a channel you trust.
 - **Exports once they leave the tool.** The JSON export is an ordinary file.
 - **This tool is not accredited for classified processing.** Do not enter
   classified information.

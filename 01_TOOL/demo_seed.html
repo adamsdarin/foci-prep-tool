@@ -90,7 +90,8 @@
     const have=await storeAll();
     /* Leave any existing data alone; a reload must not undo a demonstration. */
     if(have.length){ window.FOCI_DEMO_SEEDED=0; return 0; }
-    const r=quillon();
+    /* Normalized first, so every row carries the fields added since the demo rows were written; otherwise normalizing at the end would change the baseline after the adoption froze it. */
+    const r=normalizeRecord(quillon());
     const a=addAdopted(r);
     const res=adoptScenario(r,a.id,{date:day(-2),confirmed:true,byName:'Alex Placeholder (fictitious)',byTitle:'Chief Executive Officer (fictitious)'});
     if(!res.ok) window.FOCI_DEMO_ADOPT_REFUSED=res.reasons.map(function(x){ return x.msg; });

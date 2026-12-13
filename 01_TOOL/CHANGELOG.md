@@ -51,6 +51,80 @@ drafting aid; DCSA decides.
   syntax check, the CI workflow (written, not pushed), this file and
   `RUN_TESTS.md`, the user manual and the security fact sheet.
 
+**Fixes after the independent review (2026-12-13), batch 1.**
+
+- **Script injection through a crafted backup (B-1, Blocker).** Every value put
+  into generated HTML is now escaped whatever its type (the factor number in
+  the factors table, the baseline evaluation and the result and print views was
+  not). The frozen snapshot of an adopted scenario is rebuilt from a schema on
+  every read and every backup import: answers from the allowed set, finite
+  numbers, lists of the expected shape, unknown keys dropped, the outcome text
+  the tool's own; a snapshot that fails is refused with a named reason, and a
+  backup holding one is not imported. The Content-Security-Policy no longer
+  allows `'unsafe-inline'` for scripts: `script-src` names the SHA-256 of the
+  one script block, which `build_release.py` computes and writes into the CSP
+  (the demo adds its seed script's hash) and `--check` verifies. The browser
+  smoke test now injects markup with inline handlers and a crafted backup.
+- **Class labels carry their definition everywhere (M-5).** The scenario list
+  (with the three statements, compact), the Compare view and the export dialog
+  show each outcome class with its definition, and Negated with its sentence.
+- **Wrong document number (M-7).** The agency glossary cited DoDM 5220.22
+  Volume 2; source S05 is DoDM 5220.32 Volume 2. Corrected in the tool and the
+  manual.
+- **Export re-derives the answers (m-1).** The ten items are re-derived from
+  the snapshot's own state at export; an export whose snapshot disagrees is
+  refused, naming the item.
+- **No throw on an unknown answer or a short factors list (m-2).** Lookups fall
+  back instead of failing, and the snapshot check above refuses such a file.
+- **Documentation corrected (m-4).** The hash is a damage check only, not
+  authenticity; the CSP blocks fetches and resource loads (and, by hash, script),
+  not "every request"; T13 covers text fields; there is no layout setting; a
+  "reflected" Yes does not mean the exported answers change.
+- **Baseline evaluation shows reviewed warnings as reviewed (N-2).** Scenario
+  warnings cannot be marked reviewed, and the manual now says why (N-3). The
+  Q7-02 message says Question 5 reads the same revenue (N-5). A next baseline
+  from a snapshot of another form edition shows a note (N-6).
+
+**Design amendments after the review (2026-12-13), batch 2.** Built to
+`docs/DESIGN.md` and `docs/design/rules.md` as amended (owner decisions OD-13,
+OD-14, OD-15; interpretation I-10). The tool now has 104 rules (25 errors, 28
+warnings, 51 notes).
+
+- **A director appointed by a foreign person makes Question 4 Yes (M-2, OD-13).**
+  New derivation Q4-D7. The requirement for a matching right stays as the
+  Q4-01 warning (narrowed to its remaining role, including officers and other
+  management positions). New people fields `reportsToCountry` and
+  `appointedByCountry` and the warning Q4-03 for a blank party or country. The
+  export adds a control row for an appointment-only Question 4 Yes, and the
+  reporting-line row now carries the party's country (m-5). Rows saved before
+  these fields existed gain them blank, on load and on backup restore.
+- **The record wins over a No answer (M-1, OD-14).** A substance-check No that
+  the recorded structure contradicts (SC-1, SC-2, SC-4, SC-6, SC-8) counts as
+  Yes for the outcome, so the scenario cannot be Negated, and the new error
+  SC-10 blocks adoption. The page shows the message and the rows beside the
+  answer. SC-3, SC-5 and SC-7 have no test.
+- **A right on exercise (N-4, OD-15, I-10).** New derivation Q1-D4: a foreign
+  owner's right that would reach 5% or more on exercise, alone or added to
+  same-country or affiliated holdings, makes Question 1 Yes. A right described
+  with no percentage on exercise makes Question 1 Undetermined. Q1-03 is
+  narrowed to debts, SC-08 counts the percentage fields, and the export adds a
+  Question 1 explanation when Q1-D4 is the only reason.
+- **Blank owner country (M-3).** Question 1 is Undetermined when a blank
+  country could bring a same-country total to 5% or more; new warning Q1-05
+  asks for every blank owner country.
+- **SC-06 (M-4)** is reflected only by a person who takes direction from a
+  foreign person or a manager who holds a position with one.
+- **100% check (M-6).** DATA-03 adds only direct holdings (owners not marked
+  indirect, foreign Immediate parents), so a two-tier chain no longer trips it.
+  New warning DATA-06 for a parent and an owner row with different voting
+  figures (N-7).
+- **Adoption date (m-3).** DATA-02 and the export refuse an adoption date
+  earlier than the baseline date.
+- **Smaller.** Q4-D6 is retitled to match its trigger (N-1). Holdings in the
+  export carry the affiliate's own country (N-9). The demo seed normalizes its
+  record before adopting, so its frozen baseline does not change afterwards.
+- **Baseline "as of" date input.** The entity profile now has the date field (id `baselineAsOf`), so a first baseline can record its date.
+
 **Safeguards.** The substance check, the required result statements, and
 export gating (Adopted, adoption date, attestation) are product safeguards and
 are tested.

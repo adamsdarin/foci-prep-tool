@@ -144,8 +144,13 @@ const nameVer=(path.basename(FILE).match(/_v(\d+\.\d+\.\d+)\.HTM$/i)||[])[1];
 
 t('exactly one script block, no external script', ()=>blocks.length===1&&!/<script[^>]*\ssrc\s*=/i.test(HTML)||('blocks='+blocks.length));
 t('exactly one CSP meta tag', ()=>{ const n=(HTML.match(/<meta\b[^>]*http-equiv\s*=\s*["']?Content-Security-Policy/gi)||[]).length; return n===1||n; });
-t('CSP meta equals PINNED_CSP from build_release.py', ()=>{ const m=[...HTML.matchAll(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"\s*>/g)];
-  if(m.length!==1) return 'found '+m.length+' well-formed CSP meta tags'; return m[0][1]===PIN||{found:m[0][1],pinned:PIN}; });
+t('CSP meta equals PINNED_CSP with the SHA-256 (base64) of the single script block in the slot', ()=>{ const m=[...HTML.matchAll(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]*)"\s*>/g)];
+  if(m.length!==1) return 'found '+m.length+' well-formed CSP meta tags'; if(blocks.length!==1) return 'blocks='+blocks.length;
+  const h=crypto.createHash('sha256').update(Buffer.from(blocks[0][1],'utf8')).digest('base64'); const want=PIN.split('@@SCRIPT_HASH@@').join(h);
+  return m[0][1]===want||{found:m[0][1],want}; });
+t('PINNED_CSP is a template with exactly one hash slot, and it is the whole of script-src', ()=>{ const sm=PIN.match(/script-src ([^;]*)/); return (PIN.split('@@SCRIPT_HASH@@').length===2&&!!sm&&sm[1]==="'sha256-@@SCRIPT_HASH@@'")||PIN; });
+t("the built CSP script-src is one SHA-256 hash and no 'unsafe-inline' or 'unsafe-eval' (an injected inline handler cannot run)", ()=>{ const m=HTML.match(/http-equiv="Content-Security-Policy"\s+content="([^"]*)"/); if(!m) return 'no CSP';
+  const sm=m[1].match(/(?:^|;\s*)script-src ([^;]*)/); if(!sm) return 'no script-src'; return (/^'sha256-[A-Za-z0-9+\/]{43}='$/.test(sm[1])&&!/unsafe-inline|unsafe-eval/.test(sm[1])&&!/unsafe-eval/.test(m[1]))||sm[1]; });
 t('PINNED_CSP itself forbids network and eval', ()=>["default-src 'none'","connect-src 'none'","form-action 'none'","base-uri 'none'","object-src 'none'","frame-src 'none'","worker-src 'none'"].every(x=>PIN.includes(x))&&!/unsafe-eval|https?:|\*/.test(PIN)||PIN);
 t('no eval()', ()=>{ const h=appJs.match(/(^|[^\w$.])eval\s*\(/); return !h||h[0]; });
 t('no new Function', ()=>{ const h=appJs.match(/new\s+Function\b|(^|[^\w$.])Function\s*\(/); return !h||h[0]; });
@@ -218,7 +223,7 @@ t('the generated rule catalog matches the build (make_rule_catalog.py --check ex
 const CLEAN={id:'fixture-clean',
   entity:{legalName:'Harbor Test Systems LLC',cage:'1ABC2',orgType:'Corporation',clearance:'cleared',highestCleared:true,lastSf328Date:'2025-06-30'},
   baseline:{asOf:'2026-01-15',
-    owners:[{id:'o1',name:'Alpine Fictional Holdings',country:'Ruritania',pctEquity:'40',pctVoting:'20%',pctOnExercise:'0'},
+    owners:[{id:'o1',name:'Alpine Fictional Holdings',country:'Ruritania',pctEquity:'40',pctVoting:'20%'},
             {id:'o2',name:'Birch Sample Fund',country:'Freedonia',pctEquity:'30',pctVoting:'10'}],
     rights:[{id:'rt1',holder:'Alpine Fictional Holdings',country:'Ruritania',kind:'Information right',basis:'Governance documents'}],
     people:[{id:'p1',name:'Pat Example',citizenship:'US',residesUS:'Yes',roles:{officer:true,smo:true}},
@@ -226,12 +231,12 @@ const CLEAN={id:'fixture-clean',
     parents:[{id:'pa1',name:'Northwind Fictional Parent',country:'Ruritania',pctOfEntity:'60'}],
     affiliates:[{id:'af1',name:'Cedar Test Ltd',country:'Freedonia',pctOwned:'8',relation:'Subsidiary',cleared:false}],
     segments:[{id:'sg1',name:'Test Division',cleared:false}],
-    debts:[{id:'d1',creditor:'Delta Sample Bank',country:'Freedonia',conversionPct:'0'}],
+    debts:[{id:'d1',creditor:'Delta Sample Bank',country:'Freedonia'}],
     revenue:{fiscalYear:'2025',totalForeignPct:'8',sources:[{id:'rs1',name:'Eastern Sample Buyer',country:'Ruritania',pct:'3'}]},
     arrangements:[{id:'ar1',party:'Echo Fictional Partners',country:'Freedonia',pctIncome:'2'}],
     otherFactors:[{id:'of1',party:'Foxtrot Sample Co',country:'Ruritania'}],
     complete:{L1:true,L2:true,L3:true,L5:true,L7:true,L8:true,L9:true,OTHER:true}},
-  scenarios:[{id:'sc1',name:'Earlier change',adoption:{date:'2020-01-01'}}]};
+  scenarios:[{id:'sc1',name:'Earlier change',adoption:{date:'2026-03-01'}}]};
 const fx=m=>{ const c=JSON.parse(JSON.stringify(CLEAN)); if(m) m(c); return c; };
 const findings=rec=>PR.J('validate(normalizeRecord('+JSON.stringify(rec)+'))');
 const fired=rec=>[...new Set(findings(rec).map(f=>f.rule))];
@@ -338,6 +343,17 @@ pos('DATA-05','a person whose citizenship is only spaces',c=>{ c.baseline.people
 neg('DATA-05','every person, parent and affiliate has a citizenship or country (clean fixture)');
 neg('DATA-05','a dual national "US/Freedonia" is recorded',c=>{ c.baseline.people[0].citizenship='US/Freedonia'; });
 neg('DATA-05','owners and debts with a blank country are not covered by this rule',c=>{ c.baseline.owners[1].country=''; c.baseline.debts[0].country=''; });
+/* DATA-06 (N-7): a parent that is also an owner row carries one voting figure. */
+const PN=c=>{ c.baseline.parents[0].name='Alpine Fictional Holdings'; };    // the clean fixture's owner o1 has 20 voting; the parent has 60
+pos('DATA-06','a parent and an owner row with one name carry different voting figures (60 against 20)',PN);
+pos('DATA-06','the names match ignoring case, spacing and punctuation',c=>{ c.baseline.parents[0].name='  alpine FICTIONAL holdings. '; });
+neg('DATA-06','the same voting figure in both rows (60 and 60)',c=>{ PN(c); c.baseline.owners[0].pctVoting='60'; });
+neg('DATA-06','the parent and the owners have different names (clean fixture)');
+neg('DATA-06','the owner row has no voting figure',c=>{ PN(c); c.baseline.owners[0].pctVoting=''; });
+neg('DATA-06','the parent has no percentage',c=>{ PN(c); c.baseline.parents[0].pctOfEntity=''; });
+neg('DATA-06','a U.S. parent sharing an owner name is not a foreign holder',c=>{ PN(c); c.baseline.parents[0].country='United States'; });
+t('DATA-06 is a warning and its message gives both figures', ()=>{ const f=findings(fx(PN)).filter(x=>x.rule==='DATA-06'); return (f.length===1&&f[0].sev==='warn'&&/60%/.test(f[0].msg)&&/20%/.test(f[0].msg)&&f[0].key==='DATA-06|pa1:o1')||f; });
+
 t('every ENT and DATA rule has a positive and a negative case above', ()=>{
   const missing=RT.filter(r=>/^(ENT|DATA)-/.test(r.id)&&!(POS.has(r.id)&&NEG.has(r.id))).map(r=>r.id); return !missing.length||missing; });
 
@@ -402,16 +418,20 @@ pos('Q1-02','a nominee holding whose beneficial owner is only spaces',bm(c=>{ ad
 neg('Q1-02','a nominee holding that names the beneficial owner',bm(c=>{ addO(c,{nominee:true,beneficialOwner:'Gamma Sample Trust',pctEquity:'6'}); }));
 neg('Q1-02','an owner that is not a nominee',bm(c=>{ addO(c,{nominee:false,beneficialOwner:'',pctEquity:'6'}); }));
 
-/* Q1-03 */
-pos('Q1-03','a contingent right with no percentage on exercise',bm(c=>{ addO(c,{contingent:'Warrant to buy shares',pctEquity:'1'}); }),undefined,LEV2);
-pos('Q1-03','a right that would reach exactly 5 while the holding is 4',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'4',pctOnExercise:'5'}); }),undefined,LEV2);
-pos('Q1-03','a right that would reach 6 while no current holding is recorded',bm(c=>{ addO(c,{contingent:'Option',pctOnExercise:'6'}); }),undefined,LEV2);
+/* Q1-03 (build review N-4, OD-15): narrowed to debts. The owner conditions moved to Q1-D4 and to Q1's needed inputs (DESIGN.md 3.2). */
 pos('Q1-03','a convertible debt that converts to exactly 5',bm(c=>{ c.baseline.debts[0].conversionPct='5'; }));
-neg('Q1-03','a right that would reach 4.99',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'1',pctOnExercise:'4.99'}); }));
+pos('Q1-03','a convertible debt that converts to 6',bm(c=>{ c.baseline.debts[0].conversionPct='6'; }));
+pos('Q1-03','a debt recorded as convertible with no percentage on conversion (blank-percentage condition added)',bm(c=>{ c.baseline.debts[0].convertible=true; c.baseline.debts[0].conversionPct=''; }));
+neg('Q1-03','a convertible debt that converts to 4.99',bm(c=>{ c.baseline.debts[0].conversionPct='4.99'; }));
+neg('Q1-03','a debt recorded as convertible with a percentage under 5 (3)',bm(c=>{ c.baseline.debts[0].convertible=true; c.baseline.debts[0].conversionPct='3'; }));
+neg('Q1-03','a debt that is not convertible and has no percentage (clean fixture)');
+neg('Q1-03','OLD BEHAVIOUR MOVED (DESIGN.md 4, OD-15): a contingent right on an owner with no percentage on exercise is no longer a Q1-03 finding (it makes Q1 Undetermined)',bm(c=>{ addO(c,{contingent:'Warrant to buy shares',pctEquity:'1'}); }));
+neg('Q1-03','OLD BEHAVIOUR MOVED (OD-15): an owner right that would reach exactly 5 while the holding is 4 is Q1-D4, not Q1-03',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'4',pctOnExercise:'5'}); }));
+neg('Q1-03','OLD BEHAVIOUR MOVED (OD-15): an owner right that would reach 6 with no current holding is Q1-D4, not Q1-03',bm(c=>{ addO(c,{contingent:'Option',pctOnExercise:'6'}); }));
 neg('Q1-03','the current holding is already 5 or more (exercise 10)',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'5',pctOnExercise:'10'}); }));
 neg('Q1-03','no contingent right recorded',bm(c=>{ addO(c,{pctEquity:'1',pctOnExercise:'10'}); }));
-neg('Q1-03','a convertible debt that converts to 4.99',bm(c=>{ c.baseline.debts[0].conversionPct='4.99'; }));
-neg('Q1-03','debt with no conversion (clean fixture)');
+t('Q1-03 is a debt-only rule: its findings are keyed "debt:<row id>" and name the debt, and never an owner', ()=>{
+  const f=findings(fx(bm(c=>{ c.baseline.debts[0].conversionPct='7'; addO(c,{contingent:'Option',pctEquity:'1',pctOnExercise:'9'}); }))).filter(x=>x.rule==='Q1-03'); return (f.length===1&&f[0].key==='Q1-03|debt:d1'&&/Delta Sample Bank/.test(f[0].msg)&&/not counted in Question 1/.test(f[0].msg))||f; });
 
 /* Q1-04 */
 pos('Q1-04','a foreign government owner',bm(c=>{ addO(c,{govt:true,pctEquity:'1'}); }),undefined,LEV2);
@@ -492,8 +512,8 @@ neg('Q4-D4','five of five seats held through a veto right (not an appoint right)
 neg('Q4-D4','appoint rights recorded and the number of voting seats blank',bm(c=>{ c.baseline.board={votingSeats:''}; addR(c,{kind:'Elect or appoint directors',seats:'3'}); }));
 neg('Q4-D4','the bare record (no owners, parents or rights)',bm());
 t('Q4-D4 is a note that sets item 4', ()=>{ const o=PR.J('RULES.find(function(r){return r.id==="Q4-D4"})'); return (o.sev==='info'&&o.item==='4')||o; });
-t('Q1-D1, Q1-D2, Q1-D3 set item 1 and Q2-D1 sets item 2; the other S3 rules set no item', ()=>{
-  const m=PR.J('RULES.filter(function(r){return /^(Q1|Q2|STR)-/.test(r.id);}).map(function(r){return [r.id,r.item];})'); const want={'Q1-D1':'1','Q1-D2':'1','Q1-D3':'1','Q2-D1':'2'};
+t('Q1-D1, Q1-D2, Q1-D3 and Q1-D4 (build review, OD-15) set item 1 and Q2-D1 sets item 2; the other S3 rules set no item', ()=>{
+  const m=PR.J('RULES.filter(function(r){return /^(Q1|Q2|STR)-/.test(r.id);}).map(function(r){return [r.id,r.item];})'); const want={'Q1-D1':'1','Q1-D2':'1','Q1-D3':'1','Q1-D4':'1','Q2-D1':'2'};
   const bad=m.filter(x=>(want[x[0]]||'')!==x[1]); return !bad.length||bad; });
 /* ═══════════════ T3 (S4). Q3, Q4 (rest), Q8 and KMP rules ═══════════════ */
 H('T3. Q3, Q4, Q8 and KMP rules');
@@ -506,7 +526,8 @@ const R=(...k)=>Object.fromEntries(k.map(x=>[x,true]));    // R('director') -> {
 const FR='Ruritania';
 /* Cases that cannot run in this build because the context they need arrives in a later slice. The coverage check
    below accepts them and fails if an ID listed here is not a real rule, has no slice, or has both cases after all. */
-const DEFERRED_COVERAGE={'Q4-02':'S6 (needs a scenario in the validate context; fires on a scenario op that sets waived)'};
+/* Empty since the build review (N-8): Q4-02, the last entry, has its positive and negative cases in "T3. Build-review rules" below, through the scenario context. */
+const DEFERRED_COVERAGE={};
 
 /* Q3-D1 */
 [['director','a director'],['committee','a committee member'],['officer','an officer'],['manager','a manager'],['smo','an SMO'],['fso','an FSO'],['itpso','an ITPSO'],['otherKmp','other key management personnel']].forEach(([k,lab])=>{
@@ -642,11 +663,11 @@ neg('KMP-03','a foreign person with no role ticked',bp(c=>{ addPer(c,{roles:R('s
 neg('KMP-03','a director with a blank citizenship',bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:'',roles:R('director')}); }));
 t('Q3-D1, KMP-03 together: a foreign officer fires both, the second only as a note', ()=>{ const f=findings(fx(bp(c=>{ addPer(c,{roles:R('smo')}); addPer(c,{citizenship:FR,roles:R('officer')}); }))); const k=f.find(x=>x.rule==='KMP-03'); return (f.some(x=>x.rule==='Q3-D1')&&k&&k.sev==='info'&&/Q3-D1/.test(k.msg))||f.map(x=>x.rule); });
 
-t('severities and item mapping: Q3-D1 sets item 3; Q4-D1, D2, D3, D4, D5, D6 set item 4; Q8-D1 sets item 8; the rest set none', ()=>{
+t('severities and item mapping: Q3-D1 sets item 3; Q4-D1, D2, D3, D4, D5, D6, D7 set item 4; Q8-D1 sets item 8; the rest (Q4-03 included) set none', ()=>{
   const m=PR.J('RULES.filter(function(r){return /^(Q3|Q4|Q8|KMP)-/.test(r.id);}).map(function(r){return [r.id,r.item||"",r.sev];})');
-  const item={'Q3-D1':'3','Q4-D1':'4','Q4-D2':'4','Q4-D3':'4','Q4-D4':'4','Q4-D5':'4','Q4-D6':'4','Q8-D1':'8'};
-  const sev={'Q3-01':'info','Q3-02':'info','Q3-D1':'info','Q4-01':'warn','Q4-02':'warn','KMP-01':'warn','KMP-02':'warn','KMP-03':'info','KMP-04':'warn','Q8-D1':'info'};
-  const bad=m.filter(x=>(item[x[0]]||'')!==x[1]||(/-D\d$/.test(x[0])?'info':sev[x[0]])!==x[2]); return (m.length===16&&!bad.length)||{n:m.length,bad}; });
+  const item={'Q3-D1':'3','Q4-D1':'4','Q4-D2':'4','Q4-D3':'4','Q4-D4':'4','Q4-D5':'4','Q4-D6':'4','Q4-D7':'4','Q8-D1':'8'};
+  const sev={'Q3-01':'info','Q3-02':'info','Q3-D1':'info','Q4-01':'warn','Q4-02':'warn','Q4-03':'warn','KMP-01':'warn','KMP-02':'warn','KMP-03':'info','KMP-04':'warn','Q8-D1':'info'};
+  const bad=m.filter(x=>(item[x[0]]||'')!==x[1]||(/-D\d$/.test(x[0])?'info':sev[x[0]])!==x[2]); return (m.length===18&&!bad.length)||{n:m.length,bad}; });
 t('S4 rule messages state facts and do not tell the user what to change', ()=>{
   const recs=[fx(bmp(c=>{ addPer(c,{citizenship:FR,roles:R('director','smo'),foreignRole:'Consultant',reportsToForeign:true,appointedByForeign:true}); addPer(c,{citizenship:'US/Ruritania',roles:R('smo')}); addPer(c,{citizenship:FR,roles:R('observer')});
     addR(c,{kind:'Veto or consent over decisions',waived:true}); addR(c,{kind:'Elect or appoint directors'}); addR(c,{kind:'Binding authority to act for the entity'}); c.baseline.debts[0].controlCovenant=true; }))];
@@ -663,7 +684,7 @@ H('T3. Q5, Q6, Q7, Q9, ORG and LEV rules');
    then the case adds its own row. ALL_CONF confirms every area that has a confirmation (L6 has none: no item depends on it). */
 const ALL_CONF={L1:true,L2:true,L3:true,L5:true,L7:true,L8:true,L9:true,OTHER:true};
 const b5=m=>c=>{ c.baseline.debts=[]; c.baseline.arrangements=[]; c.baseline.otherFactors=[]; c.baseline.segments=[]; c.baseline.revenue.sources=[]; if(m) m(c); };
-const addD=(c,o)=>{ c.baseline.debts.push(Object.assign({id:'dx'+(++ROWN),creditor:'Fictional Lender '+ROWN,country:'Freedonia',conversionPct:'0'},o)); };
+const addD=(c,o)=>{ c.baseline.debts.push(Object.assign({id:'dx'+(++ROWN),creditor:'Fictional Lender '+ROWN,country:'Freedonia'},o)); };
 const addAr=(c,o)=>{ c.baseline.arrangements.push(Object.assign({id:'arx'+(++ROWN),party:'Fictional Partner '+ROWN,country:'Freedonia',pctIncome:'1'},o)); };
 const addOf=(c,o)=>{ c.baseline.otherFactors.push(Object.assign({id:'ofx'+(++ROWN),party:'Fictional Party '+ROWN,country:'Ruritania',description:'A fictional fact'},o)); };
 const addSg=(c,o)=>{ c.baseline.segments.push(Object.assign({id:'sgx'+(++ROWN),name:'Fictional Segment '+ROWN},o)); };
@@ -753,7 +774,7 @@ neg('Q7-03','the overall share is blank (Q7-01 covers it)',b5(c=>{ c.baseline.re
 neg('Q7-03','no sources',b5());
 /* Q7-02 reads a scenario context; the S6 engine will supply it from real scenarios. Its ops are the DESIGN.md 2.6 shapes. */
 const REV_PROJ=[{id:'r1',op:'set',path:'revenue.basis',value:'Projected'},{id:'r2',op:'set',path:'revenue.totalForeignPct',value:'40'}];
-posC('Q7-02','a scenario changes the overall share with basis Projected',null,{scenario:{ops:REV_PROJ}},f=>f.length===1&&/Projected/.test(f[0].msg)&&/last completed fiscal year/.test(f[0].msg));
+posC('Q7-02','a scenario changes the overall share with basis Projected; the message also says Question 5 keeps the baseline figures (N-5)',null,{scenario:{ops:REV_PROJ}},f=>f.length===1&&/Projected/.test(f[0].msg)&&/last completed fiscal year/.test(f[0].msg)&&/Question 5 reads the same revenue, so it keeps them too/.test(f[0].msg));
 posC('Q7-02','a scenario adds a revenue source with basis Projected',null,{scenario:{ops:[{id:'r1',op:'set',path:'revenue.basis',value:'Projected'},{id:'r3',list:'revenue.sources',op:'add',row:{name:'New Buyer',pct:'9'}}]}});
 negC('Q7-02','the basis is Actual',null,{scenario:{ops:[{id:'r1',op:'set',path:'revenue.basis',value:'Actual'},{id:'r2',op:'set',path:'revenue.fiscalYear',value:'2026'}]}});
 negC('Q7-02','the scenario changes no revenue (basis alone is not a revenue change)',null,{scenario:{ops:[{id:'r1',op:'set',path:'revenue.basis',value:'Projected'}]}});
@@ -978,7 +999,7 @@ negS('SC-05','SC-5 is Yes and an other factor is recorded (Q9 is Yes)',BARE(c=>{
 negS('SC-05','SC-5 is Yes and the foreign revenue share is 15 (Q7b is Yes)',BARE(c=>{ c.baseline.revenue.totalForeignPct='15'; }),scAns('SC-5'));
 negS('SC-05','SC-5 is No',BARE(),SC_NO);
 /* SC-06 */
-posS('SC-06','SC-6 is Yes and no person reports to a foreign person or holds a foreign position',NOMUT,scAns('SC-6'));
+posS('SC-06','SC-6 is Yes and no person reports to a foreign person and no person in a management position holds a foreign position (build review M-4)',NOMUT,scAns('SC-6'));
 negS('SC-06','SC-6 is Yes and a person is recorded as reporting to a foreign person',c=>{ c.baseline.people[0].reportsToForeign=true; },scAns('SC-6'));
 negS('SC-06','SC-6 is Yes and a person has a foreign role recorded',c=>{ c.baseline.people[0].foreignRole='Officer of the foreign parent'; },scAns('SC-6'));
 negS('SC-06','SC-6 is No',NOMUT,SC_NO);
@@ -988,7 +1009,7 @@ negS('SC-07','SC-7 is Yes and Q9 is Yes (an other factor)',BARE(c=>{ addOf(c); }
 negS('SC-07','SC-7 is Yes and Q4 is Yes (a foreign veto right)',BARE(c=>{ addR(c,VETO); }),scAns('SC-7'));
 negS('SC-07','SC-7 is No',BARE(),SC_NO);
 /* SC-08 */
-posS('SC-08','SC-8 is Yes and no owner has a contingent right and no debt is convertible',NOMUT,scAns('SC-8'));
+posS('SC-08','SC-8 is Yes and no owner has a contingent right or a percentage on exercise and no debt is convertible or has a conversion percentage (OD-15)',NOMUT,scAns('SC-8'));
 negS('SC-08','SC-8 is Yes and an owner has a contingent right recorded',c=>{ c.baseline.owners[0].contingent='Option to subscribe for further shares'; },scAns('SC-8'));
 negS('SC-08','SC-8 is Yes and a debt is convertible',c=>{ addD(c,{convertible:true}); },scAns('SC-8'));
 negS('SC-08','SC-8 is No',NOMUT,SC_NO);
@@ -1275,10 +1296,181 @@ negRep('ELIG-02','an uncleared entity not in process changes an answer',BARE(c=>
 negRep('ELIG-02','a cleared entity in process changes an answer',BARE(c=>{ c.entity.inProcess=true; }),OWN6);
 t('every REP and ELIG rule has a positive and a negative case above',()=>{ const missing=RT.filter(r=>/^(REP|ELIG)-/.test(r.id)&&!(POS.has(r.id)&&NEG.has(r.id))).map(r=>r.id); return !missing.length||missing; });
 
+/* ═══════════════ T3 (build review 2026-12-13). Rules added or changed after the independent review: DATA-02, DATA-03, DATA-06, Q1-D4, Q1-05, Q4-D6, Q4-D7, Q4-01, Q4-03, Q4-02, SC-06, SC-08, SC-10 ═══════════════ */
+H('T3. Build-review rules: each fires on its case and not on the clean fixture');
+/* DATA-02 (m-3): an adoption date earlier than the baseline "as of" date is also an Error; a date equal to it is accepted. The clean fixture's baseline is as of 2026-01-15. */
+pos('DATA-02','an adoption date one day before the baseline "as of" date (2026-01-14 against 2026-01-15, m-3)',c=>{ c.scenarios[0].adoption.date='2026-01-14'; });
+neg('DATA-02','an adoption date equal to the baseline "as of" date (2026-01-15) is accepted',c=>{ c.scenarios[0].adoption.date='2026-01-15'; });
+neg('DATA-02','an adoption date one day after the baseline "as of" date (2026-01-16)',c=>{ c.scenarios[0].adoption.date='2026-01-16'; });
+neg('DATA-02','a blank baseline "as of" date: the adoption date is not compared',c=>{ c.baseline.asOf=''; c.scenarios[0].adoption.date='2020-01-01'; });
+const adoptKeys=rec=>findings(rec).filter(x=>x.rule==='DATA-02').map(x=>x.key);
+t('T4 DATA-02 boundary (m-3): 2026-01-14 is refused against an "as of" of 2026-01-15 (message names both dates), 2026-01-15 and 2026-01-16 are not', ()=>{
+  const a=findings(fx(c=>{ c.scenarios[0].adoption.date='2026-01-14'; })).filter(x=>x.rule==='DATA-02'), b=adoptKeys(fx(c=>{ c.scenarios[0].adoption.date='2026-01-15'; })), d=adoptKeys(fx(c=>{ c.scenarios[0].adoption.date='2026-01-16'; }));
+  return (a.length===1&&a[0].sev==='error'&&a[0].key==='DATA-02|adoption:sc1'&&/2026-01-14 is earlier than the baseline date 2026-01-15/.test(a[0].msg)&&!b.length&&!d.length)||{a,b,d}; });
+t('DATA-02: a malformed baseline "as of" date is flagged on its own and the adoption date is not compared against it', ()=>{ const k=adoptKeys(fx(c=>{ c.baseline.asOf='15/01/2026'; c.scenarios[0].adoption.date='2020-01-01'; })); return (k.length===1&&k[0]==='DATA-02|baseline.asOf')||k; });
+t('DATA-02: an adopted scenario is held against the baseline date frozen in its snapshot, not the live one (a later "as of" in the snapshot refuses; an earlier one with a later live date does not; a blank snapshot date skips the check)', ()=>{
+  const v=(live,snap,date)=>PR.J('validate({entity:{},baseline:{asOf:'+JSON.stringify(live)+'},scenarios:[{id:"s",name:"Adopted",status:"adopted",adoption:{date:'+JSON.stringify(date)+',snapshot:{state:{asOf:'+JSON.stringify(snap)+'}}}}],dismissed:{}}).filter(function(f){return f.rule==="DATA-02";}).map(function(f){return f.key;})');
+  const a=v('2026-01-15','2026-03-01','2026-02-01'), b=v('2026-12-01','2026-01-01','2026-02-01'), c=v('2026-01-15','2026-02-01','2026-02-01'), d=v('2026-01-15','','2026-01-14');
+  return (JSON.stringify(a)==='["DATA-02|adoption:s"]'&&!b.length&&!c.length&&!d.length)||{a,b,c,d}; });
+
+/* DATA-03 (M-6): direct holdings only. */
+neg('DATA-03','an owner marked indirect is not added (70 indirect beside 40 direct equity; voting 20 + parent 60)',c=>{ c.baseline.owners[1].indirect=true; c.baseline.owners[1].pctEquity='70'; c.baseline.owners[1].pctVoting='70'; });
+pos('DATA-03','an owner explicitly not indirect is added (equity 40 + 70)',c=>{ c.baseline.owners[1].indirect=false; c.baseline.owners[1].pctEquity='70'; });
+const PARENTS2=lv=>c=>{ c.baseline.parents=[{id:'pa1',name:'Northwind Fictional Parent',country:'Ruritania',level:'Immediate',pctOfEntity:'60'},{id:'pa2',name:'Summit Fictional Parent',country:'Freedonia',level:lv,pctOfEntity:'60'}]; };
+neg('DATA-03','an Ultimate parent is not added to the Immediate parent it controls through (voting 20 + 10 + 60)',PARENTS2('Ultimate'));
+neg('DATA-03','an Intermediate parent is not added to the Immediate parent',PARENTS2('Intermediate'));
+pos('DATA-03','a second Immediate parent is added (20 + 10 + 60 + 60)',PARENTS2('Immediate'));
+pos('DATA-03','a parent with no level chosen is added (20 + 10 + 60 + 60)',PARENTS2(''));
+const DIRECT2=(a,b)=>c=>{ c.baseline.parents=[]; c.baseline.owners=[{id:'o1',name:'Direct One Fictional',country:'Ruritania',pctEquity:a,pctVoting:a},{id:'o2',name:'Direct Two Fictional',country:'Freedonia',pctEquity:b,pctVoting:b}]; };
+neg('DATA-03','T4 boundary: two direct owners at 60 + 40 total exactly 100',DIRECT2('60','40'));
+pos('DATA-03','T4 boundary: two direct owners at 60 + 40.01 total 100.01',DIRECT2('60','40.01'));
+const CHAIN_MUT=c=>{ c.baseline.owners=[{id:'o1',name:'Holdco A Fictional',country:'Ruritania',pctEquity:'100',pctVoting:'100'},{id:'o2',name:'Fund B Fictional',country:'Freedonia',pctEquity:'100',pctVoting:'100',indirect:true,via:'Holdco A Fictional'}];
+  c.baseline.parents=[{id:'pa1',name:'Holdco A Fictional',level:'Immediate',country:'Ruritania',pctOfEntity:'100'},{id:'pa2',name:'Fund B Fictional',level:'Ultimate',country:'Freedonia',pctOfEntity:'100'}]; };
+neg('DATA-03','T4: a two-tier chain (Immediate holder and Ultimate holder, each at 100 equity and 100 voting) is not counted twice',CHAIN_MUT);
+t('T4 DATA-03: the two-tier chain at 100 and 100 has no Error finding at all (it is a valid baseline), where adding both tiers would have totalled 200', ()=>{ const e=errsOf(fx(CHAIN_MUT)); return !e.length||e; });
+
+/* Q1-D4 (N-4, OD-15, I-10): a right that would reach 5% or more on exercise makes Q1 Yes, alone or in aggregate. */
+pos('Q1-D4','one owner whose right would reach exactly 5 on exercise while the holding is 4',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'4',pctOnExercise:'5'}); }),undefined,LEV2);
+pos('Q1-D4','a right of 6 on exercise with no current holding recorded',bm(c=>{ addO(c,{contingent:'Option',pctOnExercise:'6'}); }),undefined,LEV2);
+pos('Q1-D4','a right with no description whose percentage on exercise is 5',bm(c=>{ addO(c,{pctEquity:'1',pctOnExercise:'5'}); }),undefined,LEV2);
+pos('Q1-D4','a foreign-controlled U.S. entity holding a right of 5 on exercise',bm(c=>{ addO(c,Object.assign({pctEquity:'1',pctOnExercise:'5'},US_FC)); }),undefined,LEV2);
+pos('Q1-D4','an aggregate, same country: 1 now with a right of 3 on exercise, plus 2 (3 + 2 = 5)',bm(c=>{ addO(c,{pctEquity:'1',pctOnExercise:'3'}); addO(c,{pctEquity:'2'}); }),undefined,LEV2);
+pos('Q1-D4','an aggregate by voting, same country: 1 with a right of 3, plus 2 (3 + 2 = 5)',bm(c=>{ addO(c,{pctVoting:'1',pctOnExercise:'3'}); addO(c,{pctVoting:'2'}); }),undefined,LEV2);
+pos('Q1-D4','an aggregate across an affiliated group in different countries (3 on exercise + 2)',bm(c=>{ addO(c,{country:'Ruritania',pctEquity:'1',pctOnExercise:'3',affiliateGroup:'Grp X'}); addO(c,{country:'Freedonia',pctEquity:'2',affiliateGroup:'grp x'}); }),undefined,LEV2);
+neg('Q1-D4','T4 boundary: a right of 4.99 on exercise',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'1',pctOnExercise:'4.99'}); }));
+neg('Q1-D4','T4 boundary, aggregate: 1 with a right of 2.99, plus 2 (4.99)',bm(c=>{ addO(c,{pctEquity:'1',pctOnExercise:'2.99'}); addO(c,{pctEquity:'2'}); }));
+neg('Q1-D4','a U.S. owner with a right of 9 on exercise is not a foreign owner',bm(c=>{ addO(c,{country:'United States',pctEquity:'1',pctOnExercise:'9'}); }));
+neg('Q1-D4','an owner already at 5 or more is decided by Q1-D1 (5 now, 9 on exercise)',bm(c=>{ addO(c,{pctEquity:'5',pctOnExercise:'9'}); }));
+neg('Q1-D4','a right whose percentage on exercise is blank (that makes Q1 Undetermined instead)',bm(c=>{ addO(c,{contingent:'Option',pctEquity:'1'}); }));
+neg('Q1-D4','a same-country group where no owner records a percentage on exercise (2 + 2)',bm(c=>{ addO(c,{pctEquity:'2'}); addO(c,{pctEquity:'2'}); }));
+neg('Q1-D4','a group that Q1-D2 already decides (3 + 3 now, 4 on exercise): Q1-D4 stays silent',bm(c=>{ addO(c,{pctEquity:'3',pctOnExercise:'4'}); addO(c,{pctEquity:'3'}); }));
+neg('Q1-D4','no owners at all',bm());
+neg('Q1-D4','the clean fixture');
+t('Q1-D4 reports one finding for a single right (keyed by the owner row) and one for an aggregate (keyed by the group), each saying the right is read as subscribing to that percentage (I-10)', ()=>{
+  const a=findings(fx(bm(c=>{ addO(c,{id:'od4',name:'Gamma Warrant Holder',contingent:'Warrant',pctEquity:'1',pctOnExercise:'7'}); }))).filter(x=>x.rule==='Q1-D4');
+  const b=findings(fx(bm(c=>{ addO(c,{pctEquity:'1',pctOnExercise:'3'}); addO(c,{pctEquity:'2'}); }))).filter(x=>x.rule==='Q1-D4');
+  return (a.length===1&&a[0].key==='Q1-D4|od4'&&/Gamma Warrant Holder/.test(a[0].msg)&&/7%/.test(a[0].msg)&&/subscribing/.test(a[0].msg)&&b.length===1&&b[0].key==='Q1-D4|x:country:ruritania'&&/together/.test(b[0].msg))||{a,b}; });
+
+/* Q1-05 (M-3): each foreign owner's citizenship or country is recorded. */
+pos('Q1-05','a foreign owner with a blank country',bm(c=>{ addO(c,{country:'',pctEquity:'1'}); }),undefined,LEV2);
+pos('Q1-05','a foreign-controlled owner with a blank controller country (DATA-04 also flags it)',bm(c=>{ addO(c,{country:'United States',foreignControlled:true,controllerCountry:'',pctEquity:'1'}); }),undefined,['DATA-04','LEV-02']);
+neg('Q1-05','every foreign owner has a country (clean fixture)');
+neg('Q1-05','no owners',bm());
+neg('Q1-05','a foreign-controlled owner with its controller country named',bm(c=>{ addO(c,Object.assign({pctEquity:'1'},US_FC)); }));
+neg('Q1-05','a foreign-controlled owner whose own country is blank but whose controller country is named',bm(c=>{ addO(c,{country:'',foreignControlled:true,controllerCountry:'Ruritania',pctEquity:'1'}); }));
+t('Q1-05 is a warning (not an Error: a blank country that cannot change Q1 does not block adoption) and names the owner', ()=>{ const f=findings(fx(bm(c=>{ addO(c,{id:'ob5',name:'Nameless Holder Fictional',country:'',pctEquity:'1',pctVoting:'1'}); }))).filter(x=>x.rule==='Q1-05');
+  const e=errsOf(fx(bm(c=>{ addO(c,{country:'',pctEquity:'1',pctVoting:'1'}); }))); return (f.length===1&&f[0].sev==='warn'&&f[0].key==='Q1-05|ob5'&&/Nameless Holder Fictional/.test(f[0].msg)&&!e.length)||{f,e}; });
+
+/* Q4-D6 (N-1): retitled to match its trigger. Any person counts. */
+pos('Q4-D6','an SMO who takes direction from a foreign person (any person counts, not only a manager)',bp(c=>{ addPer(c,{roles:R('smo'),reportsToForeign:true,reportsToParty:'Alpine Fictional Holdings',reportsToCountry:'Ruritania'}); }));
+
+/* Q4-D7 (M-2, OD-13): a governing-body member appointed by a foreign person makes Q4 Yes. */
+pos('Q4-D7','a director appointed by a foreign person',bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); }));
+pos('Q4-D7','a person with several roles, one of them director, appointed by a foreign person',bmp(c=>{ addPer(c,{roles:R('director','officer'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); }));
+neg('Q4-D7','a director not marked as appointed by a foreign person',bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:false}); }));
+neg('Q4-D7','an officer appointed by a foreign person is not a governing-body member (DQ-4)',bmp(c=>{ addPer(c,{roles:R('officer'),appointedByForeign:true}); }));
+neg('Q4-D7','a manager and a committee member appointed by a foreign person',bmp(c=>{ addPer(c,{roles:R('manager'),appointedByForeign:true}); addPer(c,{roles:R('committee'),appointedByForeign:true}); }));
+neg('Q4-D7','an observer appointed by a foreign person',bmp(c=>{ addPer(c,{roles:R('observer'),appointedByForeign:true}); }));
+neg('Q4-D7','a person with no role ticked appointed by a foreign person',bmp(c=>{ addPer(c,{appointedByForeign:true}); }));
+neg('Q4-D7','the clean fixture (no appointment recorded)');
+t('Q4-D7 reports once per qualifying director, keyed by the row, and names the appointer', ()=>{ const f=findings(fx(bmp(c=>{ addPer(c,{id:'pdz',name:'Dee Director',roles:R('director'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings'}); addPer(c,{roles:R('director'),appointedByForeign:false}); }))).filter(x=>x.rule==='Q4-D7');
+  return (f.length===1&&f[0].sev==='info'&&f[0].key==='Q4-D7|pdz'&&/Dee Director/.test(f[0].msg)&&/Alpine Fictional Holdings/.test(f[0].msg))||f; });
+
+/* Q4-01 (M-2, OD-13): narrowed to the missing matching right, and other management positions. */
+pos('Q4-01','an officer appointed by a foreign person and no matching right recorded (other management positions, DQ-4)',bmp(c=>{ addPer(c,{roles:R('officer'),appointedByForeign:true}); }));
+neg('Q4-01','an officer appointed by a foreign person and a foreign right to elect or appoint directors recorded',bmp(c=>{ addPer(c,{roles:R('officer'),appointedByForeign:true}); addR(c,{kind:'Elect or appoint directors'}); }));
+neg('Q4-01','a manager appointed by a foreign person and a foreign right to appoint or remove officers or managers recorded',bmp(c=>{ addPer(c,{roles:R('manager'),appointedByForeign:true}); addR(c,{kind:'Appoint or remove officers or managers'}); }));
+t('Q4-01 still fires when the only election right recorded is held by a U.S. holder (it is not a foreign right; DATA-04 flags the row)',()=>{ const r=fx(bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true}); addR(c,{kind:'Elect or appoint directors',country:'United States'}); })); return findings(r).some(x=>x.rule==='Q4-01')||'did not fire'; });
+
+/* Q4-03 (m-5, OD-13): the foreign person behind a reporting line or a governing-body appointment is named, with its country. */
+pos('Q4-03','a person who takes direction from a foreign person and no name is entered',bp(c=>{ addPer(c,{roles:R('manager'),reportsToForeign:true,reportsToParty:'',reportsToCountry:'Ruritania'}); }));
+pos('Q4-03','a person who takes direction from a foreign person and no country is entered',bp(c=>{ addPer(c,{roles:R('manager'),reportsToForeign:true,reportsToParty:'Alpine Fictional Holdings',reportsToCountry:''}); }));
+pos('Q4-03','a person who takes direction from a foreign person and neither is entered',bp(c=>{ addPer(c,{roles:R('manager'),reportsToForeign:true}); }));
+pos('Q4-03','a director appointed by a foreign person and no appointer is named',bp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true,appointedBy:'',appointedByCountry:'Ruritania'}); }));
+pos('Q4-03','a director appointed by a foreign person and no appointer country is entered',bp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:''}); }));
+neg('Q4-03','a reporting line with the foreign person named and its country entered',bp(c=>{ addPer(c,{roles:R('manager'),reportsToForeign:true,reportsToParty:'Alpine Fictional Holdings',reportsToCountry:'Ruritania'}); }));
+neg('Q4-03','an appointment with the appointer named and its country entered',bp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); }));
+neg('Q4-03','a person who does not report to a foreign person, with the fields blank',bp(c=>{ addPer(c,{roles:R('manager'),reportsToForeign:false}); }));
+neg('Q4-03','an officer (not a governing-body member) appointed by a foreign person with the appointer blank: only directors are asked',bp(c=>{ addPer(c,{roles:R('officer'),appointedByForeign:true}); }));
+neg('Q4-03','the clean fixture');
+t('Q4-03 is a warning, keyed "report:" and "appoint:" by the row, and says which of the name and the country is missing', ()=>{
+  const f=findings(fx(bp(c=>{ addPer(c,{id:'pq1',name:'Rae Report',roles:R('manager'),reportsToForeign:true,reportsToParty:'',reportsToCountry:''}); addPer(c,{id:'pq2',name:'Dee Director',roles:R('director'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:''}); }))).filter(x=>x.rule==='Q4-03');
+  return (f.length===2&&f.every(x=>x.sev==='warn')&&f[0].key==='Q4-03|report:pq1'&&/neither that person's name nor its country/.test(f[0].msg)&&f[1].key==='Q4-03|appoint:pq2'&&/the appointer's country is/.test(f[1].msg))||f; });
+t('no Error rule fires for Q4-03, Q4-01, Q1-05 or DATA-06 on their own cases (they are warnings and do not block adoption)', ()=>{
+  const e=[errsOf(fx(bp(c=>{ addPer(c,{roles:R('manager'),reportsToForeign:true}); }))), errsOf(fx(bmp(c=>{ addPer(c,{roles:R('officer'),appointedByForeign:true}); }))), errsOf(fx(bm(c=>{ addO(c,{country:'',pctEquity:'1',pctVoting:'1'}); }))), errsOf(fx(PN))]; return e.every(x=>!x.length)||e; });
+
+/* Q4-02 (review N-8): its positive and negative cases run here through the scenario context, so it is no longer on the deferred list. */
+const WOP=(fields,extra)=>({id:'w1',list:'rights',op:'update',rowId:'rtw',fields:fields});
+const rtwRec=(m)=>fx(bm(c=>{ addR(c,{id:'rtw',holder:'Waiver Holder Fictional',kind:'Veto or consent over decisions'}); if(m) m(c); }));
+POS.add('Q4-02'); NEG.add('Q4-02');
+t('Q4-02 fires: a scenario update sets a foreign right as waived (one warning, naming the holder)', ()=>{ const f=findCtx(rtwRec(),{scenario:{ops:[WOP({waived:true})]}}).filter(x=>x.rule==='Q4-02'); return (f.length===1&&f[0].sev==='warn'&&/Waiver Holder Fictional/.test(f[0].msg)&&/still counts/.test(f[0].msg))||f; });
+t('Q4-02 fires: a scenario adds a foreign right that is already waived', ()=>{ const f=findCtx(fx(bm()),{scenario:{ops:[{id:'w2',list:'rights',op:'add',row:{holder:'Added Holder Fictional',country:'Ruritania',kind:'Veto or consent over decisions',waived:true}}]}}).filter(x=>x.rule==='Q4-02'); return f.length===1||f; });
+t('Q4-02 does not fire: no scenario context (a baseline evaluation)', ()=>!findCtx(rtwRec(c=>{ c.baseline.rights[0].waived=true; }),undefined).some(x=>x.rule==='Q4-02')||'fired');
+t('Q4-02 does not fire: the scenario sets waived to false', ()=>!findCtx(rtwRec(),{scenario:{ops:[WOP({waived:false})]}}).some(x=>x.rule==='Q4-02')||'fired');
+t('Q4-02 does not fire: the scenario edits another field of the right', ()=>!findCtx(rtwRec(),{scenario:{ops:[WOP({decisions:'annual budget'})]}}).some(x=>x.rule==='Q4-02')||'fired');
+t('Q4-02 does not fire: the waived right belongs to a U.S. holder', ()=>!findCtx(rtwRec(c=>{ c.baseline.rights[0].country='United States'; }),{scenario:{ops:[WOP({waived:true})]}}).some(x=>x.rule==='Q4-02')||'fired');
+
+/* The built text of every rule equals docs/design/rules.md (title, why, reference), so a wording change on either side is caught. */
+const MD_FULL=(()=>{ const rows={}; fs.readFileSync(path.join(HERE,'..','docs','design','rules.md'),'utf8').split(/\r?\n/).forEach(l=>{ const m=l.match(/^\|\s*([A-Z0-9]+-[A-Z0-9]+)\s*\|\s*(Error|Warning|Note)\s*\|/); if(!m) return; const c=l.split('|').map(x=>x.trim()); c.shift(); c.pop(); rows[m[1]]={sev:c[1],title:c[2],fires:c[3],why:c[4],ref:c[5],cells:c.length}; }); return rows; })();
+t('docs/design/rules.md rows have seven cells (id, severity, title, trigger, why, reference) and the build review rules are marked in their trigger', ()=>{
+  const bad=Object.keys(MD_FULL).filter(k=>MD_FULL[k].cells!==6); const changed=['DATA-02','DATA-03','DATA-06','Q1-D4','Q1-03','Q1-05','Q4-D6','Q4-D7','Q4-01','Q4-03','SC-06','SC-08','SC-10'].filter(k=>!/Build review 2026-12-13/.test((MD_FULL[k]||{}).fires||'')); return (!bad.length&&!changed.length&&Object.keys(MD_FULL).length===104)||{bad,changed,n:Object.keys(MD_FULL).length}; });
+t('the build review rules (DATA-02, DATA-03, DATA-06, Q1-D4, Q1-03, Q1-05, Q4-D6, Q4-D7, Q4-01, Q4-03, SC-06, SC-08, SC-10) carry the title, why and reference of rules.md verbatim', ()=>{
+  const bad=['DATA-02','DATA-03','DATA-06','Q1-D4','Q1-03','Q1-05','Q4-D6','Q4-D7','Q4-01','Q4-03','SC-06','SC-08','SC-10'].map(id=>{ const b=RT.find(r=>r.id===id), m=MD_FULL[id]; return (b&&m&&b.title===m.title&&b.why===m.why&&b.ref===m.ref)?null:{id,built:b&&[b.title,b.why,b.ref],md:m&&[m.title,m.why,m.ref]}; }).filter(Boolean); return !bad.length||bad; });
+t('the build has 104 rules: 25 errors, 28 warnings and 51 notes, of which 24 are derivations (DESIGN.md section 4)', ()=>{ const n=k=>RT.filter(r=>r.sev===k).length; const d=PR.J('RULES.filter(function(r){return !!r.item;}).length'); return (RT.length===104&&n('error')===25&&n('warn')===28&&n('info')===51&&d===24)||{total:RT.length,e:n('error'),w:n('warn'),i:n('info'),d}; });
+
+
+/* SC-06 (M-4), SC-08 (OD-15) and SC-10 (M-1, OD-14), through the scenario context. */
+const OBS_FOREIGN=c=>{ c.baseline.people.push({id:'pobs',name:'Obie Observer',citizenship:'US',residesUS:'Yes',roles:{observer:true},foreignRole:'Adviser to a foreign fund',foreignRoleParty:'Gamma Fund'}); };
+posS('SC-06','SC-6 is Yes and the only foreign position is held by an observer-only person (Q8 stays No; build review M-4)',OBS_FOREIGN,scAns('SC-6'));
+posS('SC-06','SC-6 is Yes and a person with no role ticked has a foreign role (not in a management position)',c=>{ c.baseline.people.push({id:'pnr',name:'No Role Person',citizenship:'US',residesUS:'Yes',roles:{},foreignRole:'Consultant to a foreign company'}); },scAns('SC-6'));
+negS('SC-06','SC-6 is Yes and a manager holds a position with a foreign person (Q8-D1 fires)',c=>{ c.baseline.people.push({id:'pmg',name:'Mia Manager',citizenship:'US',residesUS:'Yes',roles:{manager:true},foreignRole:'Director of a foreign subsidiary'}); },scAns('SC-6'));
+negS('SC-06','SC-6 is Yes and the scenario adds a person who reports to a foreign person (Q4-D6 fires)',NOMUT,scAns('SC-6'),{pre:addOp('people',{name:'Rae Report',citizenship:'US',roles:{manager:true},reportsToForeign:true})});
+posS('SC-08','SC-8 is Yes and a debt is neither convertible nor has a conversion percentage',c=>{ addD(c,{convertible:false}); },scAns('SC-8'));
+negS('SC-08','SC-8 is Yes and an owner records only a percentage on exercise (OD-15)',c=>{ c.baseline.owners[0].pctOnExercise='3'; },scAns('SC-8'));
+negS('SC-08','SC-8 is Yes and a debt records only a conversion percentage (OD-15)',c=>{ addD(c,{conversionPct:'2'}); },scAns('SC-8'));
+
+/* SC-10: one rule, five record tests (DESIGN.md 6.1). Each case answers all eight No (noted, confirmed) against a record that contradicts that one answer. */
+const SC10_CASES=[
+  ['SC-1','a side letter',c=>{ addAr(c,{kind:'Side letter'}); }],
+  ['SC-1','an understanding',c=>{ addAr(c,{kind:'Understanding'}); }],
+  ['SC-1','an arrangement held orally',c=>{ addAr(c,{kind:'Contract',form:'Oral'}); }],
+  ['SC-1','a foreign right held under an informal or oral understanding',c=>{ addR(c,{kind:'Information right',basis:'Informal or oral understanding'}); }],
+  ['SC-2','a foreign veto or consent right',c=>{ addR(c,VETO); }],
+  ['SC-2','a waived foreign veto right (a waived right still counts, OD-5)',c=>{ addR(c,Object.assign({waived:true},VETO)); }],
+  ['SC-4','an owner held by a nominee that names its beneficial owner',OWN_NOM],
+  ['SC-4','an owner held by a nominee that names none',c=>{ c.baseline.owners[0].nominee=true; c.baseline.owners[0].beneficialOwner=''; }],
+  ['SC-6','a person who reports to a foreign person',c=>{ c.baseline.people[0].reportsToForeign=true; }],
+  ['SC-8','an owner with a described contingent right',c=>{ c.baseline.owners[0].contingent='Option to subscribe for further shares'; }],
+  ['SC-8','an owner with only a percentage on exercise',c=>{ c.baseline.owners[0].pctOnExercise='2'; }],
+  ['SC-8','a convertible debt',c=>{ addD(c,{convertible:true}); }],
+  ['SC-8','a debt with only a conversion percentage',c=>{ addD(c,{conversionPct:'1'}); }]
+];
+SC10_CASES.forEach(([q,what,m])=>{
+  posS('SC-10',q+' is answered No and the record shows '+what+' (the one finding is SC-10, keyed by the question)',m,SC_NO);
+  t('SC-10 '+q+' with '+what+': one finding keyed "SC-10|'+q+'", naming the question and the rows that show it',()=>{ const f=scRun(m,SC_NO).filter(x=>x.rule==='SC-10'); return (f.length===1&&f[0].key==='SC-10|'+q&&f[0].msg.startsWith(q+' is answered No, and the record shows ')&&/\(.+\)/.test(f[0].msg)&&f[0].go==='sc-q-'+q)||f; });
+});
+negS('SC-10','every answer is No and the record contradicts none (clean fixture)',NOMUT,SC_NO);
+negS('SC-10','SC-1 is No and the only arrangement is a written contract (Contract, Written): not one of the forms SC-1 names',c=>{ addAr(c,{kind:'Contract',form:'Written'}); },SC_NO);
+negS('SC-10','SC-2 is No and the only right is an observer right',c=>{ addR(c,OBS); },SC_NO);
+negS('SC-10','SC-2 is No and the veto right belongs to a U.S. holder',c=>{ addR(c,Object.assign({country:'United States'},VETO)); },SC_NO);
+negS('SC-10','SC-4 is No and no owner is a nominee (a foreign right to elect directors does not show one)',c=>{ addR(c,{kind:'Elect or appoint directors'}); },SC_NO);
+negS('SC-10','SC-6 is No and a manager holds a position with a foreign person (that is Q8, not a reporting line)',c=>{ c.baseline.people[0].foreignRole='Officer of the foreign parent'; },SC_NO);
+negS('SC-10','SC-8 is No and a debt has neither a conversion right nor a percentage',c=>{ addD(c,{}); },SC_NO);
+negS('SC-10','SC-3, SC-5 and SC-7 have no record test: an observer right, a foreign debt and an other factor leave their No answers standing',c=>{ addR(c,OBS); addD(c,{}); addOf(c); },SC_NO);
+negS('SC-10','the record contradicts SC-2 but the answer is Yes (a Yes is not a No; SC-02 is satisfied)',c=>{ addR(c,VETO); },scAns('SC-2'));
+negS('SC-10','the record contradicts SC-2 but the answer is Unsure (SC-09 asks for a decision instead)',c=>{ addR(c,VETO); },scAns('SC-2','unsure'));
+negS('SC-10','the record contradicts SC-2 but the check is not confirmed (an answer that does not count is not read)',c=>{ addR(c,VETO); },SC_NO,{conf:false});
+negS('SC-10','the record contradicts SC-2 but the check is stale (the answers were given for an earlier version)',c=>{ addR(c,VETO); },SC_NO,{post:addOp('debts',{creditor:'X',country:'Freedonia'})});
+t('SC-10 reports one finding for each contradicted question, in question order, and says what the record shows without saying which answer to give', ()=>{
+  const f=scRun(c=>{ addAr(c,{kind:'Side letter'}); addR(c,VETO); OWN_NOM(c); },SC_NO).filter(x=>x.rule==='SC-10');
+  const bad=f.filter(x=>/\b(you should|you must|please|change the|should be changed|change the answer|set it to|enter a|remove the|untick)\b/i.test(x.msg));
+  return (JSON.stringify(f.map(x=>x.key))==='["SC-10|SC-1","SC-10|SC-2","SC-10|SC-4"]'&&!bad.length&&f.every(x=>/The record decides/.test(x.msg)&&/counts as Yes for the outcome/.test(x.msg)))||{keys:f.map(x=>x.key),bad}; });
+
+
 /* Deferred coverage (explicit, named, checked) */
 t('DEFERRED_COVERAGE lists only real rules, each with a slice, and none that already has both cases', ()=>{
   const ids=Object.keys(DEFERRED_COVERAGE); const unreal=ids.filter(i=>!RT.some(r=>r.id===i)); const noSlice=ids.filter(i=>!/^S\d+\b/.test(DEFERRED_COVERAGE[i]));
-  const both=ids.filter(i=>POS.has(i)&&NEG.has(i)); return (ids.length>0&&!unreal.length&&!noSlice.length&&!both.length)||{unreal,noSlice,both}; });
+  const both=ids.filter(i=>POS.has(i)&&NEG.has(i)); return (!unreal.length&&!noSlice.length&&!both.length)||{unreal,noSlice,both}; });
 
 t('every built rule (all families) has at least one positive and one negative case, or is on the named deferred list', ()=>{
   const missing=RT.filter(r=>!(POS.has(r.id)&&NEG.has(r.id))&&!Object.prototype.hasOwnProperty.call(DEFERRED_COVERAGE,r.id)).map(r=>r.id); return !missing.length||missing; });
@@ -1329,6 +1521,49 @@ t('Q4-D4 board seats: 3 of 5 foreign appointments adds the Q4-D4 reason; exactly
 t('Q4 Yes reasons name Q4-D4; Q1 and Q2 reasons name their derivation rules', ()=>{
   const e=evalOf(evRec(c=>{ addO(c,{pctEquity:'6',pctVoting:'55'}); addA(c,{pctOwned:'12'}); })).items;
   const ids=k=>e[k].reasons.map(x=>x.rule); return (JSON.stringify(ids('1'))==='["Q1-D1"]'&&JSON.stringify(ids('2'))==='["Q2-D1"]'&&JSON.stringify(ids('4'))==='["Q4-D4"]'&&e['1'].reasons[0].msg.length>10)||{q1:ids('1'),q2:ids('2'),q4:ids('4')}; });
+
+/* ═══════════════ T4 (build review 2026-12-13): Q1-D4, the blank owner country and Q4-D7 at their boundaries ═══════════════ */
+H('T4. Build review boundaries: Q1-D4 (single and aggregate), the blank owner country worst case, Q4-D7');
+const q1e=(mut,cmp)=>evalOf(evRec(mut,cmp)).items['1'];
+const rulesOf=e=>e.reasons.map(x=>x.rule);
+t('Q1-D4 boundary, single right: 4.99 on exercise is No and 5 is Yes, and the Yes is named by Q1-D4 alone', ()=>{
+  const a=q1e(c=>{ addO(c,{contingent:'Option',pctEquity:'1',pctOnExercise:'4.99'}); }), b=q1e(c=>{ addO(c,{contingent:'Option',pctEquity:'1',pctOnExercise:'5'}); });
+  return (a.answer==='no'&&b.answer==='yes'&&JSON.stringify(rulesOf(b))==='["Q1-D4"]'&&/on exercise/.test(b.reasons[0].msg))||{a:a.answer,b:b.answer,r:rulesOf(b)}; });
+t('Q1-D4 boundary, aggregate (same country): 1 + 2 with a right of 2.99 on exercise (4.99) is No; with 3 (5) it is Yes through Q1-D4 alone', ()=>{
+  const f=x=>q1e(c=>{ addO(c,{pctEquity:'1',pctOnExercise:x}); addO(c,{pctEquity:'2'}); }); const a=f('2.99'), b=f('3');
+  return (a.answer==='no'&&b.answer==='yes'&&JSON.stringify(rulesOf(b))==='["Q1-D4"]'&&/together/.test(b.reasons[0].msg))||{a:a.answer,b:b.answer,r:rulesOf(b)}; });
+t('Q1-D4 boundary, aggregate (affiliated group across countries): 1 + 2 with a right of 2.99 is No; 3 is Yes', ()=>{
+  const f=x=>q1e(c=>{ addO(c,{country:'Ruritania',pctEquity:'1',pctOnExercise:x,affiliateGroup:'G7'}); addO(c,{country:'Freedonia',pctEquity:'2',affiliateGroup:'G7'}); }); const a=f('2.99'), b=f('3'); return (a.answer==='no'&&b.answer==='yes'&&rulesOf(b)[0]==='Q1-D4')||{a:a.answer,b:b.answer}; });
+t('Q1-D4 an owner counts at the larger of its present figure and its figure on exercise: 4 now with a right of 3 is 4, so 4 + 0.99 is No and 4 + 1 is Yes through Q1-D2 (the present figures alone reach 5)', ()=>{
+  const f=y=>q1e(c=>{ addO(c,{pctEquity:'4',pctOnExercise:'3'}); addO(c,{pctEquity:y}); }); const a=f('0.99'), b=f('1'); return (a.answer==='no'&&b.answer==='yes'&&JSON.stringify(rulesOf(b))==='["Q1-D2"]')||{a:a.answer,b:b.answer,r:rulesOf(b)}; });
+t('Q1-D4 never counts a U.S. owner: a right of 9 on exercise held by a U.S. owner leaves Q1 No', ()=>q1e(c=>{ addO(c,{country:'United States',pctEquity:'1',pctOnExercise:'9'}); }).answer==='no'||'not No');
+t('Q1-D4 blank percentage on exercise: a contingent right with the percentage blank (or only spaces, or unreadable) makes Q1 Undetermined, never No, and names the owner; a percentage entered determines it', ()=>{
+  const g=x=>q1e(c=>{ addO(c,{name:'Gamma Warrant Holder',contingent:'Warrant to buy shares',pctEquity:'1',pctOnExercise:x}); });
+  const a=g(''), b=g('   '), d=g('lots'), e=g('2'), h=q1e(c=>{ addO(c,{pctEquity:'1'}); });
+  const named=a.causes.some(x=>x.kind==='blank'&&/Gamma Warrant Holder/.test(x.msg)&&/Warrant to buy shares/.test(x.msg));
+  return (a.answer==='undetermined'&&b.answer==='undetermined'&&d.answer==='undetermined'&&named&&e.answer==='no'&&h.answer==='no')||{a:a.answer,b:b.answer,d:d.answer,e:e.answer,h:h.answer,causes:a.causes}; });
+t('Q1-D4 Yes wins over the blank percentage on exercise: a right with no percentage beside an owner at 6 is Yes', ()=>{ const e=q1e(c=>{ addO(c,{contingent:'Warrant',pctEquity:'1'}); addO(c,{pctEquity:'6'}); }); return (e.answer==='yes'&&!e.causes.length)||e; });
+t('Q1-D4 depends on the areas: with L1 unconfirmed the same right of 4.99 is Undetermined (never No), with a right of 5 it is Yes', ()=>{
+  const a=q1e(c=>{ addO(c,{contingent:'Option',pctEquity:'1',pctOnExercise:'4.99'}); },{L5:true}), b=q1e(c=>{ addO(c,{contingent:'Option',pctEquity:'1',pctOnExercise:'5'}); },{L5:true}); return (a.answer==='undetermined'&&b.answer==='yes')||{a:a.answer,b:b.answer}; });
+/* The blank owner country (3.2, M-3): the largest same-country total any assignment of the blank countries could give, equity and voting each on its own. */
+const bc=(blankFig,otherFig,k)=>q1e(c=>{ addO(c,{country:'',[k||'pctEquity']:blankFig}); addO(c,{country:'Ruritania',[k||'pctEquity']:otherFig}); });
+t('Q1 blank owner country (equity): a blank owner at 4 beside a Ruritania owner at 0.99 (4.99) is No; at 1 (5) it is Undetermined, with a blank cause naming the owner and "5% or more"', ()=>{
+  const a=bc('4','0.99'), b=bc('4','1'); return (a.answer==='no'&&b.answer==='undetermined'&&b.causes.some(x=>x.kind==='blank'&&/5% or more/.test(x.msg)&&/equity/.test(x.msg)))||{a:a.answer,b:b.answer,c:b.causes}; });
+t('Q1 blank owner country (voting): 4 + 0.99 is No and 4 + 1 is Undetermined, read for voting on its own', ()=>{ const a=bc('4','0.99','pctVoting'), b=bc('4','1','pctVoting'); return (a.answer==='no'&&b.answer==='undetermined'&&b.causes.some(x=>/voting/.test(x.msg)))||{a:a.answer,b:b.answer,c:b.causes}; });
+t('Q1 blank owner country: equity and voting are tested separately (equity 3 + 1.5 and voting 2 + 2.4 each stay under 5 even though 3 + 2 + 1.5 + 2.4 does not) so Q1 is No', ()=>q1e(c=>{ addO(c,{country:'',pctEquity:'3',pctVoting:'2'}); addO(c,{country:'Ruritania',pctEquity:'1.5',pctVoting:'2.4'}); }).answer==='no'||'not No');
+t('Q1 blank owner country: two blank owners could share one country: 3 + 1.99 (4.99) is No, 3 + 2 (5) is Undetermined', ()=>{ const f=y=>q1e(c=>{ addO(c,{country:'',pctEquity:'3'}); addO(c,{country:'',pctEquity:y}); }); const a=f('1.99'), b=f('2'); return (a.answer==='no'&&b.answer==='undetermined')||{a:a.answer,b:b.answer}; });
+t('Q1 blank owner country: only the largest total of any ONE recorded country is added (2.5 blank + 1.25 in Ruritania + 1.25 in Freedonia is 3.75, No; 2.5 blank + 1.25 + 1.25 in Ruritania is 5, Undetermined)', ()=>{
+  const a=q1e(c=>{ addO(c,{country:'',pctEquity:'2.5'}); addO(c,{country:'Ruritania',pctEquity:'1.25'}); addO(c,{country:'Freedonia',pctEquity:'1.25'}); });
+  const b=q1e(c=>{ addO(c,{country:'',pctEquity:'2.5'}); addO(c,{country:'Ruritania',pctEquity:'1.25'}); addO(c,{country:'Ruritania',pctEquity:'1.25'}); });
+  return (a.answer==='no'&&b.answer==='undetermined')||{a:a.answer,b:b.answer}; });
+t('Q1 blank owner country: a right on exercise counts at its larger figure (1 now, 4 on exercise, beside 1 in Ruritania is 5: Undetermined; without the right it is 2: No)', ()=>{
+  const a=q1e(c=>{ addO(c,{country:'',contingent:'Option',pctEquity:'1',pctOnExercise:'4'}); addO(c,{country:'Ruritania',pctEquity:'1'}); }), b=q1e(c=>{ addO(c,{country:'',pctEquity:'1'}); addO(c,{country:'Ruritania',pctEquity:'1'}); }); return (a.answer==='undetermined'&&b.answer==='no')||{a:a.answer,b:b.answer}; });
+t('Q1 blank owner country: a foreign-controlled owner with no controller country counts as blank', ()=>{ const a=q1e(c=>{ addO(c,{country:'United States',foreignControlled:true,controllerCountry:'',pctEquity:'4'}); addO(c,{country:'Ruritania',pctEquity:'1'}); }); return a.answer==='undetermined'||a; });
+t('Q1 blank owner country: Yes wins (a blank owner beside an owner at 6 is Yes), and a blank country on a holding that cannot change the answer leaves Q1 No', ()=>{
+  const a=q1e(c=>{ addO(c,{country:'',pctEquity:'1'}); addO(c,{country:'Ruritania',pctEquity:'6'}); }), b=q1e(c=>{ addO(c,{country:'',pctEquity:'1'}); }); return (a.answer==='yes'&&b.answer==='no')||{a:a.answer,b:b.answer}; });
+t('Q4-D7 boundary: a director appointed by a foreign person makes Q4 Yes through Q4-D7 alone (all five areas confirmed); not appointed, or an officer, leaves Q4 No', ()=>{
+  const f=(k,flag)=>{ const e=evalOf(evRec(c=>{ addPer(c,{roles:R(k),appointedByForeign:flag}); },ALLC)); return {a:e.a,items:e.items}; }; const a=f('director',true), b=f('director',false), d=f('officer',true);
+  return (a.a['4']==='yes'&&JSON.stringify(rulesOf(a.items['4']))==='["Q4-D7"]'&&b.a['4']==='no'&&d.a['4']==='no')||{a:a.a['4'],b:b.a['4'],d:d.a['4']}; });
 
 /* ═══════════════ Undetermined logic (DESIGN.md 3.2, 2.5) ═══════════════ */
 H('Undetermined logic');
@@ -1417,7 +1652,11 @@ t('T4: a foreign-controlled U.S. entity holding an elect right makes Q4 Yes; for
 t('Q4: a lender covenant (Q4-D5) and a reporting line to a foreign person (Q4-D6) each make Q4 Yes', ()=>{
   const a=a4(c=>{ c.baseline.debts=[{id:'dq',creditor:'Delta Sample Bank',country:'Freedonia',controlCovenant:true}]; })['4'];
   const e=ev4(c=>{ addPer(c,{roles:R('manager'),reportsToForeign:true,reportsToParty:'Alpine Fictional Holdings'}); }); return (a==='yes'&&e.a['4']==='yes'&&e.items['4'].reasons[0].rule==='Q4-D6')||{a,e:e.items['4']}; });
-t('Q4-01 is a warning: a person appointed by a foreign person with no right recorded does not make Q4 Yes by itself', ()=>{ const a=a4(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true}); }); return a['4']==='no'||a; });
+t('OLD BEHAVIOUR CHANGED (DESIGN.md OD-13, Q4-D7): a director appointed by a foreign person now makes Q4 Yes through Q4-D7, and Q4-01 still warns that no matching right is recorded', ()=>{ const e=ev4(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true}); }); const f=findings(fx(bmp(c=>{ addPer(c,{roles:R('director'),appointedByForeign:true}); })));
+  return (e.a['4']==='yes'&&JSON.stringify(e.items['4'].reasons.map(x=>x.rule))==='["Q4-D7"]'&&f.some(x=>x.rule==='Q4-01'&&x.sev==='warn'))||{a:e.a,r:e.items['4'].reasons.map(x=>x.rule),f:f.map(x=>x.rule)}; });
+t('Q4-01 is a warning: a manager or officer (not a governing-body member) appointed by a foreign person with no right recorded does not make Q4 Yes by itself (DQ-4); Q4-01 warns', ()=>{
+  const r=['manager','officer','smo'].map(k=>a4(c=>{ addPer(c,{roles:R(k),appointedByForeign:true}); })['4']); const w=['manager','officer'].map(k=>findings(fx(bmp(c=>{ addPer(c,{roles:R(k),appointedByForeign:true}); }))).some(x=>x.rule==='Q4-01'));
+  return (r.every(x=>x==='no')&&w.every(Boolean))||{r,w}; });
 t('Q4 reasons from several rules are all listed (veto, binding authority, covenant)', ()=>{ const e=ev4(c=>{ addR(c,{kind:'Veto or consent over decisions'}); addR(c,{kind:'Binding authority to act for the entity'}); }); return JSON.stringify(e.items['4'].reasons.map(x=>x.rule))==='["Q4-D2","Q4-D3"]'||e.items['4'].reasons; });
 /* Q8 */
 t('Q8: a manager with a position with a foreign person is Yes (Q8-D1 reason); an observer-only person with one is No', ()=>{
@@ -1708,7 +1947,7 @@ const E1=await openPage(IDE); let idEnt;
 const setCheck=(S,id,v)=>{ const el=S.byId(id); el.checked=v; S.fire(el,'input'); S.fire(el,'change'); };
 await ta('every entity field has a control with the documented DOM id', async()=>{
   idEnt=await createEntityViaUi(E1,'Fixture Profile Corp');
-  const fields=E1.J('ENTITY_FIELDS.map(function(f){return f.path;})'); const miss=fields.filter(p=>!E1.D.getElementById('f-'+p.replace(/\./g,'-'))); return (fields.length>=15&&!miss.length)||miss; });
+  const fields=E1.J('ENTITY_FIELDS.map(function(f){return f.path;})'); const miss=fields.filter(p=>!E1.D.getElementById(p==='baseline.asOf'?'baselineAsOf':'f-'+p.replace(/\./g,'-'))); return (fields.length>=15&&!miss.length)||miss; });
 await ta('a new entity with a name only shows ENT-02 and ENT-03 in the findings panel and not ENT-01', async()=>{
   const ids=[...E1.D.querySelectorAll('#findPanel .find')].map(e=>e.dataset.rule); return (ids.includes('ENT-02')&&ids.includes('ENT-03')&&!ids.includes('ENT-01'))||ids; });
 await ta('setting fields through their DOM ids with real input and change events updates the record', async()=>{
@@ -1727,6 +1966,11 @@ await ta('the conditional check boxes follow the clearance status', async()=>{
 await ta('an invalid date typed into the last-SF-328 field is flagged by DATA-02 only when it is not an ISO date', async()=>{
   E1.byId('f-entity-lastSf328Date').value='2025-06-30'; E1.fire(E1.byId('f-entity-lastSf328Date'),'change'); const ok=!E1.J('validate(CUR)').some(f=>f.rule==='DATA-02');
   E1.E('CUR.entity.lastSf328Date="2025-99-99"; refreshFindings();'); const bad=E1.J('validate(CUR)').some(f=>f.rule==='DATA-02'); E1.typeIn('f-entity-lastSf328Date','2025-06-30'); return (ok&&bad)||{ok,bad}; });
+await ta('baseline "as of" input (id baselineAsOf): typing a date stores it, an unreal date raises DATA-02 on the field, and a real date clears it',async()=>{
+  const id=()=>E1.byId('baselineAsOf'); const has=E1.byId('baselineAsOf')&&id().type!=='checkbox';
+  const isDate=id().type==='date'; E1.E('CUR.baseline.asOf="2026-02-30"; refreshFindings();'); const bad=isDate&&E1.J('validate(CUR)').filter(f=>f.rule==='DATA-02'&&f.key==='DATA-02|baseline.asOf').length===1;
+  E1.typeIn('baselineAsOf','2026-01-15'); const good=!E1.J('validate(CUR)').some(f=>f.rule==='DATA-02')&&E1.J('CUR.baseline.asOf')==='2026-01-15';
+  await E1.E('flushSave()'); const stored=await E1.E('(async function(){return (await storeGet(CUR.id)).baseline.asOf;})()'); return (has&&bad&&good&&stored==='2026-01-15')||{has,bad,good,stored}; });
 await ta('flushSave writes the edits; no pending save remains', async()=>{ await E1.E('flushSave()'); return E1.E('SAVE_T')===null||'save still pending'; });
 E1.close();
 const E2=await openPage(IDE);
@@ -2095,7 +2339,7 @@ const PRE='var R=normalizeRecord(JSON.parse(REC));var S=createScenario(R,"Test s
 const sx=(mut,body)=>PR.J('(function(){var REC='+JSON.stringify(JSON.stringify(F5(mut)))+';'+PRE+body+'})()');
 const ONEOWN=c=>{ c.baseline.owners=[c.baseline.owners[0]]; c.baseline.parents=[]; c.baseline.affiliates=[]; };
 const RIGHT=c=>{ c.baseline.parents=[]; c.baseline.owners=[c.baseline.owners[1]]; c.baseline.rights=[{id:'rt1',holder:'Alpine Fictional Holdings',country:'Ruritania',kind:'Veto or consent over decisions',basis:'Governance documents'}]; };
-const DEBT=c=>{ c.baseline.debts=[{id:'d1',creditor:'Delta Sample Bank',country:'Freedonia',conversionPct:'0'}]; };
+const DEBT=c=>{ c.baseline.debts=[{id:'d1',creditor:'Delta Sample Bank',country:'Freedonia'}]; };
 
 t('T5: the scenario engine exports the designed hooks and the whitelist constants', ()=>{
   const o=PR.J('({ops:OP_TYPES,sets:SET_PATHS,fn:["applyScenario","diffScenario","evaluateScenario","evaluate","createScenario","renameScenario","setScenarioDescription","setAsideScenario","deleteScenario","findScenario","blankScenario","normalizeScenario","scenarioAddOp","scenarioUpdateOp","scenarioRemoveOp","cleanFields","applyClean"].filter(function(n){return typeof window[n]!=="function";})})');
@@ -2409,7 +2653,8 @@ const hasReason=(list,code,id)=>list.some(x=>x.code===code&&(id===undefined||x.i
 const SC_IDS_JS=['SC-1','SC-2','SC-3','SC-4','SC-5','SC-6','SC-7','SC-8'];
 t('SC_QUESTIONS holds the eight designed questions, ids SC-1 to SC-8 in order, each tied to its rule SC-01 to SC-08',()=>{
   const q=PR.J('SC_QUESTIONS'); return (JSON.stringify(q.map(x=>x.id))===JSON.stringify(SC_IDS_JS)&&JSON.stringify(q.map(x=>x.rule))===JSON.stringify(SC_IDS_JS.map(x=>'SC-0'+x.slice(3)))&&JSON.stringify(PR.J('SC_IDS'))===JSON.stringify(SC_IDS_JS))||q.map(x=>x.id+'/'+x.rule); });
-const DESIGN_SC=(()=>{ const sec=DESIGN_MD.split(/^## 6\. Substance check/m)[1].split(/^## 7\./m)[0]; const rows={};
+const DESIGN_S6=DESIGN_MD.split(/^## 6\. Substance check/m)[1].split(/^## 7\./m)[0];   // section 6, with its 6.1 record-test table after the heading below
+const DESIGN_SC=(()=>{ const sec=DESIGN_S6.split(/^### 6\.1/m)[0]; const rows={};
   sec.split(/\r?\n/).forEach(l=>{ const m=l.match(/^\|\s*(SC-\d)\s*\|/); if(m){ const c=l.split('|').map(x=>x.trim()); c.shift(); c.pop(); rows[m[1]]={question:c[1],yes:c[2],reflected:c[3],rule:c[4],basis:c[5],cells:c.length}; } }); return rows; })();
 t('docs/DESIGN.md section 6 table was parsed (eight rows of six cells)',()=>(Object.keys(DESIGN_SC).length===8&&Object.values(DESIGN_SC).every(r=>r.cells===6&&r.question&&r.yes&&r.rule&&r.basis))||DESIGN_SC);
 t('each question text equals DESIGN.md section 6 verbatim',()=>{ const q=PR.J('SC_QUESTIONS'); const bad=q.filter(x=>!DESIGN_SC[x.id]||x.text!==DESIGN_SC[x.id].question).map(x=>x.id); return !bad.length||bad; });
@@ -2493,6 +2738,42 @@ t('only a Yes has a reflected value: No and Unsure answers give null',()=>{ cons
 t('a Yes that is reflected plus an Unsure: adoption is blocked for the Unsure only',()=>{
   const c=scCheck(BASEMUT['SC-2'],Object.assign({},SC_NO,{'SC-2':'yes','SC-6':'unsure'})); return (c.blocksAdoption&&c.adoptionReasons.length===1&&hasReason(c.adoptionReasons,'unsure','SC-6'))||c.adoptionReasons; });
 t('an unconfirmed check blocks adoption as incomplete even when every Yes is reflected',()=>{ const c=scCheck(BASEMUT['SC-2'],scAns('SC-2'),{conf:false}); return (c.blocksAdoption&&hasReason(c.adoptionReasons,'incomplete')&&c.questions[1].reflected===true)||c; });
+
+/* ═══════════════ T6 (build review M-1, OD-14). SC-10: the record wins when it contradicts a No (DESIGN.md 6.1) ═══════════════ */
+H('T6. Substance check: the record wins over a No (SC-10, DESIGN.md 6.1)');
+const SC_TEST_Q=['SC-1','SC-2','SC-4','SC-6','SC-8'], SC_NOTEST_Q=['SC-3','SC-5','SC-7'];
+const CONTRA={ 'SC-1':c=>{ addAr(c,{kind:'Side letter'}); }, 'SC-2':c=>{ addR(c,VETO); }, 'SC-4':OWN_NOM, 'SC-6':c=>{ c.baseline.people[0].reportsToForeign=true; }, 'SC-8':c=>{ c.baseline.owners[0].contingent='Option to subscribe'; } };
+t('DESIGN.md 6.1 table: the rows with a record test are exactly SC-1, SC-2, SC-4, SC-6 and SC-8; the rows with "no test" are exactly SC-3, SC-5 and SC-7', ()=>{
+  const sec=DESIGN_S6.split(/^### 6\.1/m)[1]||''; const rows={}; sec.split(/\r?\n/).forEach(l=>{ const m=l.match(/^\|\s*(SC-\d)\s*\|/); if(m){ const c=l.split('|').map(x=>x.trim()); rows[m[1]]=c; } });
+  const none=Object.keys(rows).filter(k=>/^no test$/i.test(rows[k][2])).sort(), has=Object.keys(rows).filter(k=>!/^no test$/i.test(rows[k][2])).sort();
+  const keys=PR.J('Object.keys(SC_RECORD)');
+  return (Object.keys(rows).length===8&&rows['SC-1'].length===6&&JSON.stringify(none)==='["SC-3","SC-5","SC-7"]'&&JSON.stringify(has)===JSON.stringify(SC_TEST_Q)&&JSON.stringify(keys.slice().sort())===JSON.stringify(SC_TEST_Q))||{none,has,keys}; });
+SC_TEST_Q.forEach((q,i)=>{
+  t(q+' record test: every answer No and the record contradicts it makes substanceCheck report contradicted true, name the rows, block Negated and adoption with code "contradicted", and leave the other questions untested or false', ()=>{
+    const c=scCheck(CONTRA[q],SC_NO), x=c.questions.find(y=>y.id===q);
+    return (x.contradicted===true&&Array.isArray(x.rows)&&x.rows.length>0&&JSON.stringify(c.contradicted)===JSON.stringify([q])&&c.blocksNegated===true&&c.blocksAdoption===true&&hasReason(c.adoptionReasons,'contradicted',q)&&hasReason(c.blockReasons,'contradicted',q)&&c.questions.filter(y=>y.id!==q&&SC_TEST_Q.indexOf(y.id)>=0).every(y=>y.contradicted===false))||c; });
+  t(q+' record test: with the record that shows nothing the No stands (contradicted false, nothing blocks)', ()=>{ const c=scCheck(NOMUT,SC_NO), x=c.questions.find(y=>y.id===q); return (x.contradicted===false&&!c.contradicted.length&&c.blocksNegated===false&&c.blocksAdoption===false&&!hasReason(c.adoptionReasons,'contradicted'))||c; });
+  t(q+' record test: answering Yes with the fact recorded clears the contradiction, the block on adoption and the SC-10 finding (the Yes is reflected; it still blocks Negated by SC-3.. rules)', ()=>{
+    const c=scCheck(CONTRA[q],scAns(q)), x=c.questions.find(y=>y.id===q); const f=scRun(CONTRA[q],scAns(q)).filter(y=>y.rule==='SC-10');
+    return (x.contradicted===false&&x.reflected===true&&!c.contradicted.length&&c.blocksAdoption===false&&!f.length)||{x,f}; });
+  t(q+' record test: an unconfirmed or stale check does not read the record (contradicted false, only "incomplete" blocks)', ()=>{
+    const a=scCheck(CONTRA[q],SC_NO,{conf:false}), b=scCheck(CONTRA[q],SC_NO,{post:addOp('debts',{creditor:'X',country:'Freedonia'})});
+    return (!a.contradicted.length&&!b.contradicted.length&&hasReason(a.adoptionReasons,'incomplete')&&hasReason(b.adoptionReasons,'incomplete'))||{a:a.contradicted,b:b.contradicted}; }); });
+SC_NOTEST_Q.forEach(q=>{
+  t(q+' has no record test: contradicted is null whatever the record holds (observer right, debt, other factor, side letter, veto, nominee, reporting line, option all present)', ()=>{
+    const c=scCheck(c=>{ addR(c,OBS); addR(c,VETO); addD(c); addOf(c); addAr(c,{kind:'Side letter'}); OWN_NOM(c); c.baseline.people[0].reportsToForeign=true; c.baseline.owners[0].contingent='Option'; },SC_NO), x=c.questions.find(y=>y.id===q); return (x.contradicted===null)||x; }); });
+t('SC-4 record test is the nominee flag only: a foreign right to elect directors or a binding-authority right reflects a Yes but does not contradict a No', ()=>{
+  const a=scCheck(c=>{ addR(c,{kind:'Elect or appoint directors'}); addR(c,{kind:'Binding authority to act for the entity'}); },SC_NO).questions[3].contradicted; return a===false||a; });
+t('SC-6 record test is the reporting line only: a foreign role of a manager (Q8) does not contradict a No', ()=>{ const a=scCheck(c=>{ c.baseline.people[0].foreignRole='Officer of the foreign parent'; },SC_NO).questions[5].contradicted; return a===false||a; });
+t('SC-8 record test boundaries: a "0" in the percentage on exercise or the conversion percentage is a filled figure and contradicts a No; blank or spaces does not; a non-convertible debt does not', ()=>{
+  const g=m=>scCheck(m,SC_NO).questions[7].contradicted; const r=[g(c=>{ c.baseline.owners[0].pctOnExercise='0'; }),g(c=>{ addD(c,{conversionPct:'0'}); }),g(c=>{ c.baseline.owners[0].pctOnExercise='  '; }),g(c=>{ addD(c,{convertible:false,conversionPct:''}); })]; return JSON.stringify(r)==='[true,true,false,false]'||r; });
+t('SC-1 record test: Contract and Written forms do not contradict; Oral and Implied forms and the three named kinds do', ()=>{
+  const g=o=>scCheck(c=>{ addAr(c,o); },SC_NO).questions[0].contradicted; const r=[g({kind:'Contract',form:'Written'}),g({kind:'Contract',form:'Oral'}),g({kind:'Contract',form:'Implied'}),g({kind:'Side letter',form:'Written'}),g({kind:'Understanding',form:'Written'}),g({kind:'Arrangement',form:'Written'})]; return JSON.stringify(r)==='[false,true,true,true,true,true]'||r; });
+t('SC-2 record test: a U.S. holder\'s veto and a foreign observer right do not contradict; a waived foreign veto does', ()=>{
+  const g=m=>scCheck(m,SC_NO).questions[1].contradicted; const r=[g(c=>{ addR(c,Object.assign({country:'United States'},VETO)); }),g(c=>{ addR(c,OBS); }),g(c=>{ addR(c,Object.assign({waived:true},VETO)); })]; return JSON.stringify(r)==='[false,false,true]'||r; });
+t('the record test reads the scenario state: a veto right the scenario adds contradicts a No, and one the scenario removes no longer does', ()=>{
+  const add=scCheck(NOMUT,SC_NO,{pre:addOp('rights',Object.assign({holder:'Fictional Holder',country:'Ruritania'},VETO))}).questions[1].contradicted;
+  const rem=scx(c=>{ addR(c,Object.assign({id:'vr2'},VETO)); },'AO({op:"remove",list:"rights",rowId:"vr2"});ANS('+JSON.stringify(SC_NO)+',true);return substanceCheck(R,S).questions[1].contradicted;'); return (add===true&&rem===false)||{add,rem}; });
 
 H('T6. Substance check: editing withdraws the confirmation; the change APIs');
 const wd=(body)=>scx(NOMUT,'ANS('+JSON.stringify(Object.assign({},SC_NO,{'SC-2':'yes'}))+',true);var was=substanceCheck(R,S).complete;'+body);
@@ -2642,6 +2923,13 @@ const CLSX=(be,se,chk)=>PR.J('(function(){var mk=function(sp){var it={};ITEM_KEY
   +'var tr=sp.tier||[0,0];return {items:it,tier:{indicated:true,lowN:tr[0],highN:tr[1]},findings:(sp.errs||[]).map(function(){return {sev:"error"};})};};return classifyOutcome(mk('+JSON.stringify(be)+'),mk('+JSON.stringify(se)+'),'+JSON.stringify(chk)+');})()');
 
 /* step 1 */
+t('SC-10 a contradicted No blocks the Negated outcome: with a nominee owner recorded and SC-4 answered No the same removal that gives Negated is Reduced', ()=>{
+  const mk=m=>o8(c=>{ OWNA(c); if(m) m(c); },RM_OWNA,SC_NO).o; const a=mk(null), b=mk(c=>{ addO(c,{id:'oN',name:'Fictional Nominee Owner',pctEquity:'1',pctVoting:'1',nominee:true,beneficialOwner:'Fictional Beneficial Owner'}); });
+  return (a.cls==='negated'&&b.cls==='reduced')||{a:a.cls,b:b.cls}; });
+t('SC-10 blocks Negated for SC-8: a No beside a recorded option leaves the outcome short of Negated; the same record with SC-8 answered Yes is not contradicted', ()=>{
+  const mk=(m,ans)=>o8(c=>{ OWNA(c); if(m) m(c); },RM_OWNA,ans).o; const opt=c=>{ addO(c,{id:'oO',name:'Fictional Option Holder',pctEquity:'1',pctVoting:'1',contingent:'Option to subscribe',pctOnExercise:'2'}); };
+  const a=mk(opt,SC_NO), b=mk(opt,scAns('SC-8'));
+  return (a.cls!=='negated'&&b.cls!=='negated')||{a:a.cls,b:b.cls}; });
 t('step 1 Incomplete: a baseline item Undetermined gives "Cannot classify yet" and a cause naming the baseline, with every other input clean',()=>{
   const r=o8(BARE(c=>{ c.baseline.complete.L7=false; }),'',SC_NO);
   return (r.o.cls==='incomplete'&&r.o.label==='Cannot classify yet'&&r.o.causes.length>=2&&r.o.causes.some(x=>x.code==='item'&&/^Baseline Q5 is undetermined/.test(x.msg))&&r.o.causes.some(x=>/^Scenario Q5 is undetermined/.test(x.msg))&&r.chk.complete===true)||r.o; });
@@ -2774,7 +3062,8 @@ TIER_CASES.forEach(([label,mut,step,low,high,vote])=>{
 t('T7 the section 7.3 table rows agree with the cases: step bases and the low and high of each row',()=>{
   const R=DESIGN_TIER.rows; return (R[1].basis==='TIER-01'&&R[2].basis==='117.11(d)(2)(iii)-(iv)'&&R[3].basis==='117.11(d)(2)(ii)'&&R[4].basis==='117.11(d)(2)(i)'&&R[5].basis==='117.11(d)(1), (a)(7)'&&R[6].basis==='117.11(d)(1)'&&/^T0/.test(R[1].low)&&R[2].low==='T4'&&R[2].high==='T4'&&R[3].low==='T3'&&R[4].low==='T2'&&R[5].low==='T1'&&R[5].high==='T4'&&R[6].high==='T1')||R; });
 t('T7 every step 1 to 6 of the table is exercised by a case above',()=>{ const steps=[...new Set(TIER_CASES.map(c=>c[2]))].sort(); return JSON.stringify(steps)==='[1,2,3,4,5,6]'||steps; });
-t('T7 row 1 comes first: a director appointed by a foreign person with no item Yes is T0 (REP needs some item Yes before it is read; Q4-01 warns instead)',()=>{ const x=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addPer(c,{name:'Dee Director',citizenship:'US',residesUS:'Yes',roles:{director:true},appointedByForeign:true}); })); return (x.tier.step===1&&x.facts.rep===true&&x.a['4']==='no')||x; });
+t('OLD BEHAVIOUR CHANGED (DESIGN.md OD-13, Q4-D7): a director appointed by a foreign person makes Q4 Yes, so the tier is no longer T0: row 3 (REP) gives T3 when the voting seats are entered',()=>{ const x=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addPer(c,{name:'Dee Director',citizenship:'US',residesUS:'Yes',roles:{director:true},appointedByForeign:true}); })); return (x.a['4']==='yes'&&x.tier.step===3&&x.tier.lowN===3&&x.tier.highN===3&&x.facts.rep===true)||x; });
+t('T7 row 1 comes first: an officer (not a governing-body member) appointed by a foreign person with no item Yes is T0 (an officer is not a governing-body member, so Q4-D7 does not apply and REP is not shown by the appointment; Q4-01 warns instead, DQ-4; OD-13)',()=>{ const x=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addPer(c,{name:'Oli Officer',citizenship:'US',residesUS:'Yes',roles:{officer:true},appointedByForeign:true}); })); return (x.tier.step===1&&x.facts.rep===false&&x.a['4']==='no')||x; });
 t('T7 row order: the first match decides (a 5% owner, a veto right and representation together are row 3, not row 4 or 5; a majority holder with everything else is row 2)',()=>{
   const a=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addO(c,{pctEquity:'6',pctVoting:'6'}); ELECT('2')(c); RGT('Veto or consent over decisions')(c); })).tier, b=tv(BARE(c=>{ addO(c,{pctEquity:'51',pctVoting:'51'}); ELECT('2','7')(c); RGT('Veto or consent over decisions')(c); })).tier;
   return (a.step===3&&a.lowN===3&&a.highN===4&&b.step===2&&b.lowN===4)||{a,b}; });
@@ -2925,10 +3214,10 @@ await ta('compare view: Baseline then each scenario in the order created (Zeta, 
     &&stmOk(RC,'#compareStatements')&&RC.byId('compareEdition').textContent===RC.E('FORM_EDITION')&&RC.byId('compareTierNotice').textContent===DESIGN_TIER.notice&&RC.D.querySelectorAll('#compareTable tr[data-row="tier"] td').length===5;
   seeS8(RC,'compare'); return ok||{heads:cmpHeads(RC),ids,names,classes:cmpClasses(RC),shown,base}; });
 await ta('compare view: each scenario column shows that scenario\'s class label and tier text, equal to its result (not derived by the page)',async()=>{
-  const want=RC.J('CUR.scenarios.map(function(s){var r=scenarioResult(CUR,s);return {cls:r.outcome.cls,label:r.outcome.label,tier:r.tier.scenario.text,items:Object.keys(r.evaluation.evaluation.items).map(function(k){return r.evaluation.evaluation.items[k].answer;})};})');
-  const cells=[...RC.D.querySelectorAll('#compareTable tr[data-row="class"] td[data-class]')].map(c=>[c.dataset.class,c.textContent]); const tiers=[...RC.D.querySelectorAll('#compareTable tr[data-row="tier"] td[data-scn]')].map(c=>c.textContent);
+  const want=RC.J('CUR.scenarios.map(function(s){var r=scenarioResult(CUR,s);return {cls:r.outcome.cls,label:r.outcome.label,def:r.outcome.definition,neg:r.outcome.negatedLine,tier:r.tier.scenario.text,items:Object.keys(r.evaluation.evaluation.items).map(function(k){return r.evaluation.evaluation.items[k].answer;})};})');
+  const cells=[...RC.D.querySelectorAll('#compareTable tr[data-row="class"] td[data-class]')].map(c=>[c.dataset.class,c.querySelector('b').textContent,c.querySelector('[data-class-def]').textContent,c.querySelector('[data-negated-def]').textContent]);   /* M-5: the label is followed by its definition and the Negated sentence in every column */ const tiers=[...RC.D.querySelectorAll('#compareTable tr[data-row="tier"] td[data-scn]')].map(c=>c.textContent);
   const ans=[0,1,2].map(i=>[...RC.D.querySelectorAll('#compareTable tbody tr[data-item] td[data-scn]')].filter(c=>c.dataset.scn===RC.E('CUR.scenarios['+i+'].id')).map(c=>c.dataset.answer));
-  return (JSON.stringify(cells)===JSON.stringify(want.map(w=>[w.cls,w.label]))&&JSON.stringify(tiers)===JSON.stringify(want.map(w=>w.tier))&&JSON.stringify(ans)===JSON.stringify(want.map(w=>w.items)))||{cells,want}; });
+  return (JSON.stringify(cells)===JSON.stringify(want.map(w=>[w.cls,w.label,w.def,w.neg]))&&JSON.stringify(tiers)===JSON.stringify(want.map(w=>w.tier))&&JSON.stringify(ans)===JSON.stringify(want.map(w=>w.items)))||{cells,want}; });
 await ta('compare view: the order does not change when outcomes change (a debt added to the first scenario turns it to Adds; the third is set aside; a class or tier never reorders a column)',async()=>{
   const ids=RC.J('CUR.scenarios.map(function(s){return s.id;})'); RC.byId('navScenarios').click(); RC.D.querySelector('#scnList [data-scn="'+ids[0]+'"] [data-act="sopen"]').click(); await waitFor(()=>RC.D.getElementById('scnName'),'editor');
   RC.D.querySelector('#slist-debts [data-act="sadd"]').click(); await waitFor(()=>RC.E('CUR.scenarios[0].ops.length')===1,'the debt op'); const rid=RC.E('CUR.scenarios[0].ops[0].rowId'); RC.typeIn('s-'+rid+'-creditor','Another Fictional Lender'); RC.typeIn('s-'+rid+'-country','Freedonia'); await confirmSc(RC); RC.byId('scnBack').click();
@@ -2955,6 +3244,10 @@ await ta('the scenario list shows each scenario\'s class and tier indication in 
   const want=RC.J('CUR.scenarios.map(function(s){var r=scenarioResult(CUR,s);return [r.outcome.label,r.tier.scenario.indicated?(r.tier.scenario.range?r.tier.scenario.low+" to "+r.tier.scenario.high:r.tier.scenario.low):"not indicated yet"];})');
   const cards=[...RC.D.querySelectorAll('#scnList [data-scn]')].map(c=>[c.querySelector('[data-scn-class]').textContent.replace(/^Outcome: /,''),c.querySelector('[data-scn-tier]').textContent.replace(/^Tier indication: /,'')]);
   return (JSON.stringify(got)===JSON.stringify(ids)&&JSON.stringify(cards)===JSON.stringify(want))||{cards,want}; });
+await ta('M-5 the scenario list card shows the outcome class with its definition, the Negated sentence and the three statements for every scenario, the same text as the result page (build review M-5)',async()=>{
+  const cards=[...RC.D.querySelectorAll('#scnList [data-scn]')]; const want=RC.J('CUR.scenarios.map(function(s){var r=scenarioResult(CUR,s);return {id:s.id,def:r.outcome.label+": "+r.outcome.definition,neg:r.outcome.negatedLine};})');
+  const bad=cards.map(c=>{ const w=want.find(x=>x.id===c.dataset.scn)||{}; const d=c.querySelector('[data-scn-classdef]'), n=c.querySelector('[data-scn-negated]'); return {id:c.dataset.scn,def:d&&d.textContent===w.def,neg:n&&n.textContent===w.neg&&n.textContent===NEG_LINE_DESIGN,stm:stmOk(RC,'#scnList [data-scn="'+c.dataset.scn+'"]')}; }).filter(x=>!(x.def&&x.neg&&x.stm===true));
+  return (cards.length>=2&&cards.length===want.length&&!bad.length)||{n:cards.length,bad}; });
 RC.close();
 
 H('T13 (S8). Escaping: hostile scenario names, notes and entity names render as text in the result, compare and print views');
@@ -3123,7 +3416,7 @@ t('T9 reportingHtml for an uncleared entity lists ELIG findings only, for a clea
   return (/data-rule="ELIG-01"/.test(a)&&!/data-rule="REP-/.test(a)&&/data-rule="REP-01"/.test(b)&&!/data-rule="ELIG/.test(b)&&/id="prtReporting"/.test(a)&&/id="prtReportingIntro"/.test(b))||{a,b}; });
 
 /* the pages */
-const GLOSS_TASK='Names in the sources: 32 CFR Part 117 says "CSA" [S03]; DoDM 5220.22 Volume 2 says "DSS" [S05]; SF 328 REV. 7/2026 names the Department of War [S01]. This tool says "DCSA".';
+const GLOSS_TASK='Names in the sources: 32 CFR Part 117 says "CSA" [S03]; DoDM 5220.32 Volume 2 says "DSS" [S05]; SF 328 REV. 7/2026 names the Department of War [S01]. This tool says "DCSA".';
 const REP_UI=mut=>{ const c=F5(BARE(mut)); c.id='scn-rep-ui-'+(++ROWN); return c; };
 async function repPage(mut,ops,printToo){
   const S=await openScnPage(newIdb(),REP_UI(mut)); S.w.print=function(){}; S.byId('navScenarios').click(); await newScn(S,'Reporting scenario');
@@ -3250,15 +3543,17 @@ const RICH_MUT=c=>{
   B.otherFactors=[{id:'of1',description:'An example other factor',party:'Zeta Ltd',country:'Freedonia'},{id:'of2',description:'A second example factor',party:'Eta Ltd',country:'Ruritania'}];
   B.revenue={fiscalYear:'2025',totalForeignPct:'20',sources:[{id:'rs1',name:'Delta Co',country:'Freedonia',address:'5 Example Road',pct:'6',nature:'Resale'}]};
 };
+/* The rich fixture's recorded structure contradicts a No on SC-1 (a foreign right held under an informal understanding), SC-2 (a foreign veto right), SC-6 (a person who reports to a foreign person) and SC-8 (a debt with a conversion percentage filled), so its substance check answers those Yes (a Yes the structure reflects), and No to the other four (DESIGN.md 6.1, OD-14). a10 reads this list. */
+RICH_MUT.scYes=['SC-1','SC-2','SC-6','SC-8'];
 const A10PRE='var R=normalizeRecord(JSON.parse(REC));var S=createScenario(R,"Adoption test scenario");'
  +'var OP=scenarioAddOp(R,S.id,{op:"update",list:"owners",rowId:"o1",fields:{pctEquity:"3",pctVoting:"3"},note:"A fictional holder sold part of its shares"});'
  +'var IN={date:todayIso(),confirmed:true,byName:"Ann Example",byTitle:"Senior Official"};'
- +'var NO=function(){SC_IDS.forEach(function(x){setScAnswer(R,S.id,x,"no");});return confirmSubstanceCheck(R,S.id);};'
+ +'var NO=function(){SC_IDS.forEach(function(x){if(YES.indexOf(x)<0){setScAnswer(R,S.id,x,"no");}else{setScAnswer(R,S.id,x,"yes");setScNote(R,S.id,x,"A fictional note");}});return confirmSubstanceCheck(R,S.id);};'
  +'var ADOPT=function(){NO();return adoptScenario(R,S.id,IN);};'
  +'var EXP=function(){return exportScenario(R,S.id).then(function(x){return {ok:x.ok,reasons:x.reasons||null,text:x.text||null,name:x.name||null,hasEnvelope:!!x.envelope,keys:Object.keys(x)};});};'
  +'var TOMORROW=function(){var d=new Date(todayIso()+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10);};';
 /* The page code runs in the page (so its answers may be Promises); the answer comes back as JSON. */
-const a10=async(mut,body)=>JSON.parse(await PR.E('Promise.resolve((function(){var REC='+JSON.stringify(JSON.stringify(F5(mut)))+';'+A10PRE+body+'})()).then(function(x){return JSON.stringify(x===undefined?null:x);})'));
+const a10=async(mut,body)=>JSON.parse(await PR.E('Promise.resolve((function(){var REC='+JSON.stringify(JSON.stringify(F5(mut)))+';var YES='+JSON.stringify((mut&&mut.scYes)||[])+';'+A10PRE+body+'})()).then(function(x){return JSON.stringify(x===undefined?null:x);})'));
 const REFBODY=(pre,inp)=>pre+'var b=JSON.stringify(R);var inp='+(inp||'IN')+';var rf=adoptionRefusals(R,S.id,inp);var ad=adoptScenario(R,S.id,inp);return {rf:rf,ok:ad.ok,n:ad.reasons?ad.reasons.length:-1,same:b===JSON.stringify(R),status:S.status,adoption:S.adoption};';
 const hasR=(rf,w)=>rf.some(x=>(w.code===undefined||x.code===w.code)&&(w.rule===undefined||x.rule===w.rule)&&(w.group===undefined||x.group===w.group)&&(!w.msg||w.msg.test(x.msg)));
 function refused(label,mut,pre,inp,want){
@@ -3591,8 +3886,9 @@ await ta('T11 UI: the export dialog shows what is exported (edition, entity, sce
   U.byId('btnExport').click(); await waitFor(()=>U.D.getElementById('exportDialog'),'the export dialog');
   const rows=[...U.D.querySelectorAll('#expSummaryTable tr')].map(tr=>[...tr.children].map(td=>td.textContent)); const row=l=>(rows.find(x=>x[0]===l)||[])[1];
   const note=U.D.querySelector('#expNotes [data-rule="ADP-05"]');
-  const r={ed:row('Form edition'),ent:row('Entity'),scn:row('Scenario'),ad:row('Adopted'),oc:row('Outcome'),sc:row('Substance check'),q1:row('Q1: Foreign ownership of 5% or more'),n:rows.length,own:row('Foreign owners and parents exported'),adp5:note&&note.textContent,adp4:!!U.D.querySelector('#expNotes [data-rule="ADP-04"]'),stm:stmOk(U,'#expStatements'),reasons:!!U.D.getElementById('expReasons'),safe:noInjected(U,'#exportDialog'),h2:U.D.querySelector('#exportDialog h2').textContent,notExp:U.byId('expNotExported').textContent};
-  return (r.ed==='SF 328 (Rev. 7/2026)'&&r.ent==='<i id="s10pwnE">Hostile Entity</i> LLC (CAGE 1ABC2)'&&r.scn===HOSTILE_S&&r.ad===TODAY10()+' by '+HOSTILE_N+', '+HOSTILE_T&&r.oc==='Negated'&&r.sc==='Complete and current'&&/^Yes \(baseline: Yes\)$|^No \(baseline: Yes\)$/.test(String(row(rows.find(x=>/^Q1/.test(x[0]))[0])))&&r.n>=20
+  const ocRow=rows.length?[...U.D.querySelectorAll('#expSummaryTable tr')].find(tr=>tr.children[0].textContent==='Outcome'):null; const ocWant=U.J('(function(){var o=scenarioResult(CUR,CUR.scenarios[1]).outcome;return [o.label,o.definition,o.negatedLine];})()');   /* M-5: the class label, its definition and the Negated sentence, one line each */
+  const r={ed:row('Form edition'),ent:row('Entity'),scn:row('Scenario'),ad:row('Adopted'),oc:ocRow?[...ocRow.children[1].children].map(d=>d.textContent):null,sc:row('Substance check'),q1:row('Q1: Foreign ownership of 5% or more'),n:rows.length,own:row('Foreign owners and parents exported'),adp5:note&&note.textContent,adp4:!!U.D.querySelector('#expNotes [data-rule="ADP-04"]'),stm:stmOk(U,'#expStatements'),reasons:!!U.D.getElementById('expReasons'),safe:noInjected(U,'#exportDialog'),h2:U.D.querySelector('#exportDialog h2').textContent,notExp:U.byId('expNotExported').textContent};
+  return (r.ed==='SF 328 (Rev. 7/2026)'&&r.ent==='<i id="s10pwnE">Hostile Entity</i> LLC (CAGE 1ABC2)'&&r.scn===HOSTILE_S&&r.ad===TODAY10()+' by '+HOSTILE_N+', '+HOSTILE_T&&JSON.stringify(r.oc)===JSON.stringify(ocWant)&&ocWant[0]==='Negated'&&ocWant[2]===PR.E('NEGATED_LINE')&&r.sc==='Complete and current'&&/^Yes \(baseline: Yes\)$|^No \(baseline: Yes\)$/.test(String(row(rows.find(x=>/^Q1/.test(x[0]))[0])))&&r.n>=20
     &&/CUI \(PROPIN, FEDCON\)/.test(r.adp5)&&/does not encrypt/.test(r.adp5)&&!r.adp4&&r.stm&&!r.reasons&&r.safe&&r.h2==='Export for the SF 328 tool: '+HOSTILE_S&&/Not exported: certification and signatures/.test(r.notExp))||r; });
 await ta('T11 UI: Download writes one JSON file through a Blob (URL.createObjectURL stubbed, no network): its text is the envelope, the SHA-256 verifies, the audit entry is written, and the dialog closes',async()=>{
   U.w.eval('window.__BLOBS=[];URL.createObjectURL=function(b){window.__BLOBS.push(b);return "blob:fake/1";};URL.revokeObjectURL=function(){};');
@@ -3753,7 +4049,7 @@ const pgx=(S,body)=>S.E('(async function(){'+body+'})().then(function(x){return 
 const stripVol=o=>{ o=JSON.parse(JSON.stringify(o)); delete o.audit; delete o.updated; return JSON.stringify(o); };
 const FULL=F5(RICH_MUT); FULL.id='s11-full';
 const S11PRE='var REC='+JSON.stringify(JSON.stringify(FULL))+';var R=normalizeRecord(JSON.parse(REC));var S=createScenario(R,"Backup scenario");scenarioAddOp(R,S.id,{op:"update",list:"owners",rowId:"o1",fields:{pctEquity:"3",pctVoting:"3"},note:"A fictional holder sold shares"});'
- +'SC_IDS.forEach(function(x){setScAnswer(R,S.id,x,"no");});confirmSubstanceCheck(R,S.id);var IN={date:todayIso(),confirmed:true,byName:"Ann Example",byTitle:"Senior Official"};';
+ +'var YES='+JSON.stringify(RICH_MUT.scYes)+';SC_IDS.forEach(function(x){if(YES.indexOf(x)<0){setScAnswer(R,S.id,x,"no");}else{setScAnswer(R,S.id,x,"yes");setScNote(R,S.id,x,"A fictional note");}});confirmSubstanceCheck(R,S.id);var IN={date:todayIso(),confirmed:true,byName:"Ann Example",byTitle:"Senior Official"};';
 const ncount=S=>S.E('storeAll()').then(a=>a.length);
 const logOf=S=>S.J('window.__CONFIRM_LOG.slice()');
 
@@ -3944,6 +4240,70 @@ await ta('S11 UI: no Start next baseline on a draft result page, and a forced sn
   U.close(); return (noBtn&&draftNone&&asideNone)||{noBtn,draftNone,asideNone,adoptedCardHasNext}; });
 
 
+const SUGGEST_BR=SUGGEST.concat([/you should/i,/\brecommend/i,/\bshould\b/i,/\bmust\b/i,/\bplease\b/i]);
+
+/* ═══════════════ T11 (build review). Adoption and export under the amended rules ═══════════════ */
+H('T11. Build review: DATA-02 at adoption and export, DATA-03 chain, SC-10 at adoption, m-1 and the export mapping');
+const ASOF=d=>c=>{ c.baseline.asOf=d; };
+const adoptOn=(label,mut,date,okWant,msg)=>ta('T11 adoption date '+date+' against a baseline "as of" of 2026-01-15: '+label,async()=>{
+  const r=await a10(mut||ASOF('2026-01-15'),'NO();var inp=Object.assign({},IN,{date:"'+date+'"});var rf=adoptionRefusals(R,S.id,inp);var ad=adoptScenario(R,S.id,inp);return {rf:rf,ok:ad.ok,status:S.status,ad:S.adoption&&S.adoption.date};');
+  if(okWant) return (r.ok===true&&!r.rf.length&&r.status==='adopted'&&r.ad===date)||r;
+  return (r.ok===false&&r.status==='draft'&&r.ad===null&&hasR(r.rf,{code:'error',rule:'DATA-02',group:'input',msg}))||r; });
+await adoptOn('one day earlier is refused as an input reason that names both dates','','2026-01-14',false,/earlier than the baseline date 2026-01-15/);
+await adoptOn('the same day is accepted (m-3: equal is allowed)','','2026-01-15',true);
+await adoptOn('one day later is accepted','','2026-01-16',true);
+await ta('T11 adoption date earlier than the baseline date: no baseline date at all (blank "as of") accepts any real date not in the future',async()=>{ const r=await a10(ASOF(''),'NO();var inp=Object.assign({},IN,{date:"2020-01-01"});var ad=adoptScenario(R,S.id,inp);return {ok:ad.ok,rf:ad.reasons};'); return r.ok===true||r; });
+await expRefused('the adoption date is earlier than the baseline date frozen in the snapshot (DATA-02, m-3)','ADOPT();','S.adoption.date="2026-01-14";',[{code:'date',msg:/DATA-02: the adoption date 2026-01-14 is earlier than the baseline date 2026-01-15 in the snapshot/}],ASOF('2026-01-15'));
+await ta('T11 export accepts an adoption date equal to the baseline date in the snapshot, and uses the snapshot date, not the live one (a live "as of" moved later after adoption does not refuse)',async()=>{
+  const r=await a10(ASOF('2026-01-15'),'ADOPT();S.adoption.date="2026-01-15";R.baseline.asOf="2026-12-01";'+'return EXP().then(function(x){return {ok:x.ok,reasons:x.reasons};});'); return r.ok===true||r; });
+/* DATA-03 two-tier chain adopts and exports */
+await ta('T11 DATA-03: the two-tier chain at 100 and 100 has no Error, adopts and exports',async()=>{
+  const r=await a10(c=>{ CHAIN_MUT(c); },'var errs=validate(R).filter(function(f){return f.sev==="error";}).map(function(f){return f.rule;});var a=ADOPT();var e=a.ok?EXP():Promise.resolve({ok:null});return Promise.resolve(e).then(function(x){return {errs:errs,adopt:a.ok,exp:x.ok,reasons:a.reasons||x.reasons};});');
+  return (r.errs.length===0&&r.adopt===true&&r.exp===true)||r; });
+await refused('direct holdings over 100 in total are refused with DATA-03 (3 + 60 + 40.01; the scenario edit sets o1 to 3 and the state still totals 103.01)',c=>{ DIRECT2('60','40.01')(c); c.baseline.owners.unshift({id:'o1',name:'Direct Zero Fictional',country:'Ruritania',pctEquity:'3',pctVoting:'3'}); },'NO();',null,[{code:'error',rule:'DATA-03',group:'state'}]);
+/* SC-10 at adoption: each question with a record test */
+const Y=(m,q)=>{ const f=c=>m(c); f.scYes=[q]; return f; };
+const ADOPT_CONTRA={ 'SC-1':c=>{ addAr(c,{kind:'Side letter',pctIncome:'1'}); }, 'SC-2':c=>{ addR(c,Object.assign({basis:'Governance documents'},VETO)); }, 'SC-4':OWN_NOM, 'SC-6':c=>{ c.baseline.people[0].reportsToForeign=true; c.baseline.people[0].reportsToParty='Alpine Fictional Holdings'; c.baseline.people[0].reportsToCountry='Ruritania'; }, 'SC-8':c=>{ c.baseline.owners[0].contingent='Option to subscribe'; c.baseline.owners[0].pctOnExercise='25'; } };
+for(const q of ['SC-1','SC-2','SC-4','SC-6','SC-8']){
+  await refused('SC-10: '+q+' is answered No and the record contradicts it ('+q+' blocks adoption; the rule and the substance-check reason are both named)',ADOPT_CONTRA[q],'NO();',null,[{code:'error',rule:'SC-10',group:'state',msg:new RegExp(q+' is answered No')},{code:'substance-check',msg:new RegExp(q)}]);
+  await ta('T11 SC-10: '+q+' answered Yes with the record that shows it adopts (the Yes is reflected, nothing is contradicted)',async()=>{ const r=await a10(Y(ADOPT_CONTRA[q],q),'var a=ADOPT();return {ok:a.ok,reasons:a.reasons||null,status:S.status};'); return (r.ok===true&&r.status==='adopted')||r; });
+}
+await expRefused('SC-10 at export: a snapshot whose frozen answers say No while its frozen state shows a side letter is refused (the check is re-read from the snapshot)','ADOPT();','S.adoption.snapshot.state.arrangements=[{id:"arz",party:"Fictional Partner",kind:"Side letter",country:"Freedonia"}];',[{code:'items'}]);
+/* M-1 / m-1: the ten items are re-derived from the snapshot state and a mismatch is refused */
+await expRefused('m-1: a snapshot item answer that the snapshot state does not give (Q4 flipped)','ADOPT();','var x=S.adoption.snapshot.evaluation.items["4"];x.answer=x.answer==="yes"?"no":"yes";',[{code:'items',msg:/Q4 is (yes|no) in the snapshot, but the state in the snapshot gives (yes|no)/}]);
+await expRefused('m-1: a snapshot whose frozen state is edited (a 60% owner added) while the items are left alone','ADOPT();','S.adoption.snapshot.state.owners.push({id:"ozz",name:"Fictional Added Owner",country:"Ruritania",pctEquity:"60",pctVoting:"60"});',[{code:'items'}]);
+await expRefused('m-1: the reasons in the snapshot differ from the ones its state gives (Q1 reasons emptied)','ADOPT();','S.adoption.snapshot.evaluation.items["1"].reasons=[];',[{code:'items',msg:/Q1: the reasons in the snapshot differ/}]);
+await ta('T11 m-1: an untampered adopted snapshot passes the items check and exports',async()=>{ const r=await a10(null,'ADOPT();var rr=exportRefusals(R,S.id);return {rr:rr.map(function(x){return x.code;})};'); return r.rr.length===0||r; });
+/* export mapping through the exported file */
+const EXPX=async(mut,tail)=>{ const r=await a10(mut,'ADOPT();'+(tail||'')+'return EXP().then(function(x){return {ok:x.ok,reasons:x.reasons,text:x.text};});'); return r.ok?{ok:true,p:JSON.parse(r.text).payload}:{ok:false,r}; };
+const NO_RIGHTS=c=>{ c.baseline.rights=[]; };
+const DIR_APPT=extra=>c=>{ NO_RIGHTS(c); addPer(c,Object.assign({id:'pd9',name:'Dee Director',citizenship:'US',residesUS:'Yes',roles:R('director'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'},extra||{})); };
+await ta('T11 export, appointment-only Q4: a director appointed by a foreign person with no election right recorded gets a control row naming the appointer, the appointer\'s country and the appointed member; Q4 is Yes through Q4-D7',async()=>{
+  const x=await EXPX(DIR_APPT()); if(!x.ok) return x.r; const sf=x.p.sf328Record, row=sf.controls.find(c=>/Appointed a member of the governing body/.test(c.authority));
+  return (sf.answers['4']==='yes'&&x.p.evaluation.reasons['4'].some(r=>r.rule==='Q4-D7')&&row&&row.person==='Alpine Fictional Holdings'&&row.citizenship==='Ruritania'&&/Dee Director/.test(row.authority)&&row.basis==='Other')||{row,a4:sf.answers['4'],c:sf.controls}; });
+await ta('T11 export, appointment-only Q4: a foreign right to elect or appoint directors that is recorded supplies the control row, so no second "Appointed a member" row is written',async()=>{
+  const x=await EXPX(c=>{ DIR_APPT()(c); addR(c,{kind:'Elect or appoint directors',holder:'Alpine Fictional Holdings',country:'Ruritania',seats:'1',basis:'Governance documents'}); }); if(!x.ok) return x.r; const sf=x.p.sf328Record;
+  return (sf.answers['4']==='yes'&&!sf.controls.some(c=>/Appointed a member of the governing body/.test(c.authority))&&sf.controls.length>=1)||sf.controls; });
+await ta('T11 export, appointment-only Q4: an officer appointed by a foreign person gets no control row (only governing-body members do)',async()=>{
+  const x=await EXPX(c=>{ NO_RIGHTS(c); addPer(c,{id:'po9',name:'Oli Officer',citizenship:'US',residesUS:'Yes',roles:R('officer'),appointedByForeign:true,appointedBy:'Alpine Fictional Holdings',appointedByCountry:'Ruritania'}); }); if(!x.ok) return x.r; return !x.p.sf328Record.controls.some(c=>/Appointed a member/.test(c.authority))||x.p.sf328Record.controls; });
+await ta('T11 export: a reporting-line row takes its country from reportsToCountry, and a blank reportsToCountry exports a blank country (never a guess from the owners)',async()=>{
+  const m=(party,ctry)=>Y(c=>{ NO_RIGHTS(c); c.baseline.people[0].reportsToForeign=true; c.baseline.people[0].reportsToParty=party; c.baseline.people[0].reportsToCountry=ctry; },'SC-6');
+  const a=await EXPX(m('Gamma Fictional Group','Freedonia')), b=await EXPX(m('Gamma Fictional Group','')); if(!a.ok||!b.ok) return [a.r,b.r];
+  const ra=a.p.sf328Record.controls.find(c=>/Takes direction from/.test(c.authority)), rb=b.p.sf328Record.controls.find(c=>/Takes direction from/.test(c.authority));
+  return (ra&&ra.person==='Gamma Fictional Group'&&ra.citizenship==='Freedonia'&&rb&&rb.citizenship==='')||{ra,rb}; });
+await ta('T11 export: a holding row carries the affiliate\'s own country, and a foreign-controlled affiliate is not given its controller\'s country',async()=>{
+  const x=await EXPX(c=>{ c.baseline.affiliates=[{id:'af7',name:'Holding Fictional Co',relation:'Subsidiary',country:'Freedonia',pctOwned:'80',foreignControlled:true,controllerCountry:'Ruritania'}]; }); if(!x.ok) return x.r; const h=x.p.sf328Record.holdings;
+  return (h.length===1&&h[0].country==='Freedonia'&&h[0].name==='Holding Fictional Co')||h; });
+await ta('T11 export: a U.S. affiliate is not a holding, whatever its controller\'s country',async()=>{ const x=await EXPX(c=>{ c.baseline.affiliates=[{id:'af8',name:'Domestic Fictional Co',relation:'Subsidiary',country:'United States',pctOwned:'80',foreignControlled:true,controllerCountry:'Ruritania'}]; }); if(!x.ok) return x.r; return x.p.sf328Record.holdings.length===0||x.p.sf328Record.holdings; });
+const D4_ONLY=Y(c=>{ c.baseline.owners=[{id:'od9',name:'Option Holder Fictional',country:'Ruritania',pctEquity:'1',pctVoting:'1',contingent:'Warrant to subscribe',pctOnExercise:'7'}]; c.baseline.parents=[]; c.baseline.rights=[]; },'SC-8');
+await ta('T11 export, explain[1]: when Q1-D4 is the only reason for Q1, explain[1] states the holder, its country, the right and the percentage on exercise, and offers no advice',async()=>{
+  const x=await EXPX(D4_ONLY); if(!x.ok) return x.r; const sf=x.p.sf328Record, why=x.p.evaluation.reasons['1'].map(r=>r.rule), e=sf.explain['1']||'';
+  return (sf.answers['1']==='yes'&&JSON.stringify(why)==='["Q1-D4"]'&&/Option Holder Fictional/.test(e)&&/Ruritania/.test(e)&&/Warrant to subscribe/.test(e)&&/7%/.test(e)&&!SUGGEST_BR.some(r=>r.test(e)))||{why,e,a1:sf.answers['1']}; });
+await ta('T11 export, explain[1]: absent when another Q1 reason also applies (a 6% owner beside the right), and absent when Q1 is No',async()=>{
+  const a=await EXPX(Y(c=>{ D4_ONLY(c); c.baseline.owners.push({id:'od10',name:'Large Fictional Owner',country:'Ruritania',pctEquity:'6',pctVoting:'6'}); },'SC-8')), b=await EXPX(Y(c=>{ c.baseline.owners=[]; c.baseline.parents=[]; c.baseline.rights=[]; },'SC-8').constructor===Function?(c=>{ c.baseline.owners=[]; c.baseline.parents=[]; c.baseline.rights=[]; }):null);
+  if(!a.ok||!b.ok) return [a.r,b.r]; const ra=a.p.evaluation.reasons['1'].map(r=>r.rule);
+  return (a.p.sf328Record.answers['1']==='yes'&&ra.includes('Q1-D1')&&!('1' in a.p.sf328Record.explain)&&b.p.sf328Record.answers['1']==='no'&&!('1' in b.p.sf328Record.explain))||{ra,e:a.p.sf328Record.explain,b:b.p.sf328Record.explain}; });
+
 /* ═══════════════ S11. Q5-D5 export: explain['5'] (DESIGN.md 10.3) ═══════════════ */
 H('S11. Export: explain[5] is a factual statement from the recorded joint-venture facts, only when Q5 is Yes solely through Q5-D5');
 const SUGGEST_S11=SUGGEST.concat([/you should/i,/\brecommend/i,/\bshould\b/i,/\bmust\b/i,/\bplease\b/i]);
@@ -4016,7 +4376,7 @@ const sweepInPage=async function(PAY,CLEANJSON,ALL){
   const clean=JSON.parse(CLEANJSON);
   /* record A (adoptable): hostile text in the free text fields of the existing rows and of the entity, valid otherwise */
   (function walk(o){ if(Array.isArray(o)) o.forEach(walk); else if(o&&typeof o==='object') Object.keys(o).forEach(function(k){ if(typeof o[k]==='string'&&FREE[k]) o[k]=PAY; else walk(o[k]); }); })(clean);
-  Object.keys(LISTS).forEach(function(n){ const sp=LISTS[n]; if(n==='revenue.sources') return; const rows=clean.baseline[n]; if(!rows||!rows[0]) return; sp.fields.forEach(function(f){ if(!f.t&&FREE[f.k]&&['name','creditor','party','holder','description'].indexOf(f.k)<0&&rows[0][f.k]===undefined) rows[0][f.k]=PAY; }); });
+  Object.keys(LISTS).forEach(function(n){ const sp=LISTS[n]; if(n==='revenue.sources') return; const rows=clean.baseline[n]; if(!rows||!rows[0]) return; sp.fields.forEach(function(f){ if(!f.t&&FREE[f.k]&&['name','creditor','party','holder','description','contingent'].indexOf(f.k)<0&&rows[0][f.k]===undefined) rows[0][f.k]=PAY; }); });
   clean.id='sweep-a';
   const RA=normalizeRecord(clean);
   const SA=createScenario(RA,PAY,PAY); scenarioAddOp(RA,SA.id,{op:'update',list:'owners',rowId:'o1',fields:{name:PAY,pctEquity:'3',pctVoting:'3'},note:PAY});
@@ -4151,7 +4511,7 @@ await ta('T14 walk-through 2: + New entity opens the profile; every profile fiel
   const e=WS.J('CUR.entity'); return (e.legalName==='Walkthrough Test Systems LLC'&&e.cage==='1ABC2'&&e.orgType==='Corporation'&&e.clearance==='cleared'&&e.highestCleared===true&&e.lastSf328Date==='2025-06-30'&&!rulesInPanel(WS).includes('ENT-02'))||e; });
 await ta('T14 walk-through 3: L1 owners and L5 parents and affiliates are filled and each area is confirmed',async()=>{
   WS.byId('step-L1').click();
-  wkRows.o1=wkRow(WS,'L1','owners',0,{name:'Alpine Fictional Holdings',country:'Ruritania',pctEquity:'40',pctVoting:'20%',pctOnExercise:'0'});
+  wkRows.o1=wkRow(WS,'L1','owners',0,{name:'Alpine Fictional Holdings',country:'Ruritania',pctEquity:'40',pctVoting:'20%'});
   wkRows.o2=wkRow(WS,'L1','owners',1,{name:'Birch Sample Fund',country:'Freedonia',pctEquity:'30',pctVoting:'10'}); setCheck(WS,'complete-L1',true);
   WS.byId('step-L5').click(); wkRows.pa1=wkRow(WS,'L5','parents',0,{name:'Northwind Fictional Parent',country:'Ruritania',pctOfEntity:'60'});
   wkRows.af1=wkRow(WS,'L5','affiliates',0,{name:'Cedar Test Ltd',country:'Freedonia',pctOwned:'8',relation:'Subsidiary'}); setCheck(WS,'complete-L5',true);
@@ -4165,7 +4525,7 @@ await ta('T14 walk-through 4: L2 rights and voting seats, L3 people (with the U.
   return (smo&&WS.E('CUR.baseline.rights.length')===1&&WS.E('CUR.baseline.people.length')===2&&WS.E('CUR.baseline.complete.L2')===true&&WS.E('CUR.baseline.complete.L3')===true&&WS.E('CUR.baseline.board.votingSeats')==='5')||{smo}; });
 await ta('T14 walk-through 5: L6 segments, L7 debt, L8 revenue, L9 arrangements and Other factors are filled; L7, L8, L9 and Other are confirmed (L6 has no confirmation)',async()=>{
   WS.byId('step-L6').click(); wkRows.sg1=wkRow(WS,'L6','segments',0,{name:'Test Division',kind:'Division'}); const noBox=!WSD.getElementById('complete-L6');
-  WS.byId('step-L7').click(); wkRows.d1=wkRow(WS,'L7','debts',0,{creditor:'Delta Sample Bank',country:'Freedonia',conversionPct:'0'}); setCheck(WS,'complete-L7',true);
+  WS.byId('step-L7').click(); wkRows.d1=wkRow(WS,'L7','debts',0,{creditor:'Delta Sample Bank',country:'Freedonia'}); setCheck(WS,'complete-L7',true);
   WS.byId('step-L8').click(); WS.typeIn('f-baseline-revenue-fiscalYear','2025'); WS.typeIn('f-baseline-revenue-totalForeignPct','8'); wkRows.rs1=wkRow(WS,'L8','revenue.sources',0,{name:'Eastern Sample Buyer',country:'Ruritania',pct:'3'},'baseline.revenue.sources'); setCheck(WS,'complete-L8',true);
   WS.byId('step-L9').click(); wkRows.ar1=wkRow(WS,'L9','arrangements',0,{party:'Echo Fictional Partners',country:'Freedonia',pctIncome:'2'}); setCheck(WS,'complete-L9',true);
   WS.byId('step-OTHER').click(); wkRows.of1=wkRow(WS,'OTHER','otherFactors',0,{description:'A fictional informal influence',party:'Foxtrot Sample Co',country:'Ruritania'}); setCheck(WS,'complete-OTHER',true);
@@ -4232,6 +4592,86 @@ await ta('T14 the walk-through ends with zero recorded network calls and zero un
 
 
 /* ═══════════════ About view (DESIGN.md section 12, item 12) ═══════════════ */
+
+/* ═══════════════ T13 (build review): the frozen snapshot is normalized on read and on backup import ═══════════════ */
+H('T13 (build review). Snapshot normalization: hostile values are dropped or refused with a named reason, never rendered');
+const SNP=await openPage(newIdb());
+const SNAP_PRE=S11PRE+'var a=adoptScenario(R,S.id,IN);var G=function(){return JSON.parse(JSON.stringify(S.adoption.snapshot));};';
+const snapTry=async(label,edit,expectReason)=>ta('T13 normalizeSnapshot refuses '+label+' with a named reason',async()=>{
+  const r=await pgx(SNP,SNAP_PRE+'var g=G();'+edit+'var n=normalizeSnapshot(g);return {adopted:a.ok,ok:n.ok,reason:n.reason||null,has:!!n.snapshot};');
+  return (r.adopted===true&&r.ok===false&&typeof r.reason==='string'&&r.reason.length>3&&expectReason.test(r.reason)&&r.has===false)||r; });
+await ta('T13 normalizeSnapshot accepts an untouched adopted snapshot, returns a copy equal to it, and is idempotent',async()=>{
+  const r=await pgx(SNP,SNAP_PRE+'var g=G();var n=normalizeSnapshot(g);var n2=n.ok?normalizeSnapshot(n.snapshot):null;return {adopted:a.ok,ok:n.ok,same:n.ok&&JSON.stringify(n.snapshot)===JSON.stringify(g),idem:!!n2&&n2.ok&&JSON.stringify(n2.snapshot)===JSON.stringify(n.snapshot),sep:n.ok&&n.snapshot!==g};');
+  return (r.adopted&&r.ok&&r.same&&r.idem&&r.sep)||r; });
+await snapTry('markup in a factor number','g.factors.baseline[0].n="<img src=x onerror=alert(1)>";',/./);
+await snapTry('a factor number that is text','g.factors.scenario[1].n="2";',/./);
+await snapTry('a factor number that is not an integer','g.factors.baseline[2].n=2.5;',/./);
+await snapTry('an unknown answer (maybe) on an item','g.evaluation.items["1"].answer="maybe";',/./);
+await snapTry('an unknown answer on a baseline item','g.baselineEval.items["2"].answer="<b>yes</b>";',/./);
+await snapTry('a diff with too few entries','g.diff.pop();',/./);
+await snapTry('a diff with too many entries','g.diff.push(g.diff[0]);',/./);
+await snapTry('a factors array with too few entries','g.factors.baseline.pop();',/./);
+await snapTry('a factors array that is an object','g.factors={"0":g.factors.baseline[0]};',/./);
+await snapTry('the state missing','delete g.state;',/./);
+await snapTry('a snapshot that is not an object (an array)','g=[g];',/./);
+await snapTry('a snapshot that is null','g=null;',/./);
+await ta('T13 normalizeSnapshot drops extra keys, replaces the outcome label, definition and Negated sentence with the tool\'s own text, and does not keep an own "__proto__" key or pollute Object.prototype',async()=>{
+  const r=await pgx(SNP,SNAP_PRE+'var g=G();g.extraKey="<img src=x onerror=alert(1)>";g.outcome.label="<script>x</script>";g.outcome.definition="Injected";g.outcome.negatedLine="Injected";g.outcome.extra="x";g.evaluation.items["1"].extra="<b>";'
+    +'Object.defineProperty(g,"__proto__",{value:{polluted:true},enumerable:true,configurable:true,writable:true});var n=normalizeSnapshot(g);var s=n.ok?n.snapshot:null;'
+    +'return {ok:n.ok,reason:n.reason||null,extra:s&&("extraKey" in s),own:s&&Object.prototype.hasOwnProperty.call(s,"__proto__"),label:s&&s.outcome.label,def:s&&s.outcome.definition,neg:s&&s.outcome.negatedLine,oextra:s&&("extra" in s.outcome),iextra:s&&("extra" in s.evaluation.items["1"]),poll:({}).polluted===true,want:OUTCOME_CLASSES[s?s.outcome.cls:"negated"]};');
+  if(r.ok===false) return (r.reason&&r.poll===false)||r;   /* a snapshot refused whole for the crafted key is also acceptable: nothing reaches the DOM */
+  return (r.extra===false&&r.own===false&&r.label===r.want.label&&r.def===r.want.definition&&r.neg===NEG_LINE_DESIGN&&r.oextra===false&&r.iextra===false&&r.poll===false)||r; });
+await ta('T13 on read: a record whose stored snapshot fails normalization comes back with adoption.snapshot null and snapshotRefused naming the reason; the scenario is still adopted, and export refuses with "It was refused:" and that reason',async()=>{
+  const r=await pgx(SNP,SNAP_PRE+'var g=G();g.factors.baseline[0].n="<img src=x onerror=alert(1)>";var raw=JSON.parse(JSON.stringify(R));raw.scenarios[0].adoption.snapshot=g;var N=normalizeRecord(raw);var s=N.scenarios[0];var ex=exportRefusals(N,s.id);'
+    +'var good=normalizeRecord(JSON.parse(JSON.stringify(R)));return {adopted:a.ok,snap:s.adoption.snapshot,why:s.adoption.snapshotRefused,status:s.status,ex:ex,goodSnap:!!good.scenarios[0].adoption.snapshot,goodWhy:good.scenarios[0].adoption.snapshotRefused===undefined};');
+  const snapEx=r.ex.find(x=>x.code==='snapshot');
+  return (r.adopted&&r.snap===null&&typeof r.why==='string'&&r.why.length>3&&r.status==='adopted'&&snapEx&&/The adoption has no readable frozen snapshot\. It was refused: /.test(snapEx.msg)&&snapEx.msg.includes(r.why)&&r.goodSnap&&r.goodWhy)||r; });
+await ta('T13 a hostile snapshot never reaches the page as markup: after the record is read, rendering the scenario list, result and compare views for the adopted scenario shows no injected element and the hostile text appears nowhere',async()=>{
+  const rec=await pgx(SNP,SNAP_PRE+'var g=G();g.factors.baseline[0].n="<img id=snapx src=x onerror=alert(1)>";g.evaluation.items["1"].answer="<img id=snapy src=x>";g.state.entity.legalName="<img id=snapz src=x>";var raw=JSON.parse(JSON.stringify(R));raw.id="t13-hostile-snap";raw.scenarios[0].adoption.snapshot=g;return raw;');
+  const U=await openScnPage(newIdb(),rec); U.byId('navScenarios').click(); U.D.querySelector('#scnList [data-act="sopen"]').click(); await waitFor(()=>U.D.getElementById('scnTabResult'),'the scenario page'); U.byId('scnTabResult').click(); await sleep(30);
+  U.byId('scnBack').click(); await sleep(20); const html=U.D.body.innerHTML; const ctx=/snap[xyz]/.test(html); const inj=['snapx','snapy','snapz'].filter(i=>U.D.getElementById(i)); const sn=U.E('CUR.scenarios[0].adoption.snapshot');
+  U.close(); return (inj.length===0&&sn===null&&!/snap[xyz]/.test(html)&&NET_CALLS.length===0)||{inj,sn,ctx}; });
+const bkWith=async(edit)=>{ const pre=await pgx(SNP,SNAP_PRE+'var g=G();'+edit+'R.id="t13-bk-a";var raw=JSON.parse(JSON.stringify(R));raw.scenarios[0].adoption.snapshot=g;return raw;'); return pre; };
+const backupOf=async(recs)=>{ const P=await openPage(newIdb()); const t=await P.E('makeBackup('+JSON.stringify(recs)+'.map(function(r){return JSON.parse(JSON.stringify(r));}))'); return {P,t}; };
+await ta('T13 backup import: a backup whose record holds a crafted snapshot (markup in a factor number) is refused whole, even with a valid hash and count; nothing is stored, the message names the record and the reason, and no good record beside it is imported',async()=>{
+  const bad=await bkWith('g.factors.baseline[0].n="<img src=x onerror=alert(1)>";'); const good=await pgx(SNP,SNAP_PRE+'R.id="t13-bk-good";return JSON.parse(JSON.stringify(R));');
+  const P=await openPage(newIdb()); P.E('window.__CONFIRM=true'); const tx=await P.E('makeBackup('+JSON.stringify([good,bad])+')'); const o=JSON.parse(tx); const before=await ncount(P);
+  const r=await P.E('importBackupText('+JSON.stringify(tx)+')'); const after=await ncount(P);
+  const msg=String(r.refused||''); P.close();
+  return (typeof r.refused==='string'&&/The backup was not imported: the frozen snapshot in record 2 /.test(msg)&&/was refused: /.test(msg)&&!/<img/.test(msg)&&before===0&&after===0&&o.records.length===2&&NET_CALLS.length===0)||{r,before,after}; });
+await ta('T13 backup import: an unknown answer in the snapshot refuses the backup the same way, and a backup whose snapshots are all genuine imports',async()=>{
+  const bad=await bkWith('g.evaluation.items["3"].answer="maybe";'); const good=await pgx(SNP,SNAP_PRE+'R.id="t13-bk-good2";return JSON.parse(JSON.stringify(R));');
+  const P=await openPage(newIdb()); P.E('window.__CONFIRM=true'); const tb=await P.E('makeBackup('+JSON.stringify([bad])+')'); const rb=await P.E('importBackupText('+JSON.stringify(tb)+')'); const nb=await ncount(P);
+  const tg=await P.E('makeBackup('+JSON.stringify([good])+')'); const rg=await P.E('importBackupText('+JSON.stringify(tg)+')'); await sleep(20); const ng=await ncount(P); P.close();
+  return (typeof rb.refused==='string'&&/frozen snapshot in record 1/.test(rb.refused)&&nb===0&&!rg.refused&&ng===1)||{rb,nb,rg,ng}; });
+
+/* N-6: a snapshot prepared for another form edition is noted on the next baseline. */
+await ta('T13 N-6 next baseline: a snapshot of another form edition gives a note and a "Form edition differs" audit entry naming both editions; the same edition gives neither',async()=>{
+  const r=await a10(RICH_MUT,'ADOPT();var same=nextBaselineRecord(R,S.id);S.adoption.snapshot.edition="SF 328 (Rev. 5/2025)";var diff=nextBaselineRecord(R,S.id);'
+    +'return {sameOk:same.ok,sameNote:same.note,sameAudit:same.record.audit.map(function(x){return x.action;}),diffOk:diff.ok,diffNote:diff.note,diffAudit:diff.record.audit.map(function(x){return x.action;}),diffDetail:(diff.record.audit.find(function(x){return x.action==="Form edition differs";})||{}).detail,ed:FORM_EDITION};');
+  return (r.sameOk&&r.sameNote===''&&!r.sameAudit.includes('Form edition differs')&&r.diffOk&&/Rev\. 5\/2025/.test(r.diffNote)&&r.diffNote.includes(r.ed)&&/check each area against the current form edition/.test(r.diffNote)&&r.diffAudit.includes('Form edition differs')&&r.diffDetail===r.diffNote)||r; });
+
+
+await ta('T13 the factor table is escaped by itself, not only through snapshot normalization: a factor whose number, reference, text, status and detail are markup (as if a crafted snapshot had slipped past the schema) renders as text with no injected element',async()=>{
+  const r=await pgx(SNP,'var X="\\"><img id=hx src=x><b id=hb>x</b>";var f={n:X,ref:X,text:X,status:X,detail:X};var box=document.createElement("div");box.innerHTML=factorsHtml({factors:{baseline:[f],scenario:[f]}},"hz");document.body.appendChild(box);'
+    +'var out={img:!!box.querySelector("img"),b:!!box.querySelector("b#hb"),byId:!!document.getElementById("hx"),attr:box.querySelector("tr[data-factor]")&&box.querySelector("tr[data-factor]").getAttribute("data-factor")===X,text:box.textContent.indexOf(X)>=0,rows:box.querySelectorAll("tr[data-factor]").length};document.body.removeChild(box);return out;');
+  return (!r.img&&!r.b&&!r.byId&&r.attr&&r.text&&r.rows===1)||r; });
+
+/* N-2: reviewed warnings are shown as reviewed on the baseline evaluation view. */
+await ta('N-2 the baseline evaluation view lists a reviewed warning under "reviewed warning(s)" with its note, and not among the open findings; an unreviewed warning stays open',async()=>{
+  const rec=await pgx(SNP,'var R=normalizeRecord({id:"n2-rec",entity:{legalName:"N2 Fictional Co"}});var ok=reviewWarning(R,"ENT-03|","A fictional review note");return {ok:ok,R:R};');
+  if(!rec.ok) return 'reviewWarning refused'; const U=await openScnPage(newIdb(),rec.R); U.byId('step-eval').click(); await waitFor(()=>U.D.getElementById('evalTable'),'the evaluation');
+  const rv=U.D.getElementById('evalReviewed'); const inRv=rv?[...rv.querySelectorAll('.find')].map(e=>e.dataset.rule):[]; const open=[...U.D.querySelectorAll('#evalView .find')].filter(e=>!rv||!rv.contains(e)).map(e=>e.dataset.rule);
+  const txt=rv?rv.textContent:''; U.close();
+  return (inRv.includes('ENT-03')&&!open.includes('ENT-03')&&/Reviewed: A fictional review note/.test(txt)&&/1 reviewed warning/.test(txt)&&open.includes('KMP-01'))||{inRv,open,txt}; });
+await ta('N-2 with no reviewed warning the view has no reviewed block',async()=>{ const rec=await pgx(SNP,'return normalizeRecord({id:"n2-none",entity:{legalName:"N2 Fictional Co"}});'); const U=await openScnPage(newIdb(),rec); U.byId('step-eval').click(); await waitFor(()=>U.D.getElementById('evalTable'),'the evaluation'); const r=!U.D.getElementById('evalReviewed'); U.close(); return r||'a reviewed block is shown'; });
+/* baselineAsOf and the substance check: a change of the baseline date withdraws the confirmation (the check is read against the baseline). */
+await ta('baselineAsOf through a real event: editing the baseline date marks a confirmed substance check stale and blocks adoption as incomplete, the check no longer counts as current',async()=>{
+  const rec=await a10(null,'NO();R.id="asof-stale";R.baseline.asOf="2026-01-15";confirmSubstanceCheck(R,S.id);return R;');
+  const U=await openScnPage(newIdb(),rec); const before=U.J('(function(){var c=substanceCheck(CUR,CUR.scenarios[0]);return {complete:c.complete,stale:c.stale,codes:c.adoptionReasons.map(function(x){return x.code;})};})()');
+  U.typeIn('baselineAsOf','2026-01-20'); const after=U.J('(function(){var c=substanceCheck(CUR,CUR.scenarios[0]);return {complete:c.complete,codes:c.adoptionReasons.map(function(x){return x.code;}),stale:c.stale};})()');
+  U.close(); return (before.complete===true&&!before.codes.includes('incomplete')&&after.complete===false&&after.codes.includes('incomplete')&&after.stale===true&&before.stale===false)||{before,after}; });
+
 H('About: the Settings view shows the release, form edition, storage mode and research basis from the build constants');
 await ta('About: aboutRelease, aboutFormEdition, aboutStorage, aboutResearchDate, aboutLibraryRelease and aboutResearchNote show the constants as text; aboutGlossary and the statements are there too',async()=>{
   const A=await openPage(newIdb()); A.byId('navSettings').click(); await waitFor(()=>A.D.getElementById('aboutRelease'),'the About card');
