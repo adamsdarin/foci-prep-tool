@@ -2,7 +2,7 @@
 
 Generated from `FOCI_Prep_Tool_v0.1.0.HTM` by `01_TOOL/make_rule_catalog.py`. Do not edit by hand; the check fails if this file and the build disagree.
 
-Form: SF 328 (Rev. 7/2026). 68 rules: 22 errors, 17 warnings, 29 notes.
+Form: SF 328 (Rev. 7/2026). 79 rules: 22 errors, 18 warnings, 39 notes.
 
 - **Error**: blocks adoption (and so export); the result is shown as provisional.
 - **Warning**: needs a human decision; can be marked reviewed with a note kept on the record.
@@ -139,3 +139,19 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 | SC-07 | Error | Control kept while its form changes is reflected in Question 4 or 9 | FOCI is power, direct or indirect, whether or not exercised, by securities, contract or other means; an entity controlled by a foreign person is a foreign person. | S05 Encl. 3 para 3.a; S01 Instructions Q4 NOTE; S01 Definitions "Influence"; S12 §800.224(b) [reg_117_foci.md §1; lever_map.md §2] |
 | SC-08 | Error | A contingent or springing right is recorded | Q1 includes subscription; the Q6 instructions ask about convertible debentures; Q4 counts power whether or not exercised. | S01 Q1; S01 Instructions Q4 NOTE, Q6 [sf328.md §3, §4] |
 | SC-09 | Error | No substance-check answer left Unsure | The SF 328 is certified under 18 U.S.C. 1001; partial answers are within the penalty notice. Unsure also blocks Negated (DESIGN.md section 5). | S01 PENALTY NOTICE [sf328.md §8] |
+
+### Instrument tier indication
+
+| ID | Severity | Rule | Why | Reference |
+|---|---|---|---|---|
+| TIER-08 | Warning | Foreign government ownership or control | A separate factor; limited eligibility is not available for proscribed information when a foreign government owns or controls the entity; proscribed contracts need a waiver unless cleared under a PA or VT. | S03 §117.11(b)(7), (e)(4); S05 Encl. 3 para 3.k(1)-(2) [reg_117_foci.md §2, §3] |
+| TIER-01 | Note | No instrument indicated | No FOCI indicator remains on the form. DCSA may still consider other information. | S03 §117.11(c)(1) [reg_117_foci.md §2] |
+| TIER-02 | Note | Positive measures indicated (T1) | Non-ownership factors such as debt, contracts and income are addressed by measures listed in 117.11(d)(1). | S03 §117.11(d)(1)(i)-(x); S05 Encl. 3 para 3.d(2) [reg_117_foci.md §3] |
+| TIER-03 | Note | Board resolution indicated (T2) | Applies when a foreign interest cannot elect, or is not entitled to, representation on the governing board. | S03 §117.11(d)(2)(i) [reg_117_foci.md §4] |
+| TIER-04 | Note | Security control agreement indicated (T3) | Applies when the foreign interest does not effectively own or control the entity but is entitled to board representation. | S03 §117.11(d)(2)(ii); S05 Encl. 3 para 3.f(3) [reg_117_foci.md §4] |
+| TIER-05 | Note | Special security agreement, voting trust or proxy agreement indicated (T4) | Applies when a foreign interest effectively owns or controls the entity; the tool does not choose among them. | S03 §117.11(d)(2)(iii)-(iv); S05 Encl. 3 para 3.d(3) [reg_117_foci.md §4] |
+| TIER-06 | Note | The facts do not settle effective control; the indication is a range | No source defines "effectively owns or controls"; DSS may reject or modify any plan; the Government may impose any measure. | S05 Encl. 3 para 3.d(3); S03 §117.11(a)(7); foci_sources.md OQ-3 [reg_117_foci.md §1] |
+| TIER-07 | Note | Proscribed information: NID under an SSA; no restriction under a VT or PA | Access to proscribed information under an SSA needs a National Interest Determination; VT and PA impose no restriction on eligibility. | S03 §117.11(d)(2)(iii)(B), (d)(2)(iv); S05 Encl. 3 para 3.d(3)(d) [reg_117_foci.md §4] |
+| TIER-09 | Note | Supporting obligations of SCA, SSA, VT and PA | Government security committee; technology control, electronic communications, affiliated operations and facilities location plans; qualifications of trustees, proxy holders and outside directors; annual meetings and reports. | S03 §117.11(f), (g), (h), (i) [reg_117_foci.md §4] |
+| TIER-10 | Note | Under a VT or PA, foreign-owner approval is limited to five matters | Sale or disposal of assets, pledges and encumbrances, mergers and reorganizations, dissolution, bankruptcy filing. | S03 §117.11(d)(2)(iv)(A)(1)-(5) [lever_map.md L2] |
+| TIER-11 | Note | No cost figure is shown | No citable source for any cost was found; the cost slot stays empty until a cited source is added. | lever_map.md §4; foci_sources.md G6 |

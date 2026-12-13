@@ -145,7 +145,7 @@ P1.close();
    built from a family that is still partial (ADP-03 only until S10 builds ADP-01, 02, 04, 05). Every built
    rule must be in rules.md with the same severity and must be accounted for by one
    of the two lists, so an unlisted rule appearing in the build fails. */
-const COMPLETE_FAMILIES=['ENT','DATA','Q1','Q2','STR','Q3','Q4','Q8','KMP','Q5','Q6','Q7','Q9','ORG','LEV','SC'];
+const COMPLETE_FAMILIES=['ENT','DATA','Q1','Q2','STR','Q3','Q4','Q8','KMP','Q5','Q6','Q7','Q9','ORG','LEV','SC','TIER'];
 const EXPECTED_EXTRA=['ADP-03'];
 const SEV_MAP={Error:'error',Warning:'warn',Note:'info'};
 function parseRulesMd(){
@@ -479,7 +479,7 @@ const R=(...k)=>Object.fromEntries(k.map(x=>[x,true]));    // R('director') -> {
 const FR='Ruritania';
 /* Cases that cannot run in this build because the context they need arrives in a later slice. The coverage check
    below accepts them and fails if an ID listed here is not a real rule, has no slice, or has both cases after all. */
-const DEFERRED_COVERAGE={'Q4-02':'S6 (needs a scenario in the validate context; fires on a scenario op that sets waived)','KMP-04':'S8 (needs ctx.tier, the instrument tier indication)'};
+const DEFERRED_COVERAGE={'Q4-02':'S6 (needs a scenario in the validate context; fires on a scenario op that sets waived)'};
 
 /* Q3-D1 */
 [['director','a director'],['committee','a committee member'],['officer','an officer'],['manager','a manager'],['smo','an SMO'],['fso','an FSO'],['itpso','an ITPSO'],['otherKmp','other key management personnel']].forEach(([k,lab])=>{
@@ -933,6 +933,89 @@ t('SC rule messages state facts and do not tell the user what to change',()=>{
   const f=[].concat(scRun(NOMUT,{},{conf:false}),scRun(BARE(),Object.assign({},SC_NO,{'SC-1':'yes','SC-2':'yes','SC-3':'yes','SC-4':'yes','SC-5':'yes','SC-6':'yes','SC-7':'yes','SC-8':'unsure'})),scRun(NOMUT,scAns('SC-8')),scRun(NOMUT,SC_NO,{post:addOp('debts',{creditor:'X',country:'Freedonia'})}));
   const bad=f.filter(x=>/\b(you should|you must|please|change the|should be changed|reduce|increase|set it to|enter a|remove the|untick)\b/i.test(x.msg)); return (new Set(f.map(x=>x.rule)).size===10&&!bad.length)||{rules:[...new Set(f.map(x=>x.rule))],bad}; });
 
+/* ═══════════════ T3 (S8). TIER-01 to TIER-11 and KMP-04: rules that read the instrument tier indication ═══════════════ */
+H('T3. TIER rules and KMP-04');
+/* The TIER rules and KMP-04 read ctx.tier, which evaluate() supplies only for a scenario (the baseline page shows a tier but runs no TIER rule). Each case
+   builds a scenario on a bare baseline (BARE: no owners, parents, affiliates or rights), adds what it needs and reads the scenario's findings. */
+const tierFind=(mut,pre)=>scx(mut,(pre||'')+'return evaluateScenario(R,S).findings.map(function(f){return {rule:f.rule,sev:f.sev,msg:f.msg,key:f.key};});');
+const sevOf=id=>PR.J('RULES.find(function(r){return r.id==='+JSON.stringify(id)+'}).sev');
+function posT(id,label,mut,pre,pred){ POS.add(id); t(id+' fires: '+label,()=>{ const f=tierFind(mut,pre); const mine=f.filter(x=>x.rule===id);
+  if(!mine.length) return 'did not fire; fired: '+JSON.stringify([...new Set(f.map(x=>x.rule))]);
+  if(!mine.every(x=>x.sev===sevOf(id))) return 'finding severity differs from the rule';
+  return (!pred||pred(mine))||mine; }); }
+function negT(id,label,mut,pre){ NEG.add(id); t(id+' does not fire: '+label,()=>!tierFind(mut,pre).some(x=>x.rule===id)||'fired'); }
+/* tier building blocks, each on a bare baseline */
+const TB_T0=BARE();                                                                                                   // every item No: T0
+const TB_T1=BARE(c=>{ addD(c); });                                                                                    // foreign debt only: step 6, T1 to T1
+const TB_T1R=BARE(c=>{ addD(c,{controlCovenant:true}); });                                                            // a control covenant: step 5, T1 to T4
+const TB_T2=BARE(c=>{ addO(c,{pctEquity:'6',pctVoting:'6'}); });                                                      // a 5% owner: step 4, T2 to T2
+const TB_T3=BARE(c=>{ c.baseline.board={votingSeats:'7'}; addR(c,{kind:'Elect or appoint directors',seats:'2',basis:'Governance documents'}); });   // representation, no control: step 3, T3 to T3
+const TB_T4=BARE(c=>{ addO(c,{pctEquity:'51',pctVoting:'51'}); });                                                    // more than 50% of the vote: step 2, T4 to T4
+const withC=(b,m)=>c=>{ b(c); m(c); };
+const sawRule=(f,id)=>f.some(x=>x.rule===id);
+
+posT('TIER-01','every item No (T0)',TB_T0,'',m=>/Every SF 328 item is No/.test(m[0].msg));
+negT('TIER-01','a foreign debt makes an item Yes',TB_T1);
+negT('TIER-01','a 5% owner makes an item Yes',TB_T2);
+posT('TIER-02','the lowest tier is T1 (foreign debt)',TB_T1);
+posT('TIER-02','the lowest tier is T1 and the highest T4 (a control covenant)',TB_T1R);
+negT('TIER-02','the lowest tier is T0 (every item No)',TB_T0);
+negT('TIER-02','the lowest tier is T2 (a 5% owner)',TB_T2);
+posT('TIER-03','the lowest tier is T2 (a 5% owner, no representation)',TB_T2);
+negT('TIER-03','the lowest tier is T1 (foreign debt)',TB_T1);
+negT('TIER-03','the lowest tier is T3 (representation)',TB_T3);
+posT('TIER-04','the lowest tier is T3 (a right to elect directors, fewer than half the seats)',TB_T3);
+negT('TIER-04','the lowest tier is T2 (a 5% owner)',TB_T2);
+negT('TIER-04','the lowest tier is T4 (more than 50% of the vote)',TB_T4);
+posT('TIER-05','the lowest tier is T4 (more than 50% of the vote)',TB_T4);
+negT('TIER-05','the lowest tier is T3',TB_T3);
+negT('TIER-05','the tier is a range T2 to T4 whose lowest is T2 (a 5% owner with a veto right)',withC(TB_T2,c=>{ addR(c,{kind:'Veto or consent over decisions',basis:'Governance documents'}); }));
+posT('TIER-06','a control covenant gives a range, T1 to T4',TB_T1R,'',m=>/range/.test(m[0].msg)&&/up to T4/.test(m[0].msg));
+posT('TIER-06','a 5% owner with a veto right gives T2 to T4',withC(TB_T2,c=>{ addR(c,{kind:'Veto or consent over decisions',basis:'Governance documents'}); }));
+negT('TIER-06','foreign debt without control gives one tier',TB_T1);
+negT('TIER-06','more than 50% of the vote gives one tier',TB_T4);
+posT('TIER-07','the indication reaches T4 and the entity expects proscribed information',withC(TB_T4,c=>{ c.entity.proscribedAccess=true; }),'',m=>/National Interest Determination/.test(m[0].msg));
+negT('TIER-07','the indication reaches T4 and the entity does not expect proscribed information',TB_T4);
+negT('TIER-07','proscribed information is expected but the indication stops at T3',withC(TB_T3,c=>{ c.entity.proscribedAccess=true; }));
+negT('TIER-07','proscribed information is expected and the indication is T0',withC(TB_T0,c=>{ c.entity.proscribedAccess=true; }));
+posT('TIER-08','an owner recorded as a foreign government',BARE(c=>{ addO(c,{pctEquity:'6',pctVoting:'6',govt:true}); }));
+posT('TIER-08','a parent recorded as a foreign government',BARE(c=>{ addP(c,{pctOfEntity:'60',govt:true}); }));
+posT('TIER-08','a right holder recorded as a foreign government',BARE(c=>{ addR(c,{kind:'Information right',basis:'Governance documents',govt:true}); }));
+negT('TIER-08','owner, parent and right holder not recorded as a foreign government',BARE(c=>{ addO(c,{pctEquity:'6',pctVoting:'6',govt:false}); addP(c,{pctOfEntity:'60',govt:false}); addR(c,{kind:'Information right',basis:'Governance documents',govt:false}); }));
+t('TIER-08 is a warning; TIER-01 to TIER-07, TIER-09, TIER-10 and TIER-11 are notes',()=>{ const bad=['TIER-01','TIER-02','TIER-03','TIER-04','TIER-05','TIER-06','TIER-07','TIER-08','TIER-09','TIER-10','TIER-11'].filter(i=>sevOf(i)!==(i==='TIER-08'?'warn':'info')); return !bad.length||bad; });
+posT('TIER-09','the indication reaches T4',TB_T4);
+posT('TIER-09','the indication reaches T3 (and stops there)',TB_T3);
+posT('TIER-09','the range reaches T4 although its lowest tier is T1',TB_T1R);
+negT('TIER-09','the indication stops at T2',TB_T2);
+negT('TIER-09','the indication stops at T1',TB_T1);
+negT('TIER-09','no instrument is indicated',TB_T0);
+posT('TIER-10','the indication reaches T4 and a foreign veto right is recorded',withC(TB_T4,c=>{ addR(c,{kind:'Veto or consent over decisions',basis:'Governance documents'}); }),'',m=>/five matters/.test(m[0].msg));
+negT('TIER-10','the indication reaches T4 and no veto or consent right is recorded',TB_T4);
+negT('TIER-10','the indication reaches T4 and the only right is an observer right',withC(TB_T4,c=>{ addR(c,{kind:'Observer or attendance right',basis:'Governance documents'}); }));
+posT('TIER-11','a scenario result carries the no-cost-figure note',TB_T0,'',m=>m[0].msg==='No cost figure is shown: no citable source was found.');
+NEG.add('TIER-11');
+t('TIER rules (TIER-11 included) are silent when the record is validated with no scenario context (the baseline shows a tier but runs no TIER rule)',()=>{ const f=fired(fx(BARE(c=>{ addO(c,{pctEquity:'51',pctVoting:'51',govt:true}); }))); const bad=f.filter(r=>/^TIER-/.test(r)); return !bad.length||bad; });
+await ta('TIER-11 does not fire once the cost slot holds an entry with a complete citation (a separate page, so the shipped slot stays empty)',async()=>{
+  NEG.add('TIER-11'); const S=await openPage(newIdb());
+  const f=S.J('(function(){COST_INDICATIONS.push({instrument:"T1",figure:"A fictional figure",source:{id:"S99",title:"A fictional source",date:"2026-01-01",pinpoint:"p. 1"}});var R=normalizeRecord(JSON.parse('+JSON.stringify(JSON.stringify(scRec(TB_T0)))+'));var s=createScenario(R,"x");return evaluateScenario(R,s).findings.map(function(x){return x.rule;});})()');
+  S.close(); return !f.includes('TIER-11')||f; });
+
+/* KMP-04: positions needing a PCL are held by eligible U.S. citizens residing in the U.S. once a tier of T1 or higher is indicated */
+const NONUS_SMO=c=>{ c.baseline.people[0].citizenship='Freedonia'; };
+const ADD_DEBT_OP=addOp('debts',{creditor:'Fictional Lender',country:'Freedonia'});
+const NONRES=c=>{ addPer(c,{name:'Rae Sample',citizenship:'US',residesUS:'No',requiresPCL:true,roles:{officer:true}}); };   // no Yes item of its own, so the tier stays T0 until the scenario adds something
+posT('KMP-04','a non-U.S. senior management official while the scenario indicates T1 (a debt is added)',BARE(NONUS_SMO),ADD_DEBT_OP,m=>/Pat Example/.test(m[0].msg)&&/Freedonia/.test(m[0].msg));
+posT('KMP-04','a person whose position requires a PCL and who does not reside in the U.S., at T1',BARE(c=>{ addPer(c,{name:'Rae Sample',citizenship:'US',residesUS:'No',requiresPCL:true,roles:{officer:true}}); }),ADD_DEBT_OP,m=>/Rae Sample/.test(m[0].msg)&&/does not reside in the U\.S\./.test(m[0].msg));
+posT('KMP-04','a non-U.S. FSO at T4 (more than 50% of the vote)',BARE(c=>{ addO(c,{pctEquity:'51',pctVoting:'51'}); c.baseline.people[1].citizenship='Ruritania'; }));
+negT('KMP-04','a U.S. citizen with a PCL position who does not reside in the U.S., while the scenario indicates T0 (no tier, so no action plan)',BARE(NONRES));
+negT('KMP-04','U.S. citizens residing in the U.S. in every PCL position, at T1',BARE(),ADD_DEBT_OP);
+negT('KMP-04','a non-U.S. person whose position needs no PCL (an officer with no PCL flag and no security role), at T1',BARE(c=>{ addPer(c,{name:'Sam Sample',citizenship:'Freedonia',roles:{officer:true}}); }),ADD_DEBT_OP);
+negT('KMP-04','a person who requires a PCL, is a U.S. citizen and resides in the U.S., at T1',BARE(c=>{ addPer(c,{name:'Tia Sample',citizenship:'US',residesUS:'Yes',requiresPCL:true,roles:{officer:true}}); }),ADD_DEBT_OP);
+t('KMP-04 is silent when a record is validated with no scenario context, even with a non-U.S. senior management official',()=>!fired(fx(BARE(NONUS_SMO))).includes('KMP-04')||'fired');
+t('a non-U.S. senior management official makes Q3 Yes, so the tier is already T1 and KMP-04 fires with no further change',()=>tierFind(BARE(NONUS_SMO),'').some(x=>x.rule==='KMP-04')||'did not fire');
+t('KMP-04 reads the tier of the scenario: it is silent at T0 and fires after a debt is added, for the same record',()=>{ const a=tierFind(BARE(NONRES),'').some(x=>x.rule==='KMP-04'), b=tierFind(BARE(NONRES),ADD_DEBT_OP).some(x=>x.rule==='KMP-04'); return (!a&&b)||{a,b}; });
+
+
 /* Deferred coverage (explicit, named, checked) */
 t('DEFERRED_COVERAGE lists only real rules, each with a slice, and none that already has both cases', ()=>{
   const ids=Object.keys(DEFERRED_COVERAGE); const unreal=ids.filter(i=>!RT.some(r=>r.id===i)); const noSlice=ids.filter(i=>!/^S\d+\b/.test(DEFERRED_COVERAGE[i]));
@@ -1355,7 +1438,7 @@ await ta('About card (settings view): the three statements and the disclaimer ap
   const got={}; P8.D.querySelectorAll('#aboutStatements [data-statement]').forEach(p=>{ got[p.dataset.statement]=p.textContent; });
   const want=Object.assign({},STATEMENT_TEXT,{disclaimer:DISCLAIMER_TEXT}); return JSON.stringify(got)===JSON.stringify(want)||got; });
 /* S3 done: the baseline evaluation view is checked below, in "Lever tables (L1, L5) and the evaluation view through the UI".
-   TODO(S8): every scenario result page, the comparison view and the print view must show it.
+   S8 done: the scenario result page, the comparison view and the print view are checked in "T8. Result page" and "Compare" below.
    TODO(S10): the adoption dialog, the export dialog and evaluation.statements in the exported JSON (DESIGN.md section 9, "Where"). */
 P8.close();
 
@@ -1485,7 +1568,10 @@ await ta('an Undetermined item reads "Undetermined", names the unconfirmed area,
   return (chip==='Undetermined'&&/L7 Foreign debt is not confirmed complete/.test(row.textContent)&&!/not yet evaluated/i.test(L1w.byId('evalView').textContent))||chip; });
 await ta('a Yes item shows the derivation rule IDs and their reasons in the page', async()=>{
   const r=L1w.D.querySelector('#evalTable tr[data-item="1"]').textContent; return (/Q1-D1/.test(r)&&/Birch Sample Fund/.test(r)&&/5% or more/.test(r))||r; });
-await ta('the evaluation page carries no outcome class or tier and says so', async()=>{ const t=L1w.byId('evalView').textContent; return (/no outcome class/i.test(t)&&!/\bT[0-4]\b/.test(t))||t.slice(0,300); });
+await ta('the evaluation page shows the tier indication and the 117.11(b) factors, no outcome class (DESIGN.md 12.3), and says so', async()=>{
+  const v=L1w.byId('evalView'); const t=v.textContent; const tier=L1w.byId('evalTierText').textContent; const live=L1w.J('(function(){var e=evaluateBaseline(CUR);return e.tier.text;})()');
+  const noClass=!L1w.D.querySelector('#evalView [data-class],#evalView #resClass,#evalView #evalClass')&&!/Cannot classify yet|Adds FOCI indicators|Not reduced by these changes/.test(t)&&!/(^|[^a-z])Negated([^a-z]|$)/.test(t.replace(/There is no outcome class[^.]*\./,''));
+  return (/no outcome class/i.test(t)&&tier.length>0&&tier===live&&L1w.byId('evalTierNotice').textContent===L1w.E('TIER_NOTICE')&&L1w.D.querySelectorAll('#evalFactors tbody tr').length===8&&noClass&&/No cost figure is shown/.test(L1w.byId('evalCost').textContent))||{tier,live,noClass,t:t.slice(0,300)}; });
 await ta('unconfirming L1 turns the answers that need no Yes into Undetermined on the page; a Yes stays Yes', async()=>{
   L1w.byId('step-L5').click(); setCheck(L1w,'complete-L5',false);
   L1w.byId('step-eval').click(); const g=k=>L1w.D.querySelector('#evalTable tr[data-item="'+k+'"] .ans').dataset.answer; const a=[g('1'),g('2')]; setCheck(L1w,'complete-L5',true);
@@ -2281,6 +2367,441 @@ t('T10 the phrase lint can fail: it flags each of the six phrases',()=>{ const s
 t('T10 static: the substance check\'s own strings in the source (heading, hints, banner, toasts) contain none of the suggestion phrases',()=>{
   const a=appJs.indexOf('function scSectionHtml'), b=appJs.indexOf('function scnEditorHtml'); const c=appJs.indexOf("if(act==='scconfirm')"); const src=appJs.slice(a,b)+appJs.slice(c,c+400);
   return (src.length>1000&&!lint(src).length)||lint(src); });
+
+/* ═══════════════ S8: outcome (T6), tier (T7), 117.11(b) factors and the cost slot ═══════════════ */
+H('T6. Outcome: every step of DESIGN.md section 5, in order');
+const NEG_LINE_DESIGN=(()=>{ const m=DESIGN_MD.match(/Negated always carries: "([^"]+)"/); return m&&m[1]; })();
+t('DESIGN.md section 5 holds the Negated definition sentence (parsed for the checks below)',()=>(typeof NEG_LINE_DESIGN==='string'&&/^Negated is this tool's term/.test(NEG_LINE_DESIGN)&&/\[S05 Glossary Part II\]\.$/.test(NEG_LINE_DESIGN))||NEG_LINE_DESIGN);
+t('NEGATED_LINE in the build equals the section 5 sentence verbatim',()=>PR.E('NEGATED_LINE')===NEG_LINE_DESIGN||PR.E('NEGATED_LINE'));
+const OWNA=BARE(c=>{ addO(c,{id:'oA',name:'Fictional Owner A',pctEquity:'6',pctVoting:'6'}); });          // Q1 Yes only: tier T2
+const RM_OWNA='AO({op:"remove",list:"owners",rowId:"oA"});';
+const o8=(mut,pre,answers,o)=>scx(mut,(pre||'')+'ANS('+JSON.stringify(answers||SC_NO)+','+(o&&o.conf===false?'false':'true')+','+JSON.stringify((o&&o.nn)||[])+');'+((o&&o.post)||'')
+  +'var res=scenarioResult(R,S);return {o:res.outcome,tier:{b:res.tier.baseline,s:res.tier.scenario,c:res.tier.change},factors:res.factors,cost:res.cost,statements:res.statements,disclaimer:res.disclaimer,edition:res.edition,chk:{complete:res.check.complete,blocks:res.check.blocksNegated}};');
+const OKCHK={complete:true,blocksNegated:false,causes:[]};
+/* classifyOutcome on hand-made evaluations: ties the steps to their order without the engine in the way */
+const CLSX=(be,se,chk)=>PR.J('(function(){var mk=function(sp){var it={};ITEM_KEYS.forEach(function(k){var a=(sp.und||[]).indexOf(k)>=0?"undetermined":((sp.yes||[]).indexOf(k)>=0?"yes":"no");it[k]={answer:a,causes:a==="undetermined"?[{msg:"a fictional cause"}]:[]};});'
+  +'var tr=sp.tier||[0,0];return {items:it,tier:{indicated:true,lowN:tr[0],highN:tr[1]},findings:(sp.errs||[]).map(function(){return {sev:"error"};})};};return classifyOutcome(mk('+JSON.stringify(be)+'),mk('+JSON.stringify(se)+'),'+JSON.stringify(chk)+');})()');
+
+/* step 1 */
+t('step 1 Incomplete: a baseline item Undetermined gives "Cannot classify yet" and a cause naming the baseline, with every other input clean',()=>{
+  const r=o8(BARE(c=>{ c.baseline.complete.L7=false; }),'',SC_NO);
+  return (r.o.cls==='incomplete'&&r.o.label==='Cannot classify yet'&&r.o.causes.length>=2&&r.o.causes.some(x=>x.code==='item'&&/^Baseline Q5 is undetermined/.test(x.msg))&&r.o.causes.some(x=>/^Scenario Q5 is undetermined/.test(x.msg))&&r.chk.complete===true)||r.o; });
+t('step 1 Incomplete: an item Undetermined only in the scenario (a new affiliate with no percentage) names the scenario, not the baseline',()=>{
+  const r=o8(BARE(),addOp('affiliates',{name:'Fictional Affiliate',country:'Freedonia'}),SC_NO);
+  return (r.o.cls==='incomplete'&&r.o.causes.length===1&&/^Scenario Q2 is undetermined/.test(r.o.causes[0].msg)&&!r.o.causes.some(x=>/^Baseline/.test(x.msg)))||r.o; });
+t('step 1 Incomplete: a substance check never answered or confirmed (every item determined) gives the cause "substance-check", no class',()=>{
+  const r=o8(BARE(),'',{},{conf:false}); return (r.o.cls==='incomplete'&&r.o.label==='Cannot classify yet'&&r.o.causes.length>=1&&r.o.causes.every(x=>x.code==='substance-check')&&r.chk.complete===false&&r.o.baselineYes.length===0)||r.o; });
+t('step 1 Incomplete: a stale check (changes after the confirmation) is Incomplete, even though the new change adds an item (it is not classified Adds)',()=>{
+  const r=o8(BARE(),'',SC_NO,{post:addOp('debts',{creditor:'Fictional Lender',country:'Freedonia'})}); return (r.o.cls==='incomplete'&&r.o.causes.some(x=>x.code==='substance-check'&&/earlier version|out of date|stale/i.test(x.msg)))||r.o; });
+t('step 1 comes before step 2: an otherwise Negated scenario with an unconfirmed check is Incomplete',()=>{
+  const r=o8(OWNA,RM_OWNA,SC_NO,{conf:false}); return (r.o.cls==='incomplete'&&r.o.scenarioYes.length===0)||r.o; });
+t('step 1 comes before step 3: an Undetermined item beats an added Yes item',()=>{
+  const r=o8(BARE(c=>{ c.baseline.complete.L7=false; }),addOp('debts',{creditor:'Fictional Lender',country:'Freedonia'}),SC_NO); return r.o.cls==='incomplete'||r.o.cls; });
+t('step 1 on hand-made evaluations: a baseline Undetermined, a scenario Undetermined, a missing check, and an incomplete check each give Incomplete and no class otherwise',()=>{
+  const a=CLSX({und:['3']},{},OKCHK), b=CLSX({},{und:['7a']},OKCHK), c=CLSX({},{},null), d=CLSX({},{},{complete:false,blocksNegated:true,causes:[{msg:'a fictional check cause'}]});
+  return (a.cls==='incomplete'&&b.cls==='incomplete'&&c.cls==='incomplete'&&d.cls==='incomplete'&&/^Baseline Q3 is undetermined: a fictional cause/.test(a.causes[0].msg)&&/^Scenario Q7a/.test(b.causes[0].msg)&&c.causes[0].msg==='The substance check is not complete and current.'&&d.causes[0].msg==='a fictional check cause'&&[a,b,c,d].every(x=>x.label==='Cannot classify yet'))||{a,b,c,d}; });
+/* step 2 */
+t('step 2 Negated: the scenario removes the only foreign owner and every substance-check answer is No (confirmed): Negated, with the section 5 sentence verbatim',()=>{
+  const r=o8(OWNA,RM_OWNA,SC_NO); return (r.o.cls==='negated'&&r.o.label==='Negated'&&r.o.negatedLine===NEG_LINE_DESIGN&&JSON.stringify(r.o.baselineYes)==='["1"]'&&r.o.scenarioYes.length===0&&JSON.stringify(r.o.cleared)==='["1"]'&&r.o.tierChange==='lower'&&r.o.provisional===false&&r.o.provisionalText==='')||r.o; });
+t('step 2 Negated: an empty scenario on a baseline whose items are all No, every answer No, is Negated (nothing to remove)',()=>{
+  const r=o8(BARE(),'',SC_NO); return (r.o.cls==='negated'&&r.o.tierChange==='same'&&r.o.negatedLine===NEG_LINE_DESIGN)||r.o; });
+t('step 2: every Negated result carries the section 5 sentence verbatim, in every Negated case above and below',()=>{
+  const rs=[o8(OWNA,RM_OWNA,SC_NO),o8(BARE(),'',SC_NO),o8(BARE(c=>{ addO(c,{id:'oA',pctEquity:'6',pctVoting:'6'}); addD(c,{id:'dA'}); }),RM_OWNA+'AO({op:"remove",list:"debts",rowId:"dA"});',SC_NO)];
+  return (rs.every(r=>r.o.cls==='negated'&&r.o.negatedLine===NEG_LINE_DESIGN))||rs.map(r=>r.o.cls); });
+SC_IDS_JS.forEach(q=>{
+  t('step 2: '+q+' answered Yes (noted, confirmed) blocks Negated when the scenario clears every item (the class is Reduced, not Negated)',()=>{
+    const r=o8(OWNA,RM_OWNA,scAns(q)); return (r.o.cls==='reduced'&&r.o.scenarioYes.length===0&&r.chk.blocks===true&&r.o.label==='Reduced')||r.o; });
+  t('step 2: '+q+' answered Unsure (noted, confirmed) blocks Negated when the scenario clears every item (Reduced, not Negated)',()=>{
+    const r=o8(OWNA,RM_OWNA,scAns(q,'unsure')); return (r.o.cls==='reduced'&&r.chk.blocks===true)||r.o; });
+  t('step 2: '+q+' answered Yes on a baseline whose items are all No and an empty scenario gives "Not reduced by these changes", not Negated',()=>{
+    const r=o8(BARE(),'',scAns(q)); return (r.o.cls==='notreduced'&&r.o.label==='Not reduced by these changes')||r.o; });
+  t('step 2: '+q+' answered Unsure on a baseline whose items are all No and an empty scenario gives "Not reduced by these changes", not Negated',()=>{
+    const r=o8(BARE(),'',scAns(q,'unsure')); return (r.o.cls==='notreduced')||r.o; }); });
+t('step 2 on hand-made evaluations: S empty and a complete check with blocksNegated true (a Yes or an Unsure) is not Negated; the same with blocksNegated false is',()=>{
+  const blocked=CLSX({yes:['1']},{},{complete:true,blocksNegated:true,yes:[],unsure:['SC-3'],causes:[]}), open=CLSX({yes:['1']},{},OKCHK); return (blocked.cls==='reduced'&&open.cls==='negated')||{blocked:blocked.cls,open:open.cls}; });
+t('step 2 comes before step 4: a scenario that clears every item is Negated, not Reduced; comes before step 3: no tier comparison can make an empty scenario Adds',()=>{
+  const a=CLSX({yes:['1']},{},OKCHK), b=CLSX({},{},OKCHK); return (a.cls==='negated'&&b.cls==='negated')||{a:a.cls,b:b.cls}; });
+/* step 3 */
+t('step 3 Adds: a scenario that adds a foreign debt to an all-No baseline: Adds FOCI indicators, the added items listed, tier higher',()=>{
+  const r=o8(BARE(),addOp('debts',{creditor:'Fictional Lender',country:'Freedonia'}),SC_NO); return (r.o.cls==='adds'&&r.o.label==='Adds FOCI indicators'&&r.o.added.includes('6')&&r.o.tierChange==='higher'&&r.o.baselineYes.length===0)||r.o; });
+t('step 3 Adds: an added item gives Adds even when the scenario also removes an item (both are listed)',()=>{
+  const r=o8(OWNA,RM_OWNA+addOp('debts',{creditor:'Fictional Lender',country:'Freedonia'}),SC_NO); return (r.o.cls==='adds'&&r.o.added.includes('6')&&JSON.stringify(r.o.cleared)==='["1"]'&&r.o.scenarioYes.includes('6')&&!r.o.scenarioYes.includes('1'))||r.o; });
+t('step 3 Adds: a tier-only rise (the same items Yes, a higher tier) gives Adds with nothing added',()=>{
+  const r=o8(BARE(c=>{ addO(c,{id:'oB',name:'Fictional Owner B',pctEquity:'6',pctVoting:'6'}); addR(c,{id:'rV',kind:'Veto or consent over decisions',basis:'Governance documents'}); }),'AO({op:"update",list:"owners",rowId:"oB",fields:{pctVoting:"51"}});',SC_NO);
+  return (r.o.cls==='adds'&&r.o.added.length===0&&r.o.cleared.length===0&&JSON.stringify(r.o.baselineYes)===JSON.stringify(r.o.scenarioYes)&&r.o.tierChange==='higher'&&r.tier.b.lowN===2&&r.tier.b.highN===4&&r.tier.s.lowN===4&&r.tier.s.highN===4)||r; });
+t('step 3 comes before step 4: a rise in tier with an item cleared is Adds; an item added with a lower tier is Adds',()=>{
+  const a=CLSX({yes:['1','4']},{yes:['1'],tier:[4,4]},OKCHK), b=CLSX({yes:['1'],tier:[2,4]},{yes:['1','5'],tier:[1,1]},OKCHK); return (a.cls==='adds'&&a.tierChange==='higher'&&JSON.stringify(a.cleared)==='["4"]'&&b.cls==='adds'&&b.tierChange==='lower')||{a,b}; });
+/* step 4 */
+t('step 4 Reduced: one of two baseline items is cleared (the owner is removed, the foreign debt stays): Reduced, the cleared item listed',()=>{
+  const r=o8(BARE(c=>{ addO(c,{id:'oA',pctEquity:'6',pctVoting:'6'}); addD(c); }),RM_OWNA,SC_NO); return (r.o.cls==='reduced'&&r.o.label==='Reduced'&&JSON.stringify(r.o.cleared)==='["1"]'&&r.o.added.length===0&&r.o.scenarioYes.length>0)||r.o; });
+t('step 4 Reduced: a tier-only drop (the same items Yes, a lower tier) gives Reduced with nothing cleared',()=>{
+  const r=o8(BARE(c=>{ addO(c,{id:'oB',name:'Fictional Owner B',pctEquity:'51',pctVoting:'51'}); addR(c,{id:'rV',kind:'Veto or consent over decisions',basis:'Governance documents'}); }),'AO({op:"update",list:"owners",rowId:"oB",fields:{pctVoting:"6"}});',SC_NO);
+  return (r.o.cls==='reduced'&&r.o.cleared.length===0&&r.o.added.length===0&&JSON.stringify(r.o.baselineYes)===JSON.stringify(r.o.scenarioYes)&&r.o.tierChange==='lower'&&r.tier.b.lowN===4&&r.tier.s.lowN===2&&r.tier.s.highN===4)||r; });
+t('step 4 on hand-made evaluations: the high tier decides first (T3 to T3 against T2 to T4 is lower), then the low tier',()=>{
+  const a=CLSX({yes:['1'],tier:[2,4]},{yes:['1'],tier:[3,3]},OKCHK), b=CLSX({yes:['1'],tier:[2,3]},{yes:['1'],tier:[3,3]},OKCHK), c=CLSX({yes:['1'],tier:[3,3]},{yes:['1'],tier:[2,3]},OKCHK); return (a.cls==='reduced'&&b.cls==='adds'&&c.cls==='reduced')||{a:a.cls,b:b.cls,c:c.cls}; });
+/* step 5 */
+t('step 5 "Not reduced by these changes" (OD-1 b): the same Yes items and the same tier: the display label is "Not reduced by these changes", not "Not reducible by restructuring"',()=>{
+  const r=o8(OWNA,'',SC_NO); return (r.o.cls==='notreduced'&&r.o.label==='Not reduced by these changes'&&r.o.label!=='Not reducible by restructuring'&&r.o.tierChange==='same'&&JSON.stringify(r.o.baselineYes)===JSON.stringify(r.o.scenarioYes)&&r.o.added.length===0&&r.o.cleared.length===0)||r.o; });
+t('step 5: a change that moves no item and no tier (a renamed owner) is also "Not reduced by these changes"',()=>{
+  const r=o8(OWNA,'AO({op:"update",list:"owners",rowId:"oA",fields:{name:"Renamed Fictional Owner"}});',SC_NO); return r.o.cls==='notreduced'||r.o; });
+t('step 5: the label "Not reducible by restructuring" appears nowhere in the build',()=>!/Not reducible by restructuring/i.test(appJs)||'present');
+t('the five classes have the section 5 / OD-1 (b) display labels and each a non-empty definition that does not claim a finding about the entity',()=>{
+  const c=PR.J('OUTCOME_CLASSES'); const want={incomplete:'Cannot classify yet',negated:'Negated',adds:'Adds FOCI indicators',reduced:'Reduced',notreduced:'Not reduced by these changes'};
+  return (JSON.stringify(Object.keys(c))===JSON.stringify(Object.keys(want))&&Object.keys(want).every(k=>c[k].label===want[k]&&c[k].definition.length>40&&!/free of FOCI|not under FOCI/i.test(c[k].definition)))||c; });
+t('every class a scenario can take carries its own definition in the outcome (the line that follows the class line)',()=>{
+  const outs=[o8(BARE(c=>{ c.baseline.complete.L7=false; }),'',SC_NO),o8(OWNA,RM_OWNA,SC_NO),o8(BARE(),addOp('debts',{creditor:'Fictional Lender',country:'Freedonia'}),SC_NO),o8(OWNA,RM_OWNA,scAns('SC-1')),o8(OWNA,'',SC_NO)].map(r=>r.o);
+  const defs=PR.J('OUTCOME_CLASSES'); return (JSON.stringify(outs.map(o=>o.cls))==='["incomplete","negated","adds","reduced","notreduced"]'&&outs.every(o=>o.definition===defs[o.cls].definition&&o.label===defs[o.cls].label))||outs.map(o=>o.cls); });
+/* provisional */
+t('provisional: an open Error finding (an unusable change in the scenario) shows "Provisional: 1 error open" and a second shows "Provisional: 2 errors open"; no error shows nothing',()=>{
+  const orphan=n=>Array.from({length:n},(_,i)=>'S.ops.push({id:"x'+i+'",op:"update",list:"owners",rowId:"nope'+i+'",fields:{name:"Z"}});').join('');
+  const none=o8(BARE(),'',SC_NO), one=o8(BARE(),orphan(1),SC_NO), two=o8(BARE(),orphan(2),SC_NO);
+  return (none.o.provisional===false&&none.o.provisionalText===''&&none.o.errorsOpen===0&&one.o.provisional===true&&one.o.errorsOpen===1&&one.o.provisionalText==='Provisional: 1 error open'&&two.o.errorsOpen===2&&two.o.provisionalText==='Provisional: 2 errors open'&&one.o.cls==='negated')||{none:none.o,one:one.o,two:two.o}; });
+t('provisional: an Unsure answer raises SC-09 (an Error), so the class is provisional; a Yes the structure does not reflect does too',()=>{
+  const a=o8(BARE(),'',scAns('SC-4','unsure')), b=o8(BARE(),'',scAns('SC-2')); return (a.o.provisional&&/^Provisional: \d+ errors? open$/.test(a.o.provisionalText)&&b.o.provisional&&b.o.errorsOpen>=1)||{a:a.o.provisionalText,b:b.o.provisionalText}; });
+t('provisional on hand-made evaluations: errors are counted from the scenario findings only',()=>{ const a=CLSX({},{errs:[1,2,3]},OKCHK), b=CLSX({errs:[1]},{},OKCHK); return (a.errorsOpen===3&&a.provisionalText==='Provisional: 3 errors open'&&b.errorsOpen===0&&b.provisional===false)||{a,b}; });
+t('the outcome carries the designed members',()=>{ const r=o8(OWNA,'',SC_NO).o; const miss=['cls','label','definition','negatedLine','causes','baselineYes','scenarioYes','added','cleared','tierChange','errorsOpen','provisional','provisionalText'].filter(k=>!(k in r)); return !miss.length||miss; });
+
+H('T7. Instrument tier indication: DESIGN.md 7.3 row by row');
+const DESIGN_TIER=(()=>{ const sec=DESIGN_MD.split(/^### 7\.3 /m)[1].split(/^### 7\.4 /m)[0]; const rows={};
+  sec.split(/\r?\n/).forEach(l=>{ const m=l.match(/^\|\s*([1-6])\s*\|/); if(m){ const c=l.split('|').map(x=>x.trim()); c.shift(); c.pop(); rows[m[1]]={cond:c[1],low:c[2],high:c[3],basis:c[4]}; } });
+  const lab={}; for(const m of sec.matchAll(/T(\d) "([^"]+)"/g)) lab[m[1]]=m[2];
+  const sec1=DESIGN_MD.split(/^### 7\.1 /m)[1].split(/^### 7\.2 /m)[0];
+  return {rows,lab,notice:(sec.match(/Every tier display carries: "([^"]+)"/)||[])[1],vote:(sec1.match(/the result says: "([^"]+)"/)||[])[1],suffix:(sec.match(/; or up to \[high\]( if DCSA finds[^"]*)"/)||[])[1]}; })();
+t('DESIGN.md 7.3 was parsed: six rows, five labels, the notice, the vote sentence and the range suffix',()=>(Object.keys(DESIGN_TIER.rows).length===6&&Object.keys(DESIGN_TIER.lab).length===5&&/^Indication only\./.test(DESIGN_TIER.notice||'')&&/^The tool reads more than 50%/.test(DESIGN_TIER.vote||'')&&/^ if DCSA finds that the foreign interest effectively owns or controls the entity$/.test(DESIGN_TIER.suffix||''))||DESIGN_TIER);
+t('the build\'s tier labels, notice and vote sentence equal DESIGN.md section 7 verbatim',()=>{ const L=PR.J('TIER_LABELS'); return (JSON.stringify(L)===JSON.stringify([0,1,2,3,4].map(n=>DESIGN_TIER.lab[n]))&&PR.E('TIER_NOTICE')===DESIGN_TIER.notice&&PR.E('TIER_VOTE_NOTE')===DESIGN_TIER.vote)||{L}; });
+const tv=(mut,cmp)=>PR.J('(function(){var r=normalizeRecord('+JSON.stringify(fx(bm(b5(mut))))+');var e=evaluate(baselineState(r),'+JSON.stringify(cmp||ALL_CONF)+');var a={};ITEM_KEYS.forEach(function(k){a[k]=e.items[k].answer;});return {tier:e.tier,facts:e.facts,a:a,factors:e.factors,keys:Object.keys(e).sort()};})()');
+const RGT=(kind,o)=>c=>{ addR(c,Object.assign({kind:kind,basis:'Governance documents'},o)); };
+const ELECT=(seats,vs)=>c=>{ if(vs!==undefined) c.baseline.board={votingSeats:vs}; addR(c,{kind:'Elect or appoint directors',seats:seats,basis:'Governance documents'}); };
+const GRP=c=>{ addO(c,{pctEquity:'30',pctVoting:'30',affiliateGroup:'Grp A'}); addO(c,{pctEquity:'25',pctVoting:'25',affiliateGroup:'grp a',country:'Freedonia'}); };
+const AGG=c=>{ addO(c,{pctEquity:'30',pctVoting:'30',country:'Ruritania'}); addO(c,{pctEquity:'30',pctVoting:'30',country:'Freedonia'}); };
+const NOL1=Object.assign({},ALL_CONF,{L1:false});   // L1 not confirmed: Q1 and Q4 cannot be No
+const TIER_CASES=[
+  // [label, mut, step, low, high, usesVote]
+  ['row 1: no item Yes',TB_T0,1,0,0,false],
+  ['row 6: foreign debt only (no control, no owner, no representation)',TB_T1,6,1,1,false],
+  ['row 6: an information right on a contract (Q5 Yes) is not control',BARE(RGT('Information right',{basis:'Contract, side letter or investor rights'})),6,1,1,false],
+  ['row 6: an observer right on a contract (Q5 Yes) is not control',BARE(RGT('Observer or attendance right',{basis:'Contract, side letter or investor rights'})),6,1,1,false],
+  ['row 5: a debt with a control covenant',TB_T1R,5,1,4,false],
+  ['row 5: a veto or consent right',BARE(RGT('Veto or consent over decisions')),5,1,4,false],
+  ['row 5: a binding-authority right',BARE(RGT('Binding authority to act for the entity')),5,1,4,false],
+  ['row 5: a right to appoint or remove officers or managers',BARE(RGT('Appoint or remove officers or managers')),5,1,4,false],
+  ['row 5: a right to remove directors',BARE(RGT('Remove directors')),5,1,4,false],
+  ['row 5: another power over decisions',BARE(RGT('Other power over decisions or activities')),5,1,4,false],
+  ['row 5: a person who takes direction from a foreign person',BARE(c=>{ c.baseline.people[0].reportsToForeign=true; }),5,1,4,false],
+  ['row 4: a 5% owner, no control (T2 to T2)',TB_T2,4,2,2,false],
+  ['row 4: a 5% owner with a veto right (T2 to T4)',withC(TB_T2,RGT('Veto or consent over decisions')),4,2,4,false],
+  ['row 4: a 5% owner with a control covenant on debt (T2 to T4)',withC(TB_T2,c=>{ addD(c,{controlCovenant:true}); }),4,2,4,false],
+  ['row 4: foreign voting that together exceeds 50% without one holder doing so (T2 to T4, uses the vote)',BARE(AGG),4,2,4,true],
+  ['row 4: one holder at exactly 50% and another at 5% (55% together): aggregate, not a majority holder',BARE(c=>{ addO(c,{pctEquity:'50',pctVoting:'50',country:'Ruritania'}); addO(c,{pctEquity:'5',pctVoting:'5',country:'Freedonia'}); }),4,2,4,true],
+  ['row 3: a right to elect directors, fewer than half of the seats (T3 to T3)',BARE(ELECT('2','7')),3,3,3,false],
+  ['row 3: a right to elect directors covering exactly half the seats (not more than half)',BARE(ELECT('3','6')),3,3,3,false],
+  ['row 3: a director appointed by a foreign person (some item Yes through a debt), seats known',BARE(c=>{ c.baseline.board={votingSeats:'7'}; addPer(c,{name:'Dee Director',citizenship:'US',residesUS:'Yes',roles:{director:true},appointedByForeign:true,appointedBy:'Fictional Foreign Holder'}); addD(c); }),3,3,3,false],
+  ['row 3: representation with the number of voting seats blank (T3 to T4)',BARE(ELECT('2')),3,3,4,false],
+  ['row 3: representation with a veto right (T3 to T4)',BARE(c=>{ c.baseline.board={votingSeats:'7'}; ELECT('2')(c); RGT('Veto or consent over decisions')(c); }),3,3,4,false],
+  ['row 3: representation with a control covenant on debt (T3 to T4)',BARE(c=>{ c.baseline.board={votingSeats:'7'}; ELECT('2')(c); addD(c,{controlCovenant:true}); }),3,3,4,false],
+  ['row 3: representation with foreign voting above 50% in total (T3 to T4, uses the vote)',BARE(c=>{ c.baseline.board={votingSeats:'7'}; ELECT('2')(c); AGG(c); }),3,3,4,true],
+  ['row 2: one holder above 50% of the vote (uses the vote)',TB_T4,2,4,4,true],
+  ['row 2: one holder at 50.01% of the vote',BARE(c=>{ addO(c,{pctEquity:'6',pctVoting:'50.01'}); }),2,4,4,true],
+  ['row 2: an affiliated group above 50% of the vote though no member is (uses the vote)',BARE(GRP),2,4,4,true],
+  ['row 2: a foreign parent (any share; no vote figure is used)',BARE(c=>{ addP(c,{pctOfEntity:'30'}); }),2,4,4,false],
+  ['row 2: a foreign-controlled U.S. parent',BARE(c=>{ addP(c,Object.assign({pctOfEntity:'60'},US_FC)); }),2,4,4,false],
+  ['row 2: foreign rights to elect directors covering more than half of the seats (no vote figure is used)',BARE(ELECT('4','7')),2,4,4,false]];
+TIER_CASES.forEach(([label,mut,step,low,high,vote])=>{
+  t('T7 '+label+': step '+step+', T'+low+(high>low?' to T'+high:'')+(vote?', the vote note':', no vote note'),()=>{
+    const r=tv(mut), x=r.tier; const labelOf=n=>'T'+n+' '+DESIGN_TIER.lab[n];
+    const text=high>low?labelOf(low)+'; or up to '+labelOf(high)+DESIGN_TIER.suffix:labelOf(low);
+    const ok=x.indicated===true&&x.step===step&&x.lowN===low&&x.highN===high&&x.low==='T'+low&&x.high==='T'+high&&x.range===(high>low)&&x.usesVote===vote&&x.text===text&&x.basis===DESIGN_TIER.rows[step].basis&&x.notice===DESIGN_TIER.notice&&(vote?x.voteNote===DESIGN_TIER.vote:!x.voteNote)&&x.partial===false&&x.undetermined===0;
+    return ok||{x,text,basis:DESIGN_TIER.rows[step].basis,a:r.a}; }); });
+t('T7 the section 7.3 table rows agree with the cases: step bases and the low and high of each row',()=>{
+  const R=DESIGN_TIER.rows; return (R[1].basis==='TIER-01'&&R[2].basis==='117.11(d)(2)(iii)-(iv)'&&R[3].basis==='117.11(d)(2)(ii)'&&R[4].basis==='117.11(d)(2)(i)'&&R[5].basis==='117.11(d)(1), (a)(7)'&&R[6].basis==='117.11(d)(1)'&&/^T0/.test(R[1].low)&&R[2].low==='T4'&&R[2].high==='T4'&&R[3].low==='T3'&&R[4].low==='T2'&&R[5].low==='T1'&&R[5].high==='T4'&&R[6].high==='T1')||R; });
+t('T7 every step 1 to 6 of the table is exercised by a case above',()=>{ const steps=[...new Set(TIER_CASES.map(c=>c[2]))].sort(); return JSON.stringify(steps)==='[1,2,3,4,5,6]'||steps; });
+t('T7 row 1 comes first: a director appointed by a foreign person with no item Yes is T0 (REP needs some item Yes before it is read; Q4-01 warns instead)',()=>{ const x=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addPer(c,{name:'Dee Director',citizenship:'US',residesUS:'Yes',roles:{director:true},appointedByForeign:true}); })); return (x.tier.step===1&&x.facts.rep===true&&x.a['4']==='no')||x; });
+t('T7 row order: the first match decides (a 5% owner, a veto right and representation together are row 3, not row 4 or 5; a majority holder with everything else is row 2)',()=>{
+  const a=tv(BARE(c=>{ c.baseline.board={votingSeats:'7'}; addO(c,{pctEquity:'6',pctVoting:'6'}); ELECT('2')(c); RGT('Veto or consent over decisions')(c); })).tier, b=tv(BARE(c=>{ addO(c,{pctEquity:'51',pctVoting:'51'}); ELECT('2','7')(c); RGT('Veto or consent over decisions')(c); })).tier;
+  return (a.step===3&&a.lowN===3&&a.highN===4&&b.step===2&&b.lowN===4)||{a,b}; });
+t('T7 the vote percentage moves no tier except at more than 50%: an owner at 5, 10, 25, 49 and 50 of the vote is T2 to T2 every time; 50.01 is T4 (OD-3: no other numeric heuristic)',()=>{
+  const r=['5','10','25','49','50'].map(v=>tv(BARE(c=>{ addO(c,{pctEquity:'6',pctVoting:v}); })).tier); const z=tv(BARE(c=>{ addO(c,{pctEquity:'6',pctVoting:'50.01'}); })).tier;
+  return (r.every(x=>x.step===4&&x.lowN===2&&x.highN===2&&x.usesVote===false)&&z.step===2&&z.lowN===4)||{r,z}; });
+t('T7 the equity percentage moves no tier: an owner at 6, 20, 49 and 90 of the equity with 6 of the vote is T2 to T2',()=>{
+  const r=['6','20','49','90'].map(v=>tv(BARE(c=>{ addO(c,{pctEquity:v,pctVoting:'6'}); })).tier); return r.every(x=>x.step===4&&x.lowN===2&&x.highN===2)||r; });
+t('T7 usesVote comes only from the more-than-50% reading: true in exactly the vote cases of the table and false in all others, and the vote sentence is shown only then',()=>{
+  const bad=TIER_CASES.filter(c=>{ const x=tv(c[1]).tier; return x.usesVote!==c[5]||(x.voteNote==='')===x.usesVote; }).map(c=>c[0]); return !bad.length||bad; });
+t('T7 static: the tier derivation compares against no number but 50 (the vote) and 0 (seat and percentage presence); half the seats is the only division',()=>{
+  const a=appJs.indexOf('function tierFacts'), b=appJs.indexOf('function compareTiers'); const src=appJs.slice(a,b).replace(/\/\*[\s\S]*?\*\//g,'');
+  const cmps=[...new Set([...src.matchAll(/(>=|<=|>|<)\s*(\d+(?:\.\d+)?)/g)].map(m=>m[1]+m[2]))].sort(); const divs=[...src.matchAll(/\/\s*(\d+)/g)].map(m=>m[1]);
+  return (src.length>500&&JSON.stringify(cmps)==='[">0",">50"]'&&JSON.stringify(divs)==='["2"]')||{cmps,divs}; });
+t('T7 not indicated yet: with no Yes item and one Undetermined, the tier is "not indicated yet", never T0 (partial, undetermined count, no low or high, no instrument named)',()=>{
+  const x=tv(TB_T0,NOL1).tier; return (x.indicated===false&&x.step===0&&x.low===null&&x.high===null&&x.range===false&&x.usesVote===false&&x.partial===true&&x.undetermined>0&&/Not indicated yet/.test(x.text)&&!/\bT[0-4]\b/.test(x.text)&&x.notice===DESIGN_TIER.notice)||x; });
+t('T7 a Yes item with another Undetermined still indicates a tier from the Yes items, flagged partial',()=>{ const x=tv(TB_T1,NOL1).tier; return (x.indicated===true&&x.partial===true&&x.undetermined>0&&x.lowN===1)||x; });
+t('T7 evaluate() returns items, facts, tier, factors and findings, and facts carry the section 7.2 members',()=>{ const r=tv(TB_T4); const f=r.facts; const miss=['maj','rep','ctrl','agg','own'].filter(k=>typeof f[k]!=='boolean'); return (['items','facts','tier','factors','findings'].every(k=>PR.J('Object.keys(evaluate(baselineState(normalizeRecord('+JSON.stringify(fx(bm(b5(TB_T4))))+')),'+JSON.stringify(ALL_CONF)+'))').includes(k))&&!miss.length&&f.maj===true&&f.own===true&&Array.isArray(r.factors)&&r.factors.length===8)||{keys:r.keys,miss}; });
+t('T7 facts of section 7.2: MAJ, REP, CTRL, AGG and OWN each true only on their own conditions',()=>{
+  const F=m=>tv(m).facts; const a=F(TB_T4), b=F(BARE(ELECT('2','7'))), c=F(BARE(RGT('Veto or consent over decisions'))), d=F(BARE(AGG)), e=F(TB_T2), z=F(TB_T0);
+  return (a.maj&&a.own&&!a.rep&&!a.ctrl&&!a.agg&&b.rep&&!b.maj&&!b.ctrl&&c.ctrl&&c.veto&&!c.rep&&!c.maj&&d.agg&&!d.maj&&e.own&&!e.maj&&!e.rep&&!e.ctrl&&!e.agg&&!z.maj&&!z.rep&&!z.ctrl&&!z.agg&&!z.own)||{a,b,c,d,e,z}; });
+t('T7 deriveTier on hand-made items and facts: each row, and the not-indicated case, without the engine',()=>{
+  const dt=(yes,und,f)=>PR.J('(function(){var it={};ITEM_KEYS.forEach(function(k){it[k]={answer:'+JSON.stringify(yes)+'.indexOf(k)>=0?"yes":('+JSON.stringify(und)+'.indexOf(k)>=0?"undetermined":"no")};});return deriveTier(it,Object.assign({maj:false,majVote:false,rep:false,ctrl:false,agg:false,own:false,seatsBlank:false},'+JSON.stringify(f||{})+'));})()');
+  const r=[dt([],[],{}),dt(['6'],[],{}),dt(['4'],[],{ctrl:true}),dt(['1'],[],{own:true}),dt(['1'],[],{own:true,agg:true}),dt(['4'],[],{rep:true}),dt(['4'],[],{rep:true,seatsBlank:true}),dt(['4'],[],{maj:true,majVote:true}),dt(['4'],[],{maj:true,majVote:false}),dt([],['1'],{})].map(x=>[x.step,x.low,x.high,x.usesVote]);
+  return JSON.stringify(r)==='[[1,"T0","T0",false],[6,"T1","T1",false],[5,"T1","T4",false],[4,"T2","T2",false],[4,"T2","T4",true],[3,"T3","T3",false],[3,"T3","T4",false],[2,"T4","T4",true],[2,"T4","T4",false],[0,null,null,false]]'||JSON.stringify(r); });
+t('T7 compareTiers: compared by rank on the high tier first, then the low; null when either is not indicated',()=>{
+  const ct=(a,b)=>PR.J('compareTiers('+JSON.stringify(a)+','+JSON.stringify(b)+')'); const T=(l,h)=>({indicated:true,lowN:l,highN:h}); const NI={indicated:false};
+  const r=[ct(T(2,4),T(4,4)),ct(T(3,3),T(2,4)),ct(T(2,3),T(3,3)),ct(T(3,3),T(3,3)),ct(T(4,4),T(2,4)),ct(NI,T(1,1)),ct(T(1,1),NI),ct(null,T(1,1))];
+  return JSON.stringify(r)==='[-1,-1,-1,0,1,null,null,null]'||JSON.stringify(r); });
+t('T7 tier text is built from the labels and the section 7.3 range wording only: no figure, percentage or day count appears in any tier text, and only the vote sentence names "50%"',()=>{
+  const all=TIER_CASES.map(c=>tv(c[1]).tier); const texts=all.map(x=>x.text+' '+x.notice+' '+x.basis); const bad=texts.filter(s=>/%|\bdays?\b|\$/.test(s));
+  const vote=all.filter(x=>x.voteNote); return (!bad.length&&vote.length>=6&&vote.every(x=>x.voteNote===DESIGN_TIER.vote&&(x.voteNote.match(/\d+%/g)||[]).join()==='50%'))||{bad:bad.slice(0,2),n:vote.length}; });
+
+H('T7. Cost slot (DESIGN.md 7.4) and TIER-11');
+const CE=(o,s)=>Object.assign({instrument:'T1',figure:'A fictional figure',source:Object.assign({id:'S99',title:'A fictional source',date:'2026-01-01',pinpoint:'p. 1'},s||{})},o||{});
+const cs=list=>PR.J('costSlot('+JSON.stringify(list)+')');
+t('DESIGN.md 7.4 holds the no-cost sentence; the empty slot (and costSlot with an empty list) shows it verbatim',()=>{ const m=DESIGN_MD.match(/shows TIER-11: "([^"]+)"/); const s=cs([]); return (m&&m[1]==='No cost figure is shown: no citable source was found.'&&s.message===m[1]&&s.entries.length===0&&s.ok===true&&s.dropped.length===0&&PR.E('COST_NO_FIGURE')===m[1])||{m:m&&m[1],s}; });
+t('the shipped cost slot is consistent: every entry in COST_INDICATIONS has instrument, figure and a source with id, title, date and pinpoint (none is dropped), and an empty slot shows TIER-11',()=>{
+  const s=PR.J('costSlot()'); const n=PR.J('COST_INDICATIONS.length'); return (s.ok===true&&s.dropped.length===0&&s.entries.length===n&&(n>0||s.message==='No cost figure is shown: no citable source was found.'))||s; });
+t('a complete cited entry is kept, shown without the no-figure message, and nothing is dropped',()=>{ const s=cs([CE()]); return (s.entries.length===1&&s.ok===true&&s.dropped.length===0&&s.message===''&&s.entries[0].source.id==='S99'&&s.entries[0].figure==='A fictional figure')||s; });
+[['instrument',{instrument:''}],['figure',{figure:'   '}],['source id',null,{id:''}],['source title',null,{title:''}],['source date',null,{date:''}],['source pinpoint',null,{pinpoint:' '}]].forEach(([n,o,s])=>{
+  t('an uncited cost entry (blank '+n+') is dropped, not shown, and the slot reports ok false with a note (the check that must fail a release)',()=>{ const r=cs([CE(o,s)]); return (r.entries.length===0&&r.dropped.length===1&&r.ok===false&&/dropped/.test(r.note)&&r.message==='No cost figure is shown: no citable source was found.')||r; }); });
+t('an entry with no source object, a non-object entry and a figure-only entry are dropped; a good entry beside a bad one is kept and the slot still reports ok false',()=>{
+  const r=cs([{instrument:'T1',figure:'x'},null,'text',CE(),{instrument:'T2',figure:'y',source:{id:'S1'}}]); return (r.entries.length===1&&JSON.stringify(r.dropped)==='[0,1,2,4]'&&r.ok===false&&/^4 cost entr\w+ dropped/.test(r.note))||r; });   // the note reads "4 cost entrys dropped": plural() has no rule for "y" (reported as a product defect; the count and the drop are what is asserted here)
+t('cost entries are plain text in the result page (an uncited entry never reaches the page; a cited one carries its citation)',()=>{
+  const h=PR.E('(function(){var r={cost:costSlot('+JSON.stringify([CE(),CE({instrument:'T2'},{id:''})])+')};return costHtml(r,"res");})()'); return (/data-cost="1"/.test(h)&&/S99/.test(h)&&/A fictional source/.test(h)&&/2026-01-01/.test(h)&&/p\. 1/.test(h)&&!/data-rule="TIER-11"/.test(h)&&/1 cost entry dropped/.test(h)&&(h.match(/data-cost="1"/g)||[]).length===1)||h; });
+
+H('3.4 Remaining 117.11(b) factors');
+t('the eight factors are listed in order with their citations; (b)(1), (b)(2), (b)(3), (b)(4) and (b)(6) are "considered by DCSA" in every case and never marked absent',()=>{
+  const cases=[tv(TB_T0),tv(TB_T4),tv(TB_T1),tv(TB_T0,NOL1),tv(BARE(c=>{ addO(c,{pctEquity:'6',pctVoting:'6',govt:true}); }))]; const refs=['117.11(b)(1)','117.11(b)(2)','117.11(b)(3)','117.11(b)(4)','117.11(b)(5)','117.11(b)(6)','117.11(b)(7)','117.11(b)(8)'];
+  const bad=[]; cases.forEach((c,i)=>{ if(JSON.stringify(c.factors.map(f=>f.ref))!==JSON.stringify(refs)) bad.push(i+' refs'); [1,2,3,4,6].forEach(n=>{ const f=c.factors[n-1]; if(f.status!=='considered by DCSA'||f.detail!=='Considered by DCSA; this tool holds no information on it.') bad.push(i+' (b)('+n+') '+f.status); }); });
+  return !bad.length||bad; });
+t('(b)(5) is present when any of Q1 to Q4 is Yes (majority or minority position named, the parents recorded by level), not present when all four are No, undetermined when one is Undetermined and none Yes',()=>{
+  const f5=r=>r.factors[4]; const maj=tv(BARE(c=>{ addO(c,{pctEquity:'51',pctVoting:'51'}); addP(c,{level:'Immediate',name:'Fictional Immediate Parent',pctOfEntity:'60'}); })), min=tv(TB_T2), none=tv(TB_T0), und=tv(TB_T0,NOL1), q3=tv(BARE(c=>{ addPer(c,{name:'Fran Foreign',citizenship:'Freedonia',roles:{officer:true}}); }));
+  return (f5(maj).status==='present'&&/majority position/.test(f5(maj).detail)&&/Immediate: Fictional Immediate Parent/.test(f5(maj).detail)&&/Intermediate: none recorded/.test(f5(maj).detail)&&f5(min).status==='present'&&/minority position/.test(f5(min).detail)&&f5(none).status==='not present'&&f5(und).status==='undetermined'&&f5(q3).status==='present')||{maj:f5(maj),min:f5(min),none:f5(none),und:f5(und),q3:f5(q3)}; });
+t('(b)(7) is present when an owner, parent or right holder is recorded as a foreign government, and not present otherwise',()=>{
+  const g=[tv(BARE(c=>{ addO(c,{pctEquity:'6',pctVoting:'6',govt:true}); })),tv(BARE(c=>{ addP(c,{pctOfEntity:'30',govt:true}); })),tv(BARE(c=>{ addR(c,{kind:'Information right',basis:'Governance documents',govt:true}); }))], n=tv(TB_T4);
+  return (g.every(x=>x.factors[6].status==='present'&&x.facts.govt.length===1)&&n.factors[6].status==='not present'&&n.facts.govt.length===0)||{g:g.map(x=>x.factors[6]),n:n.factors[6]}; });
+t('(b)(8) is present when Q9 is Yes or a substance-check answer is Yes or Unsure, not present when Q9 is No and the check found nothing, undetermined while the check is not complete',()=>{
+  const a=o8(BARE(c=>{ addOf(c); }),'',SC_NO), b=o8(BARE(),'',scAns('SC-6')), c=o8(BARE(),'',scAns('SC-6','unsure')), d=o8(BARE(),'',SC_NO), e=o8(BARE(),'',{},{conf:false});
+  const s=r=>r.factors.scenario[7];
+  return (s(a).status==='present'&&/Q9 is Yes/.test(s(a).detail)&&s(b).status==='present'&&/SC-6/.test(s(b).detail)&&s(c).status==='present'&&/SC-6/.test(s(c).detail)&&s(d).status==='not present'&&/substance check found nothing/.test(s(d).detail)&&s(e).status==='undetermined'&&e.factors.baseline[7].status==='not present')||{a:s(a),b:s(b),c:s(c),d:s(d),e:s(e)}; });
+t('scenarioResult carries the designed members, the baseline and scenario factors side by side, the edition and the statements',()=>{ const r=o8(OWNA,'',SC_NO); const miss=['o','tier','factors','cost','statements','disclaimer','edition'].filter(k=>!(k in r)); return (!miss.length&&r.factors.baseline.length===8&&r.factors.scenario.length===8&&r.edition===PR.E('FORM_EDITION')&&r.disclaimer===DISCLAIMER_TEXT&&JSON.stringify(r.statements)===JSON.stringify(Object.values(STATEMENT_TEXT)))||miss; });
+
+
+/* ═══════════════ S8 through real events: result page, compare view, print view (T6 display, T7 display, T8, T13 for these views) ═══════════════ */
+H('T8. Result page: statements, class, tier, cost and factors through real events');
+const S8_REC=F5(BARE(c=>{ addO(c,{id:'oA',name:'Fictional Owner A',pctEquity:'6',pctVoting:'6'}); })); S8_REC.id='scn-s8-fixture';
+const WANT_STM=Object.entries(Object.assign({},STATEMENT_TEXT,{disclaimer:DISCLAIMER_TEXT}));
+const stmOf=(S,sel)=>[...S.D.querySelectorAll(sel+' [data-statement]')].map(p=>[p.dataset.statement,p.textContent]);
+const stmOk=(S,sel)=>JSON.stringify(stmOf(S,sel))===JSON.stringify(WANT_STM);
+const pickAll=(S,ans)=>{ SC_IDS_JS.forEach(q=>{ const v=(ans&&ans[q])||'no'; S.byId('sc-'+q+'-'+v).click(); if(v!=='no') S.typeIn('sc-note-'+q,'A fictional note'); }); };
+const confirmSc=async S=>{ S.byId('scConfirm').click(); await sleep(30); };
+const rowsOf=(S,id)=>S.D.querySelectorAll('#'+id+' tbody tr').length;
+const IDR=newIdb(); let RU; const S8_TEXT=[];   // every S8 page text seen below, for the T10 phrase lint
+const seeS8=(S,label)=>{ ['scnResult','compareView','printArea'].forEach(id=>{ const e=S.D.getElementById(id); if(e&&e.textContent.trim()) S8_TEXT.push([label+' '+id,e.textContent]); }); };
+await ta('the scenario page bar: hidden on the baseline and on the scenario list, shown inside a scenario; Changes and Result tabs switch the panes and mark the active tab',async()=>{
+  RU=await openScnPage(IDR,S8_REC); RU.w.print=function(){ RU.w.__PRINTS=(RU.w.__PRINTS||0)+1; };
+  const bar=()=>!RU.byId('scnPageBar').classList.contains('hidden'); const h0=!bar(); RU.byId('navScenarios').click(); const h1=!bar(); await newScn(RU,'Result One'); const v1=bar();
+  const edit=!RU.byId('scnEditPane').classList.contains('hidden')&&RU.byId('scnResult').classList.contains('hidden')&&RU.byId('scnTabEdit').classList.contains('on')&&!RU.byId('scnTabResult').classList.contains('on');
+  RU.byId('scnTabResult').click(); const res=RU.byId('scnEditPane').classList.contains('hidden')&&!RU.byId('scnResult').classList.contains('hidden')&&RU.byId('scnTabResult').classList.contains('on')&&RU.byId('scnTabResult').getAttribute('aria-selected')==='true'&&RU.byId('scnTabEdit').getAttribute('aria-selected')==='false';
+  RU.byId('scnTabEdit').click(); const back=!RU.byId('scnEditPane').classList.contains('hidden')&&RU.byId('scnResult').classList.contains('hidden');
+  RU.byId('navCompare').click(); const h2=!bar(); RU.byId('navScenarios').click(); const v2=bar(); RU.byId('scnBack').click(); const h3=!bar(); RU.byId('navBaseline').click(); const h4=!bar();
+  RU.byId('navScenarios').click(); RU.D.querySelector('#scnList [data-act="sopen"]').click(); await waitFor(()=>RU.D.getElementById('scnName'),'editor');
+  return (h0&&h1&&v1&&edit&&res&&back&&h2&&v2&&h3&&h4)||{h0,h1,v1,edit,res,back,h2,v2,h3,h4}; });
+await ta('result page of a new scenario (nothing answered): the form edition, the three statements and the disclaimer verbatim and in order, "Cannot classify yet" with its causes, no provisional chip, the ten-item table, eight factors, the tier and the cost line',async()=>{
+  RU.byId('scnTabResult').click(); const cls=RU.byId('resClass').textContent; const causes=[...RU.D.querySelectorAll('#resCauses li')].map(l=>l.textContent);
+  const ok=RU.byId('resEdition').textContent===RU.E('FORM_EDITION')&&stmOk(RU,'#resStatements')&&cls==='Cannot classify yet'&&causes.length>=1&&causes.every(x=>/substance check|answer/i.test(x))&&!RU.D.getElementById('resProv')&&rowsOf(RU,'resDiffTable')===10&&rowsOf(RU,'resFactors')===8
+    &&RU.byId('resClassDef').textContent===RU.E('OUTCOME_CLASSES.incomplete.definition')&&RU.byId('resTierNotice').textContent===DESIGN_TIER.notice&&RU.byId('resCost').textContent==='No cost figure is shown: no citable source was found.'&&!!RU.D.querySelector('#resCost [data-rule="TIER-11"]')
+    &&/^T2 Board resolution/.test(RU.byId('resTierBase').textContent)&&RU.byId('resTierScn').textContent===RU.byId('resTierBase').textContent&&!RU.D.getElementById('resLists');
+  seeS8(RU,'incomplete'); return ok||{cls,causes,ed:RU.byId('resEdition').textContent,tier:RU.byId('resTierBase').textContent}; });
+await ta('Negated through the page: remove the only foreign owner, answer all eight No and confirm: the class line, its definition, the section 5 sentence verbatim, no provisional chip, Q1 "Yes to No", tier T0 against baseline T2',async()=>{
+  RU.byId('scnTabEdit').click(); RU.byId('srow-oA').querySelector('[data-act="srem"]').click(); await waitFor(()=>RU.E('CUR.scenarios[0].ops.length')===1,'the remove op'); pickAll(RU); await confirmSc(RU); RU.byId('scnTabResult').click();
+  const q1=RU.D.querySelector('#resDiffTable tr[data-item="1"]'); const lists=[...RU.D.querySelectorAll('#resLists li')].map(l=>l.textContent);
+  const ok=RU.byId('resClass').textContent==='Negated'&&RU.byId('resClassDef').textContent===RU.E('OUTCOME_CLASSES.negated.definition')&&RU.byId('resNegatedDef').textContent===NEG_LINE_DESIGN&&!RU.D.getElementById('resProv')&&RU.byId('resOutcome').dataset.class==='negated'
+    &&q1.querySelector('[data-change]').dataset.change==='yes->no'&&q1.querySelector('[data-change]').textContent==='Yes to No'&&/^T0 No instrument indicated$/.test(RU.byId('resTierScn').textContent)&&/^T2 Board resolution/.test(RU.byId('resTierBase').textContent)
+    &&lists.length===5&&/Yes in the baseline: Q1\./.test(lists[0])&&/Yes in this scenario: none\./.test(lists[1])&&/lower\./.test(lists[4])&&stmOk(RU,'#resStatements')&&!RU.D.querySelector('#resTier [data-rule="TIER-09"]');
+  seeS8(RU,'negated'); return ok||{cls:RU.byId('resClass').textContent,lists}; });
+await ta('the Negated page repeats on a reload of the same page state: the statements, the edition and the sentence are constants, not stored text',async()=>{
+  const was=RU.byId('scnResult').innerHTML; RU.E('renderScenarios()'); RU.byId('scnTabResult').click(); return RU.byId('scnResult').innerHTML===was||'the result differs after a re-render'; });
+await ta('result print: Print report builds the printed report from this scenario, calls window.print once, creates no op; the report carries the edition, the statements and the sentence verbatim',async()=>{
+  const ops=RU.E('CUR.scenarios[0].ops.length'); RU.E('window.__CALLS=[];["scenarioAddOp","scenarioUpdateOp","scenarioRemoveOp"].forEach(function(n){var f=window[n];window[n]=function(){window.__CALLS.push(n);return f.apply(this,arguments);};});'); RU.byId('btnPrintResult').click();
+  const pa=RU.byId('printArea'); const ok=RU.E('window.__PRINTS')===1&&RU.E('CUR.scenarios[0].ops.length')===ops&&RU.E('window.__CALLS.length')===0&&pa.textContent.length>500&&RU.byId('printEdition').textContent===RU.E('FORM_EDITION')&&stmOk(RU,'#printStatements')
+    &&RU.byId('prtClass').textContent==='Negated'&&RU.byId('prtNegatedDef').textContent===NEG_LINE_DESIGN&&RU.byId('prtClassDef').textContent===RU.E('OUTCOME_CLASSES.negated.definition')&&rowsOf(RU,'prtDiffTable')===10&&rowsOf(RU,'prtFactors')===8
+    &&RU.byId('prtCost').textContent==='No cost figure is shown: no citable source was found.'&&RU.byId('prtTierNotice').textContent===DESIGN_TIER.notice&&/^T0 No instrument indicated$/.test(RU.byId('prtTierScn').textContent)&&/Changes in this scenario/.test(pa.textContent)&&/Remove/i.test(pa.textContent)&&pa.querySelectorAll('button,input,a').length===0;
+  seeS8(RU,'print negated'); return ok||{prints:RU.E('window.__PRINTS'),len:pa.textContent.length}; });
+await ta('Yes on one question blocks Negated live on the page: SC-3 Yes (noted, confirmed) turns the class to Reduced, with a "Provisional: n errors open" chip (the Yes is not reflected in the structure)',async()=>{
+  RU.byId('scnTabEdit').click(); RU.byId('sc-SC-3-yes').click(); RU.typeIn('sc-note-SC-3','A fictional note'); await confirmSc(RU); RU.byId('scnTabResult').click();
+  const prov=RU.D.getElementById('resProv'); const want=RU.J('scenarioResult(CUR,CUR.scenarios[0]).outcome.provisionalText');
+  const ok=RU.byId('resClass').textContent==='Reduced'&&!!prov&&prov.textContent===want&&/^Provisional: \d+ errors? open$/.test(want)&&RU.byId('resOutcome').dataset.class==='reduced'&&RU.byId('resNegatedDef').textContent===NEG_LINE_DESIGN;
+  seeS8(RU,'reduced provisional'); return ok||{cls:RU.byId('resClass').textContent,prov:prov&&prov.textContent,want}; });
+await ta('Unsure on one question blocks Negated on the page too (Reduced, provisional, SC-09)',async()=>{
+  RU.byId('scnTabEdit').click(); RU.byId('sc-SC-3-unsure').click(); await confirmSc(RU); RU.byId('scnTabResult').click(); const ok=RU.byId('resClass').textContent==='Reduced'&&!!RU.D.getElementById('resProv');
+  RU.byId('scnTabEdit').click(); RU.byId('sc-SC-3-no').click(); await confirmSc(RU); RU.byId('scnTabResult').click(); return (ok&&RU.byId('resClass').textContent==='Negated'&&!RU.D.getElementById('resProv'))||RU.byId('resClass').textContent; });
+await ta('Adds through the page: a debt added to the scenario (check stale until re-confirmed, shown as "Cannot classify yet"), then confirmed: "Adds FOCI indicators" with Q6 "No to Yes"',async()=>{
+  RU.byId('scnTabEdit').click(); RU.D.querySelector('#slist-debts [data-act="sadd"]').click(); await waitFor(()=>RU.E('CUR.scenarios[0].ops.length')===2,'the debt op'); const rid=RU.E('CUR.scenarios[0].ops[1].rowId'); RU.typeIn('s-'+rid+'-creditor','Fictional UI Lender'); RU.typeIn('s-'+rid+'-country','Freedonia');
+  RU.byId('scnTabResult').click(); const stale=RU.byId('resClass').textContent==='Cannot classify yet'&&RU.D.querySelectorAll('#resCauses li').length>=1;
+  RU.byId('scnTabEdit').click(); await confirmSc(RU); RU.byId('scnTabResult').click(); const q6=RU.D.querySelector('#resDiffTable tr[data-item="6"] [data-change]');
+  const ok=stale&&RU.byId('resClass').textContent==='Adds FOCI indicators'&&q6.dataset.change==='no->yes'&&RU.byId('resClassDef').textContent===RU.E('OUTCOME_CLASSES.adds.definition');
+  seeS8(RU,'adds'); return ok||{stale,cls:RU.byId('resClass').textContent}; });
+await ta('"Not reduced by these changes" through the page: a second scenario with no changes, all No, confirmed (Q1 stays Yes, the tier is unchanged)',async()=>{
+  RU.byId('scnBack').click(); await newScn(RU,'Result Two'); pickAll(RU); await confirmSc(RU); RU.byId('scnTabResult').click();
+  const ok=RU.byId('resClass').textContent==='Not reduced by these changes'&&RU.byId('resClassDef').textContent===RU.E('OUTCOME_CLASSES.notreduced.definition')&&RU.byId('resTierScn').textContent===RU.byId('resTierBase').textContent;
+  seeS8(RU,'notreduced'); return ok||RU.byId('resClass').textContent; });
+await ta('the tier overlays and the vote sentence reach the page: a scenario at T4 with a veto right, a foreign-government owner and proscribed access shows TIER-07, TIER-08, TIER-09, TIER-10 and the vote sentence under the tier, and none of them in the cross-checks list',async()=>{
+  const rec=F5(BARE(c=>{ c.entity.proscribedAccess=true; addO(c,{id:'oG',name:'Fictional Government Owner',pctEquity:'51',pctVoting:'51',govt:true}); addR(c,{id:'rV',kind:'Veto or consent over decisions',basis:'Governance documents'}); })); rec.id='scn-s8-overlay';
+  const S=await openScnPage(newIdb(),rec); S.byId('navScenarios').click(); await newScn(S,'Overlay'); S.byId('scnTabResult').click();
+  const inTier=[...S.D.querySelectorAll('#resTier [data-rule]')].map(e=>e.dataset.rule).filter(r=>/^TIER-/.test(r)); const inFind=[...S.D.querySelectorAll('#scnResult [data-rule]')].filter(e=>!S.byId('resTier').contains(e)).map(e=>e.dataset.rule).filter(r=>/^TIER-/.test(r));
+  const ok=['TIER-07','TIER-08','TIER-09','TIER-10'].every(r=>inTier.includes(r))&&!inFind.length&&S.byId('resVoteNote').textContent===DESIGN_TIER.vote&&/^T4 /.test(S.byId('resTierScn').textContent)&&!!S.D.querySelector('#resFactors tr[data-factor="7"] [data-status="present"]');
+  seeS8(S,'overlays'); S.close(); return ok||{inTier,inFind}; });
+await ta('a cited cost entry in the cost slot shows with its citation on the page, in place of the no-figure line (a separate page; the shipped slot is untouched)',async()=>{
+  const S=await openScnPage(newIdb(),S8_REC); S.E('COST_INDICATIONS.push({instrument:"T1",figure:"A fictional figure",source:{id:"S99",title:"A fictional source",date:"2026-01-01",pinpoint:"p. 1"}})'); S.byId('navScenarios').click(); await newScn(S,'Cost'); S.byId('scnTabResult').click();
+  const c=S.byId('resCost').textContent; const ok=/A fictional figure/.test(c)&&/S99/.test(c)&&/A fictional source/.test(c)&&/p\. 1/.test(c)&&!/No cost figure is shown/.test(c); S.close(); return ok||c; });
+
+H('Compare: creation-order columns, no sorting, no highlighting');
+const IDC=newIdb(); let RC;
+const cmpHeads=S=>[...S.D.querySelectorAll('#compareTable thead th[data-scn]')].map(h=>h.dataset.scn);
+const cmpClasses=S=>[...S.D.querySelectorAll('#compareTable tr[data-row="class"] td[data-class]')].map(c=>c.dataset.class);
+await ta('compare view: Baseline then each scenario in the order created (Zeta, Alpha, Mid), ten item rows, an Outcome row and a tier row; the statements, edition and tier notice verbatim; the baseline column names no class',async()=>{
+  RC=await openScnPage(IDC,S8_REC); RC.byId('navScenarios').click();
+  await newScn(RC,'Zeta first'); pickAll(RC); await confirmSc(RC); RC.byId('scnBack').click();
+  await newScn(RC,'Alpha second'); RC.D.querySelector('#slist-debts [data-act="sadd"]').click(); await waitFor(()=>RC.E('CUR.scenarios[1].ops.length')===1,'the debt op'); const rid=RC.E('CUR.scenarios[1].ops[0].rowId'); RC.typeIn('s-'+rid+'-creditor','Fictional Lender'); RC.typeIn('s-'+rid+'-country','Freedonia'); pickAll(RC); await confirmSc(RC); RC.byId('scnBack').click();
+  await newScn(RC,'Mid third'); RC.byId('srow-oA').querySelector('[data-act="srem"]').click(); await waitFor(()=>RC.E('CUR.scenarios[2].ops.length')===1,'the remove op'); pickAll(RC); await confirmSc(RC); RC.byId('scnBack').click();
+  RC.byId('navCompare').click(); const ids=RC.J('CUR.scenarios.map(function(s){return s.id;})'); const names=[...RC.D.querySelectorAll('#compareTable thead th[data-scn]')].map(h=>h.textContent);
+  const shown=!RC.byId('compareView').classList.contains('hidden')&&RC.byId('scenView').classList.contains('hidden')&&RC.byId('stepBar').classList.contains('hidden')&&RC.byId('navCompare').classList.contains('on');
+  const keys=[...RC.D.querySelectorAll('#compareTable tbody tr[data-item]')].map(r=>r.dataset.item); const base=RC.D.querySelector('#compareTable tr[data-row="class"] td:nth-child(2)').textContent;
+  const ok=shown&&JSON.stringify(cmpHeads(RC))===JSON.stringify(ids)&&/^Zeta first/.test(names[0])&&/^Alpha second/.test(names[1])&&/^Mid third/.test(names[2])&&JSON.stringify(keys)==='["1","2","3","4","5","6","7a","7b","8","9"]'&&JSON.stringify(cmpClasses(RC))==='["notreduced","adds","negated"]'&&/no outcome class/.test(base)
+    &&stmOk(RC,'#compareStatements')&&RC.byId('compareEdition').textContent===RC.E('FORM_EDITION')&&RC.byId('compareTierNotice').textContent===DESIGN_TIER.notice&&RC.D.querySelectorAll('#compareTable tr[data-row="tier"] td').length===5;
+  seeS8(RC,'compare'); return ok||{heads:cmpHeads(RC),ids,names,classes:cmpClasses(RC),shown,base}; });
+await ta('compare view: each scenario column shows that scenario\'s class label and tier text, equal to its result (not derived by the page)',async()=>{
+  const want=RC.J('CUR.scenarios.map(function(s){var r=scenarioResult(CUR,s);return {cls:r.outcome.cls,label:r.outcome.label,tier:r.tier.scenario.text,items:Object.keys(r.evaluation.evaluation.items).map(function(k){return r.evaluation.evaluation.items[k].answer;})};})');
+  const cells=[...RC.D.querySelectorAll('#compareTable tr[data-row="class"] td[data-class]')].map(c=>[c.dataset.class,c.textContent]); const tiers=[...RC.D.querySelectorAll('#compareTable tr[data-row="tier"] td[data-scn]')].map(c=>c.textContent);
+  const ans=[0,1,2].map(i=>[...RC.D.querySelectorAll('#compareTable tbody tr[data-item] td[data-scn]')].filter(c=>c.dataset.scn===RC.E('CUR.scenarios['+i+'].id')).map(c=>c.dataset.answer));
+  return (JSON.stringify(cells)===JSON.stringify(want.map(w=>[w.cls,w.label]))&&JSON.stringify(tiers)===JSON.stringify(want.map(w=>w.tier))&&JSON.stringify(ans)===JSON.stringify(want.map(w=>w.items)))||{cells,want}; });
+await ta('compare view: the order does not change when outcomes change (a debt added to the first scenario turns it to Adds; the third is set aside; a class or tier never reorders a column)',async()=>{
+  const ids=RC.J('CUR.scenarios.map(function(s){return s.id;})'); RC.byId('navScenarios').click(); RC.D.querySelector('#scnList [data-scn="'+ids[0]+'"] [data-act="sopen"]').click(); await waitFor(()=>RC.D.getElementById('scnName'),'editor');
+  RC.D.querySelector('#slist-debts [data-act="sadd"]').click(); await waitFor(()=>RC.E('CUR.scenarios[0].ops.length')===1,'the debt op'); const rid=RC.E('CUR.scenarios[0].ops[0].rowId'); RC.typeIn('s-'+rid+'-creditor','Another Fictional Lender'); RC.typeIn('s-'+rid+'-country','Freedonia'); await confirmSc(RC); RC.byId('scnBack').click();
+  RC.D.querySelector('#scnList [data-scn="'+ids[2]+'"] [data-act="saside"]').click(); RC.byId('navCompare').click(); const a=cmpHeads(RC), ca=cmpClasses(RC);
+  RC.byId('navScenarios').click(); RC.D.querySelector('#scnList [data-scn="'+ids[2]+'"] [data-act="saside"]').click(); RC.D.querySelector('#scnList [data-scn="'+ids[1]+'"] [data-act="sopen"]').click(); await waitFor(()=>RC.D.getElementById('scnName'),'editor'); RC.byId('srow-oA').querySelector('[data-act="srem"]').click(); await waitFor(()=>RC.E('CUR.scenarios[1].ops.length')===2,'the remove op'); await confirmSc(RC); RC.byId('scnBack').click();
+  RC.byId('navCompare').click(); const b=cmpHeads(RC), cb=cmpClasses(RC);
+  return (JSON.stringify(a)===JSON.stringify(ids)&&JSON.stringify(b)===JSON.stringify(ids)&&JSON.stringify(ca)==='["adds","adds","negated"]'&&JSON.stringify(cb)==='["adds","adds","negated"]')||{a,b,ca,cb,ids}; });
+await ta('compare view and scenario list: no highlighting or ordering by class or tier (every scenario header, class cell and tier cell has the same class attribute and no style; list cards share one class attribute; no sort in the building functions)',async()=>{
+  RC.byId('navCompare').click(); const heads=[...RC.D.querySelectorAll('#compareTable thead th[data-scn]')], cls=[...RC.D.querySelectorAll('#compareTable tr[data-row="class"] td[data-scn]')], trs=[...RC.D.querySelectorAll('#compareTable tr[data-row="tier"] td[data-scn]')];
+  const attrs=els=>new Set(els.map(e=>(e.getAttribute('class')||'')+'|'+(e.getAttribute('style')||'')));
+  const rowAttrs=new Set([...RC.D.querySelectorAll('#compareTable tr')].map(r=>(r.getAttribute('class')||'')+'|'+(r.getAttribute('style')||'')));
+  const cardsA=(()=>{ RC.byId('navScenarios').click(); return new Set([...RC.D.querySelectorAll('#scnList [data-scn]')].map(e=>(e.getAttribute('class')||'')+'|'+(e.getAttribute('style')||''))); })();
+  const spans=[...RC.D.querySelectorAll('#scnList [data-scn-class]')].map(e=>e.className+'|'+(e.getAttribute('style')||'')); const spansT=[...RC.D.querySelectorAll('#scnList [data-scn-tier]')].map(e=>e.className+'|'+(e.getAttribute('style')||''));
+  const fn=n=>{ const a=appJs.indexOf('function '+n+'('); return a<0?'':appJs.slice(a,appJs.indexOf('\n}\n',a)); }; const srcs=['compareHtml','renderCompare','scnListHtml','printHtml','resultHtml','outcomeHtml','tierHtml'].map(fn);
+  const hl=srcs.join('\n').match(/\.sort\(|highlight|best|worst|recommended|preferred|rank/i);
+  return (heads.length===3&&attrs(heads).size===1&&attrs(cls).size===1&&attrs(trs).size===1&&rowAttrs.size<=2&&cardsA.size===1&&new Set(spans).size===1&&new Set(spansT).size===1&&srcs.every(s=>s.length>100)&&!hl)||{h:[...attrs(heads)],c:[...attrs(cls)],t:[...attrs(trs)],rowAttrs:[...rowAttrs],cardsA:[...cardsA],spans,hl:hl&&hl[0]}; });
+t('compareHtml builds the table from record order alone (record.scenarios), shown by a direct call on a record whose scenarios are reordered: the columns follow the array',()=>{
+  const r=PR.J('(function(){var R=normalizeRecord(JSON.parse('+JSON.stringify(JSON.stringify(S8_REC))+'));var a=createScenario(R,"Zeta");var b=createScenario(R,"Alpha");var c=createScenario(R,"Mid");var h=function(){var m=compareHtml(R).match(/<th data-scn="[^"]*">[^<]*? <span/g)||[];return m.map(function(x){return x.replace(/^<th data-scn="[^"]*">/,"").replace(/ <span$/,"");});};var one=h();R.scenarios.reverse();var two=h();return {one:one,two:two};})()');
+  return (JSON.stringify(r.one)==='["Zeta","Alpha","Mid"]'&&JSON.stringify(r.two)==='["Mid","Alpha","Zeta"]')||r; });
+t('compareHtml with no scenarios shows "No scenarios yet." and still shows the statements and the edition',()=>{
+  const h=PR.E('(function(){var R=normalizeRecord(JSON.parse('+JSON.stringify(JSON.stringify(S8_REC))+'));return compareHtml(R);})()'); return (/No scenarios yet\./.test(h)&&!/compareTable/.test(h)&&h.includes(DISCLAIMER_TEXT)&&Object.values(STATEMENT_TEXT).every(s=>h.includes(s))&&h.includes(PR.E('FORM_EDITION')))||h.slice(0,200); });
+await ta('the scenario list shows each scenario\'s class and tier indication in creation order and they follow the result (list card equals the result page)',async()=>{
+  RC.byId('navScenarios').click(); const ids=RC.J('CUR.scenarios.map(function(s){return s.id;})'); const got=[...RC.D.querySelectorAll('#scnList [data-scn]')].map(c=>c.dataset.scn);
+  const want=RC.J('CUR.scenarios.map(function(s){var r=scenarioResult(CUR,s);return [r.outcome.label,r.tier.scenario.indicated?(r.tier.scenario.range?r.tier.scenario.low+" to "+r.tier.scenario.high:r.tier.scenario.low):"not indicated yet"];})');
+  const cards=[...RC.D.querySelectorAll('#scnList [data-scn]')].map(c=>[c.querySelector('[data-scn-class]').textContent.replace(/^Outcome: /,''),c.querySelector('[data-scn-tier]').textContent.replace(/^Tier indication: /,'')]);
+  return (JSON.stringify(got)===JSON.stringify(ids)&&JSON.stringify(cards)===JSON.stringify(want))||{cards,want}; });
+RC.close();
+
+H('T13 (S8). Escaping: hostile scenario names, notes and entity names render as text in the result, compare and print views');
+await ta('markup in the scenario name, a change note, a new row\'s text and the entity name is text in the result page, the compare view and the printed report, and never runs',async()=>{
+  const rec=F5(BARE(c=>{ addO(c,{id:'oA',name:'Fictional Owner A',pctEquity:'6',pctVoting:'6'}); })); rec.id='scn-s8-hostile'; rec.entity.legalName=HOSTILE;
+  const S=await openScnPage(newIdb(),rec); S.byId('navScenarios').click(); await newScn(S,HOSTILE); S.typeIn('scnDesc',HOSTILE);
+  S.D.querySelector('#slist-debts [data-act="sadd"]').click(); await waitFor(()=>S.E('CUR.scenarios[0].ops.length')===1,'the add op'); const rid=S.E('CUR.scenarios[0].ops[0].rowId'); S.typeIn('s-'+rid+'-creditor',HOSTILE); S.typeIn('s-'+rid+'-country','Freedonia'); S.typeIn('snote-'+S.E('CUR.scenarios[0].ops[0].id'),HOSTILE);
+  S.byId('srow-oA').querySelector('[data-act="srem"]').click(); await waitFor(()=>S.E('CUR.scenarios[0].ops.length')===2,'the remove op'); S.typeIn('snote-'+S.E('CUR.scenarios[0].ops[1].id'),HOSTILE);
+  pickAll(S); await confirmSc(S);
+  S.byId('scnTabResult').click(); S.byId('btnPrintResult').click(); const inRes=S.D.querySelectorAll('#scnResult img,#scnResult script').length, resTxt=S.byId('scnResult').textContent.includes(HOSTILE), title=S.byId('resTitle').textContent==='Result: '+HOSTILE;
+  const inPrint=S.D.querySelectorAll('#printArea img,#printArea script').length, prTxt=S.byId('printArea').textContent.includes(HOSTILE), h1=S.D.querySelector('#printArea h1').textContent.includes(HOSTILE), notes=(S.byId('printArea').textContent.match(/<img src=x/g)||[]).length;
+  S.byId('navCompare').click(); const inCmp=S.D.querySelectorAll('#compareView img,#compareView script').length, cmpTxt=S.byId('compareTable').textContent.includes(HOSTILE);
+  seeS8(S,'hostile'); const pwn=S.w.__pwn; S.close();
+  return (inRes===0&&resTxt&&title&&inPrint===0&&prTxt&&h1&&notes>=3&&inCmp===0&&cmpTxt&&pwn===undefined)||{inRes,resTxt,title,inPrint,prTxt,h1,notes,inCmp,cmpTxt,pwn}; });
+
+
+/* ═══════════════ T10 (S8, widened): every actionable control in the whole document, in every view ═══════════════ */
+H('T10 (S8, widened). Every button and actionable control in the whole document creates no scenario op, except the editor\'s add, change and remove');
+/* The dynamic scan clicks EVERY actionable control in the whole document (not only #scenView) in each view: the dashboard, the baseline steps (profile, a lever step, the evaluation),
+   the scenario list, the scenario editor (rows closed, then rows opened through Change), the substance check (in the editor), the result page, the compare view, the printed report and
+   settings. A control must be on the allowed-actions list below or the test fails (so a later slice cannot add a control without a decision here). After each click the scenarios' op lists
+   are compared with what they were: only the editor's Add (one add op for its own list), Remove (one remove op for its own row) and Undo (takes an op out), and an edit of a field the user
+   filled in, may change them. Dialogs are answered "no" or cancelled, so a Delete or Set aside cannot run away with the page. */
+const CTL_SEL='button,input[type="button"],input[type="submit"],input[type="reset"],input[type="checkbox"],input[type="radio"],a[href],summary,[role="button"],[role="tab"],[data-act]';
+const ALLOWED_CTL={
+  /* dashboard, header and entity chrome */ 'button:#navDash':'nav','button:#navSettings':'nav','button:#btnNew':'creates an entity, never an op','button:#btnEntBack':'nav','button:#setBack':'nav','act:open':'opens an entity','act:del':'delete, declined in the dialog',
+  /* baseline */ 'view:baseline':'nav','view:scenarios':'nav','view:compare':'nav (S8)','step':'baseline step tabs','act:addrow':'baseline row add','act:rmrow':'baseline row remove','act:addsmo':'baseline SMO add','go':'finding link','act:review':'mark a warning reviewed (dialog cancelled)','act:unreview':'reopen a reviewed warning',
+  'checkbox:complete':'completeness confirmation','checkbox:row-field':'baseline row checkbox','radio:row-field':'baseline row radio','checkbox:entity-field':'entity profile checkbox','checkbox:?':'unclassified checkbox',
+  /* scenario list and editor */ 'act:snew':'New scenario (prompt cancelled)','act:sopen':'open a scenario','act:srename':'rename (prompt cancelled)','act:saside':'set aside or restore','act:sdel':'delete (declined)','act:sback':'nav',
+  'act:sadd':'EDITOR ADD: one add op for its own list','act:srem':'EDITOR REMOVE: one remove op for its own row','act:sundo':'EDITOR UNDO: takes an op out','act:schange':'EDITOR CHANGE: opens a row, no op until a value is typed','checkbox:scn-field':'EDITOR CHANGE: a checkbox the user ticks','radio:scq':'substance-check answer, no op','act:scconfirm':'substance-check confirm, no op',
+  /* S8 */ 'stab:edit':'scenario page bar: Changes (S8)','stab:result':'scenario page bar: Result (S8)','sprint':'Print report (S8)',
+  /* settings */ 'set:theme':'theme','set:layout':'layout'};
+function ctlKey(el){
+  const d=el.dataset, tag=el.tagName.toLowerCase(), type=(el.type||'').toLowerCase();
+  if(d.act) return 'act:'+d.act; if(d.view) return 'view:'+d.view; if(d.step) return 'step'; if(d.stab) return 'stab:'+d.stab; if(d.sprint) return 'sprint'; if(d.set) return 'set:'+d.set.split(':')[0]; if(d.go!==undefined) return 'go';
+  if(d.complete) return 'checkbox:complete'; if(d.scq) return 'radio:scq'; if(d.sfield!==undefined||d.slist!==undefined) return type+':scn-field'; if(d.list&&d.field) return type+':row-field'; if(d.path) return type+':entity-field';
+  if(el.id) return tag+':#'+el.id; return tag+':'+type+(type?'':':?'); }
+const ctlList=S=>[...S.D.querySelectorAll(CTL_SEL)];
+const opsSnap=S=>S.E('(CUR&&CUR.id===window.__FID)?JSON.stringify(CUR.scenarios.map(function(s){return s.ops;})):null');
+const T10_REC=F5(BARE(c=>{ addO(c,{id:'oA',name:'Fictional Owner A',pctEquity:'6',pctVoting:'6'}); addD(c,{id:'dA'}); })); T10_REC.id='scn-t10-fixture'; T10_REC.entity.orgType='';   // a blank type is a warning, so "Mark reviewed" and "Go to it" are on the page
+await ta('T10 dynamic, widened: each control of the dashboard, baseline, evaluation, scenario list, editor (rows closed and open), substance check, result, compare, print and settings views is on the allowed list and creates no op except the editor\'s add, change and remove',async()=>{
+  const S=await openScnPage(newIdb(),T10_REC); S.w.print=function(){ S.w.__PRINTS=(S.w.__PRINTS||0)+1; }; S.w.__CONFIRM=false;
+  S.byId('navScenarios').click(); await newScn(S,'T10 First'); S.D.querySelector('#slist-debts [data-act="sadd"]').click(); await waitFor(()=>S.E('CUR.scenarios[0].ops.length')===1,'a debt op'); S.byId('srow-oA').querySelector('[data-act="srem"]').click(); await waitFor(()=>S.E('CUR.scenarios[0].ops.length')===2,'a remove op');
+  S.byId('scnBack').click(); await newScn(S,'T10 Second'); S.byId('scnBack').click(); S.w.__PROMPT=null; const id=S.E('CUR.id');   // from here every prompt is cancelled and every confirmation declined
+  S.w.eval('window.__FID=CUR.id;window.__ORIG=JSON.stringify({b:CUR.baseline,e:CUR.entity,s:CUR.scenarios});window.__CALLS=[];["scenarioAddOp","scenarioUpdateOp","scenarioRemoveOp"].forEach(function(n){var f=window[n];window[n]=function(){window.__CALLS.push([n,JSON.stringify(arguments[2])]);return f.apply(this,arguments);};});');
+  const reset=()=>S.w.eval('(function(){window.__CALLS=[];if(!(CUR&&CUR.id===window.__FID))return;var o=JSON.parse(window.__ORIG);CUR.baseline=o.b;CUR.entity=o.e;CUR.scenarios=o.s;})()');
+  const gotoEnt=async()=>{ const inEnt=S.E('CUR')&&S.E('CUR.id')===id&&!S.byId('entityView').classList.contains('hidden'); if(!inEnt){ await S.E('showDashboard()'); S.cards().find(c=>c.dataset.id===id).querySelector('[data-act="open"]').click(); await waitFor(()=>S.E('CUR')&&S.E('CUR.id')===id&&S.D.getElementById('navScenarios'),'the entity'); } };
+  const toList=async()=>{ await gotoEnt(); S.byId('navScenarios').click(); const b=S.D.getElementById('scnBack'); if(b) b.click(); };
+  const toEditor=async()=>{ await toList(); S.D.querySelector('#scnList [data-scn]'+':first-child [data-act="sopen"]').click(); await waitFor(()=>S.D.getElementById('scnName'),'editor'); S.byId('scnTabEdit').click(); };
+  const VIEWS=[
+    ['dashboard',async()=>{ await S.E('showDashboard()'); }],
+    ['baseline profile',async()=>{ await gotoEnt(); S.byId('navBaseline').click(); S.byId('step-profile').click(); }],
+    ['baseline lever step L2',async()=>{ await gotoEnt(); S.byId('navBaseline').click(); S.byId('step-L2').click(); }],
+    ['baseline evaluation',async()=>{ await gotoEnt(); S.byId('navBaseline').click(); S.byId('step-eval').click(); }],
+    ['scenario list',toList],
+    ['scenario editor, rows closed (changes, substance check)',toEditor],
+    ['scenario editor, every row opened through Change',async()=>{ await toEditor(); S.D.querySelectorAll('#scenView [data-act="schange"]').forEach(b=>b.click()); }],
+    ['scenario result page',async()=>{ await toEditor(); S.byId('scnTabResult').click(); }],
+    ['compare',async()=>{ await gotoEnt(); S.byId('navCompare').click(); }],
+    ['printed report',async()=>{ await toEditor(); S.byId('btnPrintResult').click(); }],
+    ['settings',async()=>{ await gotoEnt(); S.byId('navSettings').click(); await waitFor(()=>S.D.getElementById('setBack'),'settings'); }]];
+  const problems=[], seen={}, counts={}; let clicks=0;
+  for(const [name,enter] of VIEWS){
+    reset(); await enter(); const n=ctlList(S).length; counts[name]=n; if(n<2) problems.push(name+': only '+n+' controls found');
+    for(let i=0;i<n;i++){
+      reset(); await enter(); const el=ctlList(S)[i]; if(!el) continue; const key=ctlKey(el); seen[key]=(seen[key]||0)+1;
+      if(!ALLOWED_CTL[key]){ problems.push(name+' #'+i+': control not on the allowed list: '+key+' ('+el.outerHTML.slice(0,90)+')'); continue; }
+      const before=opsSnap(S); S.w.eval('window.__CALLS=[]'); const rowEl=el.closest('.srow'), list=el.dataset.list||(rowEl?rowEl.dataset.slist:''), row=rowEl?rowEl.dataset.srow:'';
+      try{ el.click(); }catch(e){ problems.push(name+' '+key+': click threw '+e.message); } await sleep(8);
+      const after=opsSnap(S), calls=S.J('window.__CALLS'); const both=before!==null&&after!==null; const changed=both&&before!==after; const cnt=x=>JSON.parse(x).reduce((s,y)=>s+y.length,0), nb=both?cnt(before):0, na=both?cnt(after):0;
+      let okc;
+      if(!both) okc=calls.length===0;   // no entity open (dashboard, settings): a stale editor button does nothing
+      else if(key==='act:sadd') okc=calls.length===1&&both&&calls[0][0]==='scenarioAddOp'&&JSON.stringify(JSON.parse(calls[0][1]))===JSON.stringify({op:'add',list:list})&&(na===nb+1||na===nb);
+      else if(key==='act:srem') okc=both&&calls.length===1&&(calls[0][0]==='scenarioAddOp'?JSON.stringify(JSON.parse(calls[0][1]))===JSON.stringify({op:'remove',list:list,rowId:row})&&(na===nb+1||na===nb):na===nb-1);   // na===nb: the row was already gone (the hidden editor shows a stale row), so the change is refused and no op is made
+      else if(key==='act:sundo') okc=calls.length<=1&&calls.every(c=>c[0]==='scenarioRemoveOp')&&(!both||na<=nb);
+      else if(key==='checkbox:scn-field') okc=calls.length<=1&&calls.every(c=>c[0]==='scenarioAddOp'||c[0]==='scenarioUpdateOp')&&(!both||na<=nb+1);
+      else okc=calls.length===0&&!changed;
+      if(!okc) problems.push(name+' #'+i+' '+key+': calls '+JSON.stringify(calls)+', ops '+nb+' -> '+na);
+      clicks++; } }
+  const prints=S.E('window.__PRINTS||0'); const must=['stab:edit','stab:result','sprint','view:compare','view:scenarios','view:baseline','act:sadd','act:srem','act:schange','act:sundo','act:scconfirm','radio:scq','act:snew','act:sopen','act:sback','step'];
+  const missing=must.filter(k=>!seen[k]); S.close();
+  return (!problems.length&&!missing.length&&clicks>300&&prints>=1)||{problems:problems.slice(0,6),np:problems.length,missing,clicks,counts,prints,unusedAllowed:Object.keys(ALLOWED_CTL).filter(k=>!seen[k])}; },600000);
+t('T10 the allowed list names the S8 controls: the scenario page bar tabs, Print report and the Compare navigation',()=>['stab:edit','stab:result','sprint','view:compare'].every(k=>ALLOWED_CTL[k])||'missing');
+
+H('T10 (S8). Nothing in the outcome, tier, result, compare or print text suggests a change');
+/* Phrase lint over every new S8 string: class labels and definitions, the Negated sentence, tier labels, the tier notice and vote sentence, tier text for every case of the 7.3 table, the TIER and KMP-04
+   rule titles, reasons and messages, the factor texts and statuses, the cost line, the outcome causes, and every S8 page text seen above (result, compare, print). Six phrases of DESIGN.md T10, plus two. */
+const SUGGEST8=SUGGEST.concat([/you should/i,/\brecommend/i]);
+const lint8=text=>SUGGEST8.filter(r=>r.test(text)).map(String);
+t('T10 the phrase lint (S8 list) can fail: it flags each of the eight phrases',()=>{ const s='to make it; would become No; consider removing; you could; instead, ; try this; you should; we recommend'; const hit=lint8(s); return hit.length===8||hit; });
+t('T10 every S8 string is free of the suggestion phrases: class labels and definitions, the Negated sentence, tier labels, notices, tier text of every 7.3 case, TIER and KMP-04 rule text and messages, factors, cost line, outcome causes',()=>{
+  const all=[]; const C=PR.J('OUTCOME_CLASSES'); Object.values(C).forEach(c=>all.push(c.label,c.definition)); all.push(PR.E('NEGATED_LINE'),PR.E('TIER_NOTICE'),PR.E('TIER_VOTE_NOTE'),PR.E('COST_NO_FIGURE'),PR.E('FACTOR_UNHELD')); PR.J('TIER_LABELS').forEach(x=>all.push(x));
+  PR.J('FACTOR_TEXT').forEach(f=>all.push(f.text)); PR.J('RULES.filter(function(r){return /^TIER-|^KMP-04$/.test(r.id);}).map(function(r){return [r.title,r.why,r.ref];})').forEach(x=>all.push(x.join(' ')));
+  TIER_CASES.forEach(c=>{ const r=tv(c[1]); all.push(r.tier.text,r.tier.notice,r.tier.voteNote||''); r.factors.forEach(f=>all.push(f.status+' '+f.detail)); });
+  [TB_T0,TB_T1,TB_T1R,TB_T2,TB_T3,TB_T4,withC(TB_T4,c=>{ c.entity.proscribedAccess=true; addR(c,{kind:'Veto or consent over decisions',basis:'Governance documents'}); addO(c,{pctEquity:'6',pctVoting:'6',govt:true}); }),BARE(NONUS_SMO)].forEach(m=>tierFind(m,ADD_DEBT_OP).filter(f=>/^(TIER|KMP-04)/.test(f.rule)).forEach(f=>all.push(f.msg)));
+  const outs=[o8(BARE(c=>{ c.baseline.complete.L7=false; }),'',SC_NO),o8(BARE(),'',{},{conf:false}),o8(OWNA,RM_OWNA,SC_NO),o8(OWNA,'',SC_NO),o8(BARE(),'S.ops.push({id:"x1",op:"update",list:"owners",rowId:"nope",fields:{name:"Z"}});',SC_NO),o8(OWNA,RM_OWNA,scAns('SC-3'))];
+  outs.forEach(r=>{ r.o.causes.forEach(c=>all.push(c.msg)); all.push(r.o.provisionalText,r.o.definition,r.o.label); r.factors.scenario.concat(r.factors.baseline).forEach(f=>all.push(f.status+' '+f.detail)); });
+  const hits=all.map(s=>[String(s).slice(0,70),lint8(String(s))]).filter(x=>x[1].length); return (all.length>150&&!hits.length)||{n:all.length,hits}; });
+t('T10 static: the string literals of the S8 source (tier, factors, outcome, result, compare and print code) contain none of the suggestion phrases',()=>{
+  const a=appJs.indexOf('/* ── slice S8: instrument tier indication'), b=appJs.indexOf('/* LEV-01 runs on the baseline'), c=appJs.indexOf('/* ── result page, comparison and printed report'), d=appJs.indexOf('/* Substance check on the scenario page');
+  const src=appJs.slice(a,b)+'\n'+appJs.slice(c,d); const lits=[...src.matchAll(/'((?:[^'\\\n]|\\.)*)'/g)].map(m=>m[1]);
+  const hits=lits.map(s=>[s.slice(0,70),lint8(s)]).filter(x=>x[1].length); return (a>0&&b>a&&c>0&&d>c&&lits.length>150&&!hits.length)||{a,b,c,d,n:lits.length,hits}; });
+await ta('T10 every S8 page text seen in the run (result, compare and print, in each class) is free of the suggestion phrases',async()=>{
+  const hits=S8_TEXT.map(x=>[x[0],lint8(x[1])]).filter(x=>x[1].length); return (S8_TEXT.length>=14&&!hits.length)||{n:S8_TEXT.length,hits}; });
+RU.close();
+
 
 /* ═══════════════ T12. Storage round trip (backup and restore: see TODO) ═══════════════ */
 H('T12. Storage: IndexedDB round trip and reload');

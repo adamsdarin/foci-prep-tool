@@ -37,3 +37,7 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-13 | S7 substance check: SC-1 to SC-9 questions, SC-00 to SC-09 rules, staleness key, blocking function for Negated and adoption, scenario-page UI | implementer | sonnet | done, about 117k tokens; stopped correctly when a hook blocked a cleanup delete | none |
 | 2026-12-13 | S7 tests: T3 for SC rules, T6 blocking and staleness, reflected status, UI, T10 phrase lint (988 pass) | test-writer | sonnet | done | none |
 | 2026-12-13 | S7 verify and commit | mechanic | haiku | done | none |
+| 2026-12-13 | S8 outcome classes (OD-1 b), tier indication (OD-3 a), cost slot, 117.11(b) factors, result, compare and print views, TIER rules | implementer | sonnet | done, about 200k tokens | none |
+| 2026-12-13 | S8 fix: tier and 117.11(b) factors on the baseline evaluation page per DESIGN.md 12.3 (an older test had forbidden it) | implementer | sonnet | done (same agent, resumed) | none |
+| 2026-12-13 | S8 tests: T6 outcome, T7 tier, T8 on result/compare/print, compare order, T10 widened to every control in the document (1188 pass). Found: plural "entrys"; baseline cost list not rendered (fix in S9) | test-writer | sonnet | done, about 280k tokens | none |
+| 2026-12-13 | S8 verify and commit | mechanic | haiku | done | none |

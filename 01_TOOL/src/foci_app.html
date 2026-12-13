@@ -105,6 +105,18 @@ table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text
 .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--navy);color:#fff;padding:8px 16px;border-radius:6px;font-size:13px;z-index:120;opacity:0;transition:opacity .2s;pointer-events:none}
 #toast.show{opacity:1}
+/* print report (the SF 328 tool's #printArea pattern) */
+.tscroll{overflow-x:auto}
+#printArea{display:none}
+@media print{
+  body>*:not(#printArea){display:none !important}
+  #printArea{display:block;color:#000;background:#fff;font:11pt/1.35 "Times New Roman",serif}
+  #printArea h1{font-size:15pt} #printArea h2{font-size:12.5pt;margin-top:14px}
+  #printArea table{border-collapse:collapse;width:100%}
+  #printArea th,#printArea td{border:1px solid #888;padding:3px 5px;text-align:left;vertical-align:top;font-size:10pt}
+  #printArea .statements{border:1px solid #000;background:#fff}
+  #printArea .chip{border:1px solid #888;background:#fff;color:#000}
+}
 .demo-banner{background:#7a3e00;color:#fff;text-align:center;font-weight:700;padding:4px;font-size:12.5px}
 </style>
 </head>
@@ -135,6 +147,12 @@ table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text
     <div class="stepbar" id="viewBar" aria-label="Baseline or scenarios">
       <button class="btn small on" type="button" id="navBaseline" data-view="baseline">Baseline</button>
       <button class="btn small" type="button" id="navScenarios" data-view="scenarios">Scenarios</button>
+      <button class="btn small" type="button" id="navCompare" data-view="compare">Compare</button>
+    </div>
+    <div class="stepbar hidden" id="scnPageBar" aria-label="Scenario pages">
+      <button class="btn small on" type="button" id="scnTabEdit" data-stab="edit">Changes and substance check</button>
+      <button class="btn small" type="button" id="scnTabResult" data-stab="result">Result</button>
+      <button class="btn small" type="button" id="btnPrintResult" data-sprint="1">Print report</button>
     </div>
     <div class="stepbar" id="stepBar" role="tablist" aria-label="Baseline steps"></div>
     <div class="hint" id="stepHint"></div>
@@ -151,17 +169,19 @@ table.eval th,table.eval td{border-bottom:1px solid var(--line);padding:6px;text
     <div class="card hidden" id="leverOTHER" data-stepcard="OTHER"></div>
     <div class="card hidden" id="evalView" data-stepcard="eval"></div>
     <div class="card hidden" id="scenView"></div>
+    <div class="card hidden" id="compareView"></div>
     <div class="card" id="findPanel"></div>
   </section>
 
   <section id="settingsView" class="hidden"></section>
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="printArea"></div>
 
 <script>
 'use strict';
 /* ============================================================
-   FOCI Prep Tool: application (slice S6: lever tables, all ten item derivations, baseline evaluation, scenario engine and editor)
+   FOCI Prep Tool: application (slice S8: lever tables, all ten item derivations, baseline evaluation, scenario engine and editor, substance check, outcome, tier, result, compare and print)
    Helpers, record shape, storage, dialogs, settings and the
    dashboard are adapted from the SF 328 tool (sf328-ref v1.0.0,
    019e17d, MIT, same author). Comments say why, not what.
@@ -798,7 +818,7 @@ rule('KMP-02','warn',A_KMP,'SMO, FSO and ITPSO are U.S. citizens','Security offi
 rule('KMP-03','info',A_KMP,'A foreign officer, partner or director needs an exclusion action','DoDM V1: such a company may get an FCL if otherwise eligible and not under FOCI, with an exclusion action; the SMO will be a U.S. citizen. Exclusion language is prescribed in 117.7(c)(2) Table 1.','S15 para 4.9; S03 §117.7(c)(2) (cited instead of the defective cross-reference, OQ-5) [reg_117_foci.md §5]',function(r){
   return rows(r,'baseline.people').filter(function(p){ return nonUS(p.citizenship)&&(hasRole(p,'director')||hasRole(p,'officer')); }).map(function(p){
     return {msg:rowLabel(p,'name')+' ('+txt(p.citizenship)+') is recorded as '+rolesText(p)+' and is not a U.S. citizen, which fires Q3-D1 for a director or officer.',go:'l-'+p.id+'-name',key:p.id}; }); });
-/* KMP-04 needs the tier indication (slice S8): ctx.tier.low as 'T1'..'T4' or 1..4. Without it the rule cannot fire. */
+/* KMP-04 reads the tier indication (slice S8): ctx.tier.low as 'T1'..'T4' or 1..4, supplied by evaluate() for a scenario. Without it the rule cannot fire. */
 function tierLowNum(ctx){ const t=ctx&&ctx.tier&&ctx.tier.low; const n=parseInt(String(t==null?'':t).replace(/\D/g,''),10); return isNaN(n)?0:n; }
 rule('KMP-04','warn',A_KMP,'Under a FOCI action plan, positions requiring PCLs are held by eligible U.S. citizens residing in the U.S.','DoDM V2 states this for any FOCI action plan.','S05 Encl. 3 para 3.d(1) [reg_117_foci.md §5]',function(r,ctx){
   if(tierLowNum(ctx)<1) return [];
@@ -1063,6 +1083,183 @@ rule('SC-09','error',A_SC,'No substance-check answer left Unsure','The SF 328 is
   const a=scEffective(ctx.record,s);
   return SC_IDS.filter(function(id){ return a[id]==='unsure'; }).map(function(id){ return {msg:id+' is Unsure.',go:'sc-q-'+id,key:id}; }); });
 
+/* ── slice S8: instrument tier indication, remaining 117.11(b) factors, outcome (DESIGN.md sections 3.4, 5, 7) ──────────
+   Pure functions, no DOM. The tier is derived only from the qualitative triggers in 117.11(d)(2) and the facts the user recorded;
+   the only number beyond the form's own thresholds is "more than 50% of the vote" (OD-3, 117.3(b) parent). The tier is an indication,
+   never a determination. The TIER rules read ctx.tier, which evaluate() supplies for a scenario; without it they are silent. */
+const A_TIER='Instrument tier indication';
+const TIER_LABELS=['No instrument indicated','Positive measures (32 CFR 117.11(d)(1))','Board resolution','Security control agreement','Special security agreement, voting trust or proxy agreement'];
+const TIER_NOTICE='Indication only. 32 CFR 117.11 sets no numeric thresholds for choosing an instrument; DCSA decides and may require a different or additional measure.';
+const TIER_VOTE_NOTE='The tool reads more than 50% of the vote as effective ownership or control, from the 32 CFR 117.3(b) definition of parent. No source defines \'effectively owns or controls\'.';
+const TIER_STEP_BASIS=['','TIER-01','117.11(d)(2)(iii)-(iv)','117.11(d)(2)(ii)','117.11(d)(2)(i)','117.11(d)(1), (a)(7)','117.11(d)(1)'];
+function tierName(n){ return 'T'+n+' '+TIER_LABELS[n]; }
+const CTRL_RIGHT_KINDS=['Veto or consent over decisions','Binding authority to act for the entity','Appoint or remove officers or managers','Remove directors','Other power over decisions or activities'];
+/* The facts of DESIGN.md 7.2. r is a record-shaped state ({entity, baseline}); items are its ten items. */
+function tierFacts(r,items){
+  const b=(r&&r.baseline)||{}, owners=foreignOwners(r);
+  const ownerMaj=owners.filter(function(o){ return num(o.pctVoting)>50; });
+  const groupMaj=ownerGroups(r).filter(function(g){ return g.kind==='group'&&groupSum(g,'pctVoting')>50; });
+  const parentF=rows(r,'baseline.parents').filter(foreignParent);
+  const seats=num(b.board&&b.board.votingSeats);
+  const elect=rows(r,'baseline.rights').filter(function(x){ return x.kind==='Elect or appoint directors'&&isForeignRow(x); });
+  const electSeats=r6(elect.reduce(function(s,x){ const n=num(x.seats); return s+(isNaN(n)?0:n); },0));
+  const majVote=ownerMaj.length>0||groupMaj.length>0, majParent=parentF.length>0, majSeats=seats>0&&electSeats>seats/2;
+  const people=rows(r,'baseline.people');
+  const rep=elect.length>0||people.some(function(p){ return hasRole(p,'director')&&p.appointedByForeign===true; });
+  const veto=foreignRightsOf(r,['Veto or consent over decisions']).length>0;
+  const ctrl=foreignRightsOf(r,CTRL_RIGHT_KINDS).length>0
+    ||rows(r,'baseline.debts').some(function(d){ return d.controlCovenant===true&&(isForeignRow(d)||d.lenderForeignControlledUS===true); })
+    ||people.some(function(p){ return p.reportsToForeign===true; });
+  const fv=r6(owners.reduce(function(s,o){ const n=num(o.pctVoting); return s+(isNaN(n)?0:n); },0));
+  const govt=rows(r,'baseline.owners').concat(rows(r,'baseline.parents'),rows(r,'baseline.rights')).filter(function(x){ return x.govt===true; });
+  const maj=majVote||majParent||majSeats;
+  return {maj:maj,majVote:majVote,majParent:majParent,majSeats:majSeats,rep:rep,ctrl:ctrl,veto:veto,agg:fv>50&&!majVote,own:!!(items&&items['1']&&items['1'].answer==='yes'),
+    seatsBlank:isNaN(seats),foreignVotePct:fv,govt:govt.map(function(x){ return x.id; }),
+    position:maj?'majority':(owners.some(function(o){ return !isNaN(num(o.pctVoting))&&num(o.pctVoting)>0; })?'minority':'not shown')};
+}
+/* deriveTier(items, facts) -> the first-match derivation of DESIGN.md 7.3. low and high are 'T0'..'T4' (null when not indicated).
+   indicated is false only when no item is Yes and one is Undetermined: "no item is Yes" is not yet known. partial: some item is Undetermined. */
+function deriveTier(items,facts){
+  const yes=ITEM_KEYS.filter(function(k){ return items[k].answer==='yes'; }).length, und=ITEM_KEYS.filter(function(k){ return items[k].answer==='undetermined'; }).length;
+  const base={notice:TIER_NOTICE,partial:und>0,undetermined:und};
+  if(!yes&&und) return Object.assign(base,{indicated:false,step:0,low:null,high:null,lowN:null,highN:null,range:false,usesVote:false,basis:'',text:'Not indicated yet: an SF 328 item is Undetermined.'});
+  let step,low,high;
+  if(!yes){ step=1; low=0; high=0; }
+  else if(facts.maj){ step=2; low=4; high=4; }
+  else if(facts.rep){ step=3; low=3; high=(facts.ctrl||facts.agg||facts.seatsBlank)?4:3; }
+  else if(facts.own){ step=4; low=2; high=(facts.ctrl||facts.agg)?4:2; }
+  else if(facts.ctrl){ step=5; low=1; high=4; }
+  else { step=6; low=1; high=1; }
+  const range=high>low, usesVote=(step===2&&facts.majVote)||(facts.agg&&(step===3||step===4));
+  const text=range?tierName(low)+'; or up to '+tierName(high)+' if DCSA finds that the foreign interest effectively owns or controls the entity':tierName(low);
+  return Object.assign(base,{indicated:true,step:step,low:'T'+low,high:'T'+high,lowN:low,highN:high,range:range,usesVote:usesVote,basis:TIER_STEP_BASIS[step],text:text,
+    voteNote:usesVote?TIER_VOTE_NOTE:''});
+}
+/* Tiers compare by rank, first on high, then on low: compareTiers(a, b) is 1 when a is higher than b, -1 when lower, 0 when equal; null when either is not indicated. */
+function compareTiers(a,b){
+  if(!a||!b||!a.indicated||!b.indicated) return null;
+  return a.highN!==b.highN?(a.highN<b.highN?-1:1):(a.lowN!==b.lowN?(a.lowN<b.lowN?-1:1):0);
+}
+function tierCtx(ctx){ return (ctx&&ctx.tier&&ctx.tier.indicated)?ctx.tier:null; }
+function tierRule(id,sev,title,why,ref,test,msg){
+  rule(id,sev,A_TIER,title,why,ref,function(r,ctx){ const t=tierCtx(ctx); if(!t||!test(t,r)) return []; return [{msg:typeof msg==='function'?msg(t,r):msg,key:'tier'}]; }); }
+tierRule('TIER-01','info','No instrument indicated','No FOCI indicator remains on the form. DCSA may still consider other information.','S03 §117.11(c)(1) [reg_117_foci.md §2]',
+  function(t){ return t.step===1; },'Every SF 328 item is No, so the tool indicates no instrument (T0).');
+tierRule('TIER-02','info','Positive measures indicated (T1)','Non-ownership factors such as debt, contracts and income are addressed by measures listed in 117.11(d)(1).','S03 §117.11(d)(1)(i)-(x); S05 Encl. 3 para 3.d(2) [reg_117_foci.md §3]',
+  function(t){ return t.lowN===1; },'The lowest tier indicated is T1, positive measures.');
+tierRule('TIER-03','info','Board resolution indicated (T2)','Applies when a foreign interest cannot elect, or is not entitled to, representation on the governing board.','S03 §117.11(d)(2)(i) [reg_117_foci.md §4]',
+  function(t){ return t.lowN===2; },'The lowest tier indicated is T2, board resolution.');
+tierRule('TIER-04','info','Security control agreement indicated (T3)','Applies when the foreign interest does not effectively own or control the entity but is entitled to board representation.','S03 §117.11(d)(2)(ii); S05 Encl. 3 para 3.f(3) [reg_117_foci.md §4]',
+  function(t){ return t.lowN===3; },'The lowest tier indicated is T3, security control agreement.');
+tierRule('TIER-05','info','Special security agreement, voting trust or proxy agreement indicated (T4)','Applies when a foreign interest effectively owns or controls the entity; the tool does not choose among them.','S03 §117.11(d)(2)(iii)-(iv); S05 Encl. 3 para 3.d(3) [reg_117_foci.md §4]',
+  function(t){ return t.lowN===4; },'The lowest tier indicated is T4, special security agreement, voting trust or proxy agreement.');
+tierRule('TIER-06','info','The facts do not settle effective control; the indication is a range','No source defines "effectively owns or controls"; DSS may reject or modify any plan; the Government may impose any measure.','S05 Encl. 3 para 3.d(3); S03 §117.11(a)(7); foci_sources.md OQ-3 [reg_117_foci.md §1]',
+  function(t){ return t.highN>t.lowN; },function(t){ return 'The recorded facts do not settle whether a foreign interest effectively owns or controls the entity, so the indication is a range: '+t.text+'.'; });
+tierRule('TIER-07','info','Proscribed information: NID under an SSA; no restriction under a VT or PA','Access to proscribed information under an SSA needs a National Interest Determination; VT and PA impose no restriction on eligibility.','S03 §117.11(d)(2)(iii)(B), (d)(2)(iv); S05 Encl. 3 para 3.d(3)(d) [reg_117_foci.md §4]',
+  function(t,r){ return t.highN===4&&!!(r.entity&&r.entity.proscribedAccess===true); },'The entity requires or expects access to proscribed information and the indication reaches T4. Access to proscribed information under a special security agreement needs a National Interest Determination; a voting trust or proxy agreement imposes no restriction on eligibility.');
+rule('TIER-08','warn',A_TIER,'Foreign government ownership or control','A separate factor; limited eligibility is not available for proscribed information when a foreign government owns or controls the entity; proscribed contracts need a waiver unless cleared under a PA or VT.','S03 §117.11(b)(7), (e)(4); S05 Encl. 3 para 3.k(1)-(2) [reg_117_foci.md §2, §3]',function(r,ctx){
+  if(!tierCtx(ctx)) return [];
+  return rows(r,'baseline.owners').concat(rows(r,'baseline.parents'),rows(r,'baseline.rights')).filter(function(x){ return x.govt===true; }).map(function(x){
+    return {msg:rowLabel(x,x.holder!==undefined?'holder':'name')+' is recorded as a foreign government owner, controller or right holder. Foreign government ownership or control is a separate factor; limited eligibility is not available for proscribed information in that case.',key:x.id}; }); });
+tierRule('TIER-09','info','Supporting obligations of SCA, SSA, VT and PA','Government security committee; technology control, electronic communications, affiliated operations and facilities location plans; qualifications of trustees, proxy holders and outside directors; annual meetings and reports.','S03 §117.11(f), (g), (h), (i) [reg_117_foci.md §4]',
+  function(t){ return t.highN>=3; },'The indication reaches T3 or above. Those instruments carry a government security committee; technology control, electronic communications, affiliated operations and facilities location plans; qualifications for trustees, proxy holders and outside directors; and annual meetings and reports.');
+rule('TIER-10','info',A_TIER,'Under a VT or PA, foreign-owner approval is limited to five matters','Sale or disposal of assets, pledges and encumbrances, mergers and reorganizations, dissolution, bankruptcy filing.','S03 §117.11(d)(2)(iv)(A)(1)-(5) [lever_map.md L2]',function(r,ctx){
+  const t=tierCtx(ctx); if(!t||t.highN!==4) return [];
+  return foreignRightsOf(r,['Veto or consent over decisions']).map(function(x){
+    return {msg:'A foreign veto or consent right is recorded ('+rowLabel(x,'holder')+') and the indication reaches T4. Under a voting trust or proxy agreement, foreign-owner approval is limited to five matters: sale or disposal of assets, pledges and encumbrances, mergers and reorganizations, dissolution, and bankruptcy filing.',key:x.id}; }); });
+
+/* Cost slot (DESIGN.md 7.4). Empty: the research found no citable cost figure. An entry needs an instrument, a figure and a source with id, title,
+   date and pinpoint; an entry missing any of them is dropped, never shown, and the slot reports ok:false. */
+const COST_INDICATIONS=[];
+const COST_NO_FIGURE='No cost figure is shown: no citable source was found.';
+function costEntryOk(e){ return plainObj(e)&&txt(e.instrument)!==''&&txt(e.figure)!==''&&plainObj(e.source)&&['id','title','date','pinpoint'].every(function(k){ return txt(e.source[k])!==''; }); }
+function costSlot(list){
+  const l=Array.isArray(list)?list:COST_INDICATIONS, entries=[], dropped=[];
+  l.forEach(function(e,i){ if(costEntryOk(e)) entries.push({instrument:txt(e.instrument),figure:txt(e.figure),source:{id:txt(e.source.id),title:txt(e.source.title),date:txt(e.source.date),pinpoint:txt(e.source.pinpoint)}}); else dropped.push(i); });
+  return {entries:entries,dropped:dropped,ok:dropped.length===0,message:entries.length?'':COST_NO_FIGURE,
+    note:dropped.length?plural(dropped.length,'cost entry')+' dropped: a citation field is missing.':''};
+}
+rule('TIER-11','info',A_TIER,'No cost figure is shown','No citable source for any cost was found; the cost slot stays empty until a cited source is added.','lever_map.md §4; foci_sources.md G6',function(r,ctx){
+  if(!ctx||!ctx.tier||costSlot().entries.length) return [];
+  return [{msg:COST_NO_FIGURE,key:'cost'}]; });
+
+/* Remaining 117.11(b) factors (DESIGN.md 3.4). The wording of each factor is from reg_117_foci.md section 2. (b)(1) to (b)(4) and (b)(6) are never marked absent.
+   status: 'present', 'not present' (in the recorded facts), 'undetermined' or 'considered by DCSA'. sc is the substance check of a scenario, or null. */
+const FACTOR_TEXT=[
+  {n:1,ref:'117.11(b)(1)',text:'Record of espionage against U.S. targets, economic or government'},
+  {n:2,ref:'117.11(b)(2)',text:'Record of enforcement actions against the entity for transferring technology without authorization'},
+  {n:3,ref:'117.11(b)(3)',text:'Record of compliance with pertinent U.S. laws, regulations, and contracts or agreements'},
+  {n:4,ref:'117.11(b)(4)',text:'Type and sensitivity of the information the entity would access'},
+  {n:5,ref:'117.11(b)(5)',text:'Source, nature, and extent of FOCI, including whether foreign interests hold a majority or minority position in the entity, taking into consideration the immediate, intermediate, and ultimate parent entities'},
+  {n:6,ref:'117.11(b)(6)',text:'Nature of relevant bilateral and multilateral security and information exchange agreements'},
+  {n:7,ref:'117.11(b)(7)',text:'Ownership or control, directly or indirectly, in whole or in part, by a foreign government'},
+  {n:8,ref:'117.11(b)(8)',text:'Any other factor that indicates or demonstrates capability of foreign interests to control or influence the entity\'s operations or management'}
+];
+const FACTOR_UNHELD='Considered by DCSA; this tool holds no information on it.';
+function remainingFactors(r,items,facts,sc){
+  const yes=function(k){ return items[k]&&items[k].answer==='yes'; }, und=function(k){ return items[k]&&items[k].answer==='undetermined'; };
+  return FACTOR_TEXT.map(function(f){
+    const o={n:f.n,ref:f.ref,text:f.text,status:'considered by DCSA',detail:FACTOR_UNHELD};
+    if(f.n===5){
+      if(['1','2','3','4'].some(yes)){
+        const lv=function(l){ const n=rows(r,'baseline.parents').filter(function(p){ return p.level===l; }).map(function(p){ return rowLabel(p,'name'); }); return l+': '+(n.length?n.join(', '):'none recorded'); };
+        o.status='present'; o.detail='Foreign interests hold a '+(facts.position==='not shown'?'position not shown by the recorded figures':facts.position+' position')+'. Parents recorded, '+['Immediate','Intermediate','Ultimate'].map(lv).join('; ')+'.';
+      } else if(['1','2','3','4'].some(und)){ o.status='undetermined'; o.detail='An SF 328 item among Q1 to Q4 is Undetermined.'; }
+      else { o.status='not present'; o.detail='Q1 to Q4 are all No.'; }
+    }
+    if(f.n===7){
+      if(facts.govt.length){ o.status='present'; o.detail=plural(facts.govt.length,'owner, parent or right holder')+' recorded as a foreign government.'; }
+      else { o.status='not present'; o.detail='No owner, parent or right holder is recorded as a foreign government.'; }
+    }
+    if(f.n===8){
+      const scYes=sc?sc.yes.concat(sc.unsure):[];
+      if(yes('9')||scYes.length){ o.status='present'; o.detail=(yes('9')?'Q9 is Yes. ':'')+(scYes.length?'Substance check Yes or Unsure: '+scYes.join(', ')+'.':''); o.detail=txt(o.detail); }
+      else if(und('9')||(sc&&!sc.complete)){ o.status='undetermined'; o.detail=und('9')?'Q9 is Undetermined.':'The substance check is not complete and current.'; }
+      else { o.status='not present'; o.detail='Q9 is No'+(sc?' and the substance check found nothing.':'.'); }
+    }
+    return o;
+  });
+}
+
+/* Outcome classification (DESIGN.md section 5, OD-1 (b)). Applied in order; the first step that matches decides. */
+const NEGATED_LINE='Negated is this tool\'s term for a structure in which every SF 328 item is No and the substance check found nothing. It is not a finding that the entity is free of FOCI, and it is not negation in DoD\'s sense, which refers to voting trust and proxy agreements [S05 Glossary Part II].';
+const OUTCOME_CLASSES={
+  incomplete:{label:'Cannot classify yet',definition:'The tool cannot classify this scenario until every SF 328 item is determined for the baseline and for the scenario, and the substance check is answered and confirmed for the current version of the scenario.'},
+  negated:{label:'Negated',definition:'Every SF 328 item is No in this scenario, and the substance check is complete, current and has only No answers.'},
+  adds:{label:'Adds FOCI indicators',definition:'An SF 328 item that is No in the baseline is Yes in this scenario, or the instrument tier indication is higher than the baseline\'s. Items the scenario clears are listed as well.'},
+  reduced:{label:'Reduced',definition:'An SF 328 item that is Yes in the baseline is No in this scenario, or the Yes items are the same and the instrument tier indication is lower. The scenario does not add a Yes item.'},
+  notreduced:{label:'Not reduced by these changes',definition:'The Yes items are the same as the baseline\'s and the instrument tier indication is unchanged. This describes only the changes entered in this scenario.'}
+};
+function classifyOutcome(be,se,chk){
+  const yesOf=function(ev){ return ITEM_KEYS.filter(function(k){ return ev.items[k].answer==='yes'; }); };
+  const bY=yesOf(be), sY=yesOf(se), causes=[];
+  const lab=function(k){ return FORM_ITEMS.find(function(i){ return i.key===k; }).label; };
+  [['Baseline',be],['Scenario',se]].forEach(function(p){ ITEM_KEYS.forEach(function(k){ const it=p[1].items[k];
+    if(it.answer==='undetermined') causes.push({code:'item',key:k,msg:p[0]+' '+lab(k)+' is undetermined'+(it.causes[0]?': '+it.causes[0].msg:'.')}); }); });
+  const scOk=!!(chk&&chk.complete);
+  if(!scOk){ ((chk&&chk.causes)||[]).forEach(function(c){ causes.push({code:'substance-check',msg:c.msg}); }); if(!chk||!chk.causes.length) causes.push({code:'substance-check',msg:'The substance check is not complete and current.'}); }
+  const added=sY.filter(function(k){ return bY.indexOf(k)<0; }), cleared=bY.filter(function(k){ return sY.indexOf(k)<0; });
+  const cmp=compareTiers(se.tier,be.tier), errs=tally(se.findings).errors;
+  let cls;
+  if(causes.length) cls='incomplete';
+  else if(!sY.length&&scOk&&!chk.blocksNegated) cls='negated';
+  else if(added.length||cmp===1) cls='adds';
+  else if(cleared.length||(!added.length&&cmp===-1)) cls='reduced';
+  else cls='notreduced';
+  const c=OUTCOME_CLASSES[cls];
+  return {cls:cls,label:c.label,definition:c.definition,negatedLine:NEGATED_LINE,causes:causes,baselineYes:bY,scenarioYes:sY,added:added,cleared:cleared,
+    tierChange:cmp===null?'unknown':(cmp>0?'higher':(cmp<0?'lower':'same')),errorsOpen:errs,provisional:errs>0,provisionalText:errs>0?'Provisional: '+plural(errs,'error')+' open':''};
+}
+/* scenarioResult(record, scenario): everything the result page, the comparison and the printed report show, for one scenario. */
+function scenarioResult(r,sc){
+  const ev=evaluateScenario(r,sc), chk=substanceCheck(r,sc), rec=scRecOf(r,ev.applied.state);
+  const outcome=classifyOutcome(ev.baseline,ev.evaluation,chk);
+  return {evaluation:ev,check:chk,outcome:outcome,edition:FORM_EDITION,
+    tier:{baseline:ev.baseline.tier,scenario:ev.evaluation.tier,change:outcome.tierChange},
+    factors:{baseline:ev.baseline.factors,scenario:remainingFactors(rec,ev.evaluation.items,ev.evaluation.facts,chk)},
+    cost:costSlot(),statements:STATEMENTS.map(function(s){ return s.text; }),disclaimer:DISCLAIMER};
+}
+
 /* LEV-01 runs on the baseline (a scenario inherits the confirmations and cannot change them). LEV-02 reads the ten items through itemsOf(), which does not run the findings, so it cannot recurse into validate(). */
 rule('LEV-01','error',A_DATA,'Each area that decides an answer is confirmed complete','An empty table cannot show that nothing exists. Until the area is confirmed, an answer it decides that would otherwise be No is Undetermined. Omission and partial answers are within the penalty notice.','S01 PENALTY NOTICE; S01 Provisions 8 [sf328.md §2, §8]',function(r,ctx){
   if(ctx&&ctx.scenario) return [];
@@ -1129,7 +1326,7 @@ function baselineState(r){ const s=clone(r.baseline); delete s.complete; s.entit
    items[key] = {key, label, wording, live, answer, reasons[{rule,msg,go}], causes[{kind,msg,lever?,go?}]}
    answer is 'yes', 'no' or 'undetermined'. Yes wins over
    Undetermined; an unconfirmed area or a blank input gives Undetermined,
-   never No. tier and factors arrive with a later slice. */
+   never No. facts, tier and factors are from slice S8. */
 /* itemsOf(rec) reads the ten items for a record-shaped {entity, baseline} whose baseline carries its own `complete`.
    It does not run the findings, so a rule (LEV-02) can call it without recursing into validate(). */
 function itemsOf(rec){
@@ -1155,9 +1352,11 @@ function evaluate(state,complete,ctx){
   state=state||{}; complete=complete||{};
   const base=Object.assign({},state); delete base.entity; base.complete=complete;
   const rec={entity:state.entity||{},baseline:base,scenarios:[],dismissed:(ctx&&plainObj(ctx.dismissed))?ctx.dismissed:{}};
-  const items=itemsOf(rec);
-  const findings=validate(rec,ctx).filter(function(f){ return !f.item; });
-  return {items:items,facts:{},tier:null,factors:[],findings:findings};
+  const items=itemsOf(rec), facts=tierFacts(rec,items), tier=deriveTier(items,facts);
+  /* The tier reaches the rules (TIER family, KMP-04) only for a scenario: the baseline page shows no tier (S3 test). */
+  const vctx=(ctx&&ctx.scenario)?Object.assign({},ctx,{tier:tier,facts:facts}):ctx;
+  const findings=validate(rec,vctx).filter(function(f){ return !f.item; });
+  return {items:items,facts:facts,tier:tier,factors:remainingFactors(rec,items,facts,null),findings:findings};
 }
 function evaluateBaseline(r){ return evaluate(baselineState(r),r.baseline.complete); }
 
@@ -1421,15 +1620,16 @@ function setStep(id){
   applyStep();
 }
 /* Two views of an entity: the baseline steps, and the scenarios. Only one shows at a time. */
-let VIEW='baseline', SCN_ID='', SCN_EDIT=Object.create(null);
+let VIEW='baseline', SCN_ID='', SCN_TAB='edit', SCN_EDIT=Object.create(null);
 function setView(v){
-  if(v!=='baseline'&&v!=='scenarios') return;
-  VIEW=v; if(v==='scenarios') renderScenarios(); applyStep();
+  if(v!=='baseline'&&v!=='scenarios'&&v!=='compare') return;
+  VIEW=v; if(v==='scenarios') renderScenarios(); if(v==='compare') renderCompare(); applyStep(); applyScnTab();
 }
 function applyStep(){
-  const sc=VIEW==='scenarios';
+  const sc=VIEW!=='baseline';
   ['stepBar','stepHint','findPanel'].forEach(function(id){ const e=document.getElementById(id); if(e) e.classList.toggle('hidden',sc); });
-  const sv=document.getElementById('scenView'); if(sv) sv.classList.toggle('hidden',!sc);
+  const sv=document.getElementById('scenView'); if(sv) sv.classList.toggle('hidden',VIEW!=='scenarios');
+  const cv=document.getElementById('compareView'); if(cv) cv.classList.toggle('hidden',VIEW!=='compare');
   Array.prototype.forEach.call(document.querySelectorAll('#viewBar [data-view]'),function(b){ b.classList.toggle('on',b.dataset.view===VIEW); });
   Array.prototype.forEach.call(document.querySelectorAll('[data-stepcard]'),function(c){ c.classList.toggle('hidden',sc||c.dataset.stepcard!==STEP); });
   Array.prototype.forEach.call(document.querySelectorAll('#stepBar [data-step]'),function(b){ b.classList.toggle('on',b.dataset.step===STEP); b.setAttribute('aria-selected',b.dataset.step===STEP?'true':'false'); });
@@ -1495,6 +1695,11 @@ function renderEval(){
     +'<p class="small">Form edition: <b id="evalEdition">'+esc(FORM_EDITION)+'</b>. This page shows the ten Yes/No items of the form for the baseline recorded so far. An item that depends on an area not yet confirmed complete, or on a blank entry, is shown as Undetermined, never as No. There is no outcome class until a scenario exists.</p>'
     +'<div id="evalStatements"></div>'
     +'<table class="eval" id="evalTable"><thead><tr><th>Item</th><th>Form wording</th><th>Answer</th><th>Reasons</th></tr></thead><tbody>'+body+'</tbody></table>'
+    +'<h3 style="margin-top:12px">Instrument tier indication</h3><div id="evalTier"><p><b id="evalTierText">'+esc(ev.tier.text)+'</b>'+(ev.tier.indicated?' <span class="muted small">(basis '+esc(ev.tier.basis)+')</span>':'')+'</p>'
+    +'<p class="small" id="evalTierNotice">'+esc(TIER_NOTICE)+'</p>'+(ev.tier.usesVote?'<p class="small" id="evalVoteNote">'+esc(TIER_VOTE_NOTE)+'</p>':'')
+    +'<div class="small" id="evalCost">'+esc(costSlot().message)+'</div></div>'
+    +'<h3 style="margin-top:12px">Remaining 117.11(b) factors</h3><table class="eval" id="evalFactors"><thead><tr><th>Factor</th><th>Baseline</th></tr></thead><tbody>'
+    +ev.factors.map(function(f){ return '<tr data-factor="'+f.n+'"><td><b>'+esc(f.ref)+'</b> '+esc(f.text)+'</td><td data-status="'+esc(f.status)+'">'+esc(f.status)+'. '+esc(f.detail)+'</td></tr>'; }).join('')+'</tbody></table>'
     +(fnd.length?'<h3 style="margin-top:12px">Findings</h3>'+fnd.map(function(f){ return '<div class="find '+esc(f.sev)+'" data-rule="'+esc(f.rule)+'"><div class="fh">'+esc(f.title)+'</div><div>'+esc(f.msg)+'</div><div class="fr">'+esc(f.rule)+' \u00b7 '+esc(f.ref)+'</div></div>'; }).join(''):'');
   document.getElementById('evalStatements').appendChild(statementsEl(true));
 }
@@ -1519,6 +1724,9 @@ function onRowInput(e){
 function onEntityClick(e){
   const b=e.target.closest('button'); if(!b||!CUR) return;
   if(b.dataset.view){ setView(b.dataset.view); return; }
+  /* Page switch and print are navigation: they carry data-stab and data-sprint, not data-act, and create no change. */
+  if(b.dataset.stab){ SCN_TAB=b.dataset.stab==='result'?'result':'edit'; applyScnTab(); return; }
+  if(b.dataset.sprint){ const ps=curScn(); if(ps) printScenario(ps); return; }
   if(b.dataset.step){ setStep(b.dataset.step); return; }
   if(b.dataset.act==='addrow'&&listSpec(b.dataset.list)){
     const row=addLeverRow(CUR,b.dataset.list); touch(); renderLevers(); refreshFindings();
@@ -1547,10 +1755,10 @@ function curScn(){ return (CUR&&SCN_ID)?findScenario(CUR,SCN_ID):null; }
 function scnChip(s){ return '<span class="chip'+(s.status==='draft'?' info':'')+'">'+esc(SCN_STATUS_LABEL[s.status]||s.status)+'</span>'; }
 function scnListHtml(){
   const cards=CUR.scenarios.map(function(s){
-    const ev=evaluateScenario(CUR,s), ch=ev.diff.filter(function(x){ return x.change==='yes->no'||x.change==='no->yes'; });
+    const res=scenarioResult(CUR,s), ev=res.evaluation, ch=ev.diff.filter(function(x){ return x.change==='yes->no'||x.change==='no->yes'; });
     const locked=s.status==='adopted';
     return '<div class="dcard" data-scn="'+esc(s.id)+'"><h3>'+esc(txt(s.name)||'(unnamed scenario)')+'</h3>'
-      +'<div class="meta">'+scnChip(s)+'<span>'+esc(plural(s.ops.length,'change'))+'</span>'+(ch.length?'<span>Answers that differ: '+esc(ch.map(function(x){ return x.label; }).join(', '))+'</span>':'')+'</div>'
+      +'<div class="meta">'+scnChip(s)+'<span>'+esc(plural(s.ops.length,'change'))+'</span><span data-scn-class="'+esc(res.outcome.cls)+'">Outcome: '+esc(res.outcome.label)+'</span><span data-scn-tier="1">Tier indication: '+esc(tierShort(res.tier.scenario))+'</span>'+(ch.length?'<span>Answers that differ: '+esc(ch.map(function(x){ return x.label; }).join(', '))+'</span>':'')+'</div>'
       +(txt(s.description)?'<div class="small muted">'+esc(s.description)+'</div>':'')
       +'<div class="acts"><button class="btn primary small" type="button" data-act="sopen">Open</button>'
       +(locked?'':'<button class="btn small" type="button" data-act="srename">Rename</button>'
@@ -1649,6 +1857,116 @@ function scnFindHtml(ev){
   return '<h3>Cross-checks for this scenario</h3><div class="counts">'+countChips(t)+(t.info?'<span class="chip info">'+esc(plural(t.info,'note'))+'</span>':'')+'</div>'
     +f.map(function(x){ return '<div class="find '+esc(x.sev)+'" data-rule="'+esc(x.rule)+'"><div class="fh">'+esc(x.title)+'</div><div>'+esc(x.msg)+'</div><div class="fr">'+esc(x.rule)+' · '+esc(x.ref)+'</div></div>'; }).join('');
 }
+/* ── result page, comparison and printed report (slice S8; DESIGN.md sections 9 and 12) ──────────────────
+   Each view builds its HTML from scenarioResult(). All user text goes through esc(). The three required statements and the disclaimer
+   are the constants of section 9; every view shows them and the form edition. The order of scenarios is the order they were created;
+   nothing here sorts or marks a scenario by class, tier or outcome. Nothing here proposes a change. */
+function statementsHtml(){
+  return '<div class="statements" role="note">'+STATEMENTS.map(function(s){ return '<p data-statement="'+esc(s.id)+'">'+esc(s.text)+'</p>'; }).join('')
+    +'<p class="small muted" data-statement="disclaimer">'+esc(DISCLAIMER)+'</p></div>';
+}
+function answerChip(a){ const l=ANSWER_LABEL[a]||ANSWER_LABEL.undetermined; return '<span class="chip '+l[1]+'">'+esc(l[0])+'</span>'; }
+function tierShort(t){ return (t&&t.indicated)?(t.range?t.low+' to '+t.high:t.low):'not indicated yet'; }
+function itemLabels(keys){ return keys.map(function(k){ return FORM_ITEMS.find(function(i){ return i.key===k; }).label; }).join(', ')||'none'; }
+function outcomeHtml(res,pre){
+  const o=res.outcome;
+  let h='<div class="outcome" id="'+pre+'Outcome" data-class="'+esc(o.cls)+'"><p class="oc"><b id="'+pre+'Class">'+esc(o.label)+'</b>'
+    +(o.provisional&&o.cls!=='incomplete'?' <span class="chip warn" id="'+pre+'Prov">'+esc(o.provisionalText)+'</span>':'')+'</p>'
+    +'<p id="'+pre+'ClassDef">'+esc(o.definition)+'</p><p class="small" id="'+pre+'NegatedDef">'+esc(o.negatedLine)+'</p>';
+  if(o.causes.length) h+='<ul class="small" id="'+pre+'Causes">'+o.causes.map(function(c){ return '<li>'+esc(c.msg)+'</li>'; }).join('')+'</ul>';
+  else h+='<ul class="small" id="'+pre+'Lists"><li>Yes in the baseline: '+esc(itemLabels(o.baselineYes))+'.</li><li>Yes in this scenario: '+esc(itemLabels(o.scenarioYes))+'.</li>'
+    +'<li>Yes in the scenario and No in the baseline: '+esc(itemLabels(o.added))+'.</li><li>Yes in the baseline and No in the scenario: '+esc(itemLabels(o.cleared))+'.</li>'
+    +'<li>Instrument tier indication compared with the baseline: '+esc(o.tierChange)+'.</li></ul>';
+  return h+'</div>';
+}
+function diffTableHtml(res,pre){
+  const block=function(title,reasons,causes){ return (reasons.length||causes.length)?'<div class="small"><b>'+esc(title)+'</b></div>'
+    +reasons.map(function(x){ return '<div class="small"><b>'+esc(x.rule)+'</b> '+esc(x.msg)+'</div>'; }).join('')+causes.map(function(x){ return '<div class="small muted">'+esc(x.msg)+'</div>'; }).join(''):''; };
+  return '<table class="eval" id="'+pre+'DiffTable"><thead><tr><th>Item</th><th>Form wording</th><th>Baseline</th><th>Scenario</th><th>Change</th><th>Reasons</th></tr></thead><tbody>'
+    +res.evaluation.diff.map(function(d){
+      return '<tr data-item="'+esc(d.key)+'"><td>'+esc(d.label)+'</td><td>'+esc(d.wording)+'</td><td data-answer="'+esc(d.baseline)+'">'+answerChip(d.baseline)+'</td>'
+        +'<td data-answer="'+esc(d.scenario)+'">'+answerChip(d.scenario)+'</td><td data-change="'+esc(d.change)+'">'+esc(CHG_LABEL[d.change])+'</td>'
+        +'<td>'+block('Baseline',d.reasonsBaseline,d.causesBaseline)+block('Scenario',d.reasonsScenario,d.causesScenario)+'</td></tr>'; }).join('')+'</tbody></table>';
+}
+function factorsHtml(res,pre){
+  return '<table class="eval" id="'+pre+'Factors"><thead><tr><th>Factor</th><th>Baseline</th><th>Scenario</th></tr></thead><tbody>'
+    +res.factors.scenario.map(function(f,i){ const b=res.factors.baseline[i];
+      return '<tr data-factor="'+f.n+'"><td><b>'+esc(f.ref)+'</b> '+esc(f.text)+'</td><td data-status="'+esc(b.status)+'">'+esc(b.status)+'. '+esc(b.detail)+'</td><td data-status="'+esc(f.status)+'">'+esc(f.status)+'. '+esc(f.detail)+'</td></tr>'; }).join('')+'</tbody></table>';
+}
+function costHtml(res,pre){
+  const c=res.cost;
+  return '<div id="'+pre+'Cost" class="small">'+(c.entries.length?c.entries.map(function(e){ return '<div data-cost="1">'+esc(e.instrument)+': '+esc(e.figure)+' ('+esc(e.source.id)+', '+esc(e.source.title)+', '+esc(e.source.date)+', '+esc(e.source.pinpoint)+')</div>'; }).join(''):'<div data-rule="TIER-11">'+esc(c.message)+'</div>')
+    +(c.note?'<div>'+esc(c.note)+'</div>':'')+'</div>';
+}
+function tierHtml(res,pre){
+  const b=res.tier.baseline, s=res.tier.scenario;
+  const over=res.evaluation.evaluation.findings.filter(function(x){ return /^TIER-(06|07|08|09|10)$/.test(x.rule)&&!x.reviewed; });
+  return '<div id="'+pre+'Tier"><p>Baseline: <span id="'+pre+'TierBase">'+esc(b.text)+'</span></p>'
+    +'<p>This scenario: <b id="'+pre+'TierScn">'+esc(s.text)+'</b>'+(s.indicated?' <span class="muted small">(basis '+esc(s.basis)+')</span>':'')+'</p>'
+    +'<p class="small" id="'+pre+'TierNotice">'+esc(TIER_NOTICE)+'</p>'
+    +((b.usesVote||s.usesVote)?'<p class="small" id="'+pre+'VoteNote">'+esc(TIER_VOTE_NOTE)+'</p>':'')
+    +over.map(function(x){ return '<div class="find '+esc(x.sev)+'" data-rule="'+esc(x.rule)+'"><div class="fh">'+esc(x.title)+'</div><div>'+esc(x.msg)+'</div><div class="fr">'+esc(x.rule)+' · '+esc(x.ref)+'</div></div>'; }).join('')
+    +costHtml(res,pre)+'</div>';
+}
+function resFindingsHtml(res){
+  const all=res.evaluation.evaluation.findings.filter(function(x){ return !/^TIER-/.test(x.rule); }), f=all.filter(function(x){ return !x.reviewed; }), t=tally(all);
+  return '<div class="counts">'+countChips(t)+(t.info?'<span class="chip info">'+esc(plural(t.info,'note'))+'</span>':'')+'</div>'
+    +f.map(function(x){ return '<div class="find '+esc(x.sev)+'" data-rule="'+esc(x.rule)+'"><div class="fh">'+esc(x.title)+'</div><div>'+esc(x.msg)+'</div><div class="fr">'+esc(x.rule)+' · '+esc(x.ref)+'</div></div>'; }).join('');
+}
+function resultHtml(s,res){
+  return '<div class="entbar"><h2 id="resTitle" style="margin:0">Result: '+esc(txt(s.name)||'(unnamed scenario)')+'</h2>'+scnChip(s)
+    +'</div>'
+    +'<p class="small">Form edition: <b id="resEdition">'+esc(res.edition)+'</b>. This page evaluates only the changes entered in this scenario.</p>'
+    +'<div id="resStatements">'+statementsHtml()+'</div>'
+    +'<h3>Outcome</h3>'+outcomeHtml(res,'res')
+    +'<h3>The ten items: baseline and scenario</h3>'+diffTableHtml(res,'res')
+    +'<h3>Remaining 117.11(b) factors</h3>'+factorsHtml(res,'res')
+    +'<h3>Instrument tier indication</h3>'+tierHtml(res,'res')
+    +'<h3>Cross-checks for this scenario</h3>'+resFindingsHtml(res);
+}
+/* Comparison: the baseline and every scenario in creation order, side by side. */
+function compareHtml(r){
+  const list=Array.isArray(r.scenarios)?r.scenarios:[], be=evaluateBaseline(r), rs=list.map(function(s){ return scenarioResult(r,s); });
+  const head='<th>Baseline</th>'+list.map(function(s){ return '<th data-scn="'+esc(s.id)+'">'+esc(txt(s.name)||'(unnamed scenario)')+' '+scnChip(s)+'</th>'; }).join('');
+  const body=FORM_ITEMS.map(function(it){
+    return '<tr data-item="'+esc(it.key)+'"><td>'+esc(it.label)+'</td><td>'+answerChip(be.items[it.key].answer)+'</td>'
+      +rs.map(function(x,i){ const a=x.evaluation.evaluation.items[it.key].answer; return '<td data-scn="'+esc(list[i].id)+'" data-answer="'+esc(a)+'">'+answerChip(a)+'</td>'; }).join('')+'</tr>'; }).join('');
+  const cls='<tr data-row="class"><td>Outcome</td><td class="muted">None: the baseline has no outcome class</td>'
+    +rs.map(function(x,i){ const o=x.outcome; return '<td data-scn="'+esc(list[i].id)+'" data-class="'+esc(o.cls)+'">'+esc(o.label)+(o.provisional&&o.cls!=='incomplete'?' ('+esc(o.provisionalText)+')':'')+'</td>'; }).join('')+'</tr>';
+  const tr='<tr data-row="tier"><td>Instrument tier indication</td><td>'+esc(be.tier.text)+'</td>'
+    +rs.map(function(x,i){ return '<td data-scn="'+esc(list[i].id)+'">'+esc(x.tier.scenario.text)+'</td>'; }).join('')+'</tr>';
+  return '<h2>Compare scenarios</h2><p class="small">Form edition: <b id="compareEdition">'+esc(FORM_EDITION)+'</b>. The baseline and each scenario are shown in the order they were created. The tool evaluates only the changes you entered.</p>'
+    +'<div id="compareStatements">'+statementsHtml()+'</div>'
+    +(list.length?'<div class="tscroll"><table class="eval" id="compareTable"><thead><tr><th>Item</th>'+head+'</tr></thead><tbody>'+body+cls+tr+'</tbody></table></div>'
+      +'<p class="small" id="compareTierNotice">'+esc(TIER_NOTICE)+'</p>':'<div class="empty">No scenarios yet.</div>');
+}
+function renderCompare(){
+  const box=document.getElementById('compareView'); if(!box) return;
+  box.innerHTML=CUR?compareHtml(CUR):'';
+}
+/* Printed report for one scenario (the SF 328 tool's #printArea pattern). Every user string is escaped. */
+function printHtml(r,s){
+  const keep=CUR; CUR=r;
+  try{
+    const res=scenarioResult(r,s), t=tally(res.evaluation.evaluation.findings);
+    const ops=s.ops.map(function(o,i){ return '<tr><td>'+(i+1)+'</td><td>'+esc(describeOp(s,o))+'</td><td>'+esc(o.note)+'</td></tr>'; }).join('');
+    return '<h1>FOCI Prep Tool scenario report: '+esc(txt(r.entity.legalName)||'untitled entity')+'</h1>'
+      +'<p>Scenario: <b>'+esc(txt(s.name)||'(unnamed scenario)')+'</b> ('+esc(SCN_STATUS_LABEL[s.status]||s.status)+') · Form edition: <b id="printEdition">'+esc(res.edition)+'</b> · prepared with '+esc(PRODUCT)+' v'+esc(RELEASE_VERSION)+' on '+esc(todayIso())+'</p>'
+      +'<div id="printStatements">'+statementsHtml()+'</div>'
+      +'<h2>Outcome</h2>'+outcomeHtml(res,'prt')
+      +'<h2>Changes in this scenario</h2>'+(s.ops.length?'<table><tr><th>#</th><th>Change</th><th>Note</th></tr>'+ops+'</table>':'<p>No changes. An empty scenario is evaluated as the baseline.</p>')
+      +'<h2>The ten items</h2>'+diffTableHtml(res,'prt')
+      +'<h2>Remaining 117.11(b) factors</h2>'+factorsHtml(res,'prt')
+      +'<h2>Instrument tier indication</h2>'+tierHtml(res,'prt')
+      +'<h2>Cross-checks</h2><p>'+esc(plural(t.errors,'open error')+', '+plural(t.warnings,'open warning')+', '+t.reviewed+' reviewed.')+'</p>'+resFindingsHtml(res);
+  } finally { CUR=keep; }
+}
+function printScenario(s){
+  const pa=document.getElementById('printArea'); if(!pa||!CUR||!s) return;
+  pa.innerHTML=printHtml(CUR,s);
+  if(typeof window.print==='function'){ try{ window.print(); }catch(e){} }
+}
+
 /* Substance check on the scenario page (DESIGN.md section 12, item 6). The questions ask about facts; the page states what the answers
    are and whether the recorded structure reflects a Yes. It proposes nothing. */
 function scSectionHtml(s,editable){
@@ -1680,6 +1998,7 @@ function refreshSC(){
 function scnEditorHtml(s){
   const ap=applyScenario(CUR,s), editable=s.status==='draft';
   return '<div class="entbar"><button class="btn" type="button" id="scnBack" data-act="sback">All scenarios</button><h2 id="scnTitle" style="margin:0">'+esc(txt(s.name)||'(unnamed scenario)')+'</h2>'+scnChip(s)+'</div>'
+    +'<div id="scnEditPane">'
     +(editable?'':'<div class="hint">This scenario is '+esc(SCN_STATUS_LABEL[s.status]||s.status).toLowerCase()+' and cannot be edited.'+(s.status==='set aside'?' Restore it to a draft from the scenario list to edit it.':'')+'</div>')
     +'<div class="grid2"><div class="field"><label for="scnName">Name</label><input type="text" id="scnName" data-sname="1" value="'+esc(s.name)+'"'+(editable?'':' disabled')+'></div>'
     +'<div class="field"><label for="scnDesc">Description</label><textarea id="scnDesc" data-sdesc="1"'+(editable?'':' disabled')+'>'+esc(s.description)+'</textarea></div></div>'
@@ -1687,11 +2006,19 @@ function scnEditorHtml(s){
     +'<div class="hint">The baseline rows are listed with Change and Remove; Add puts a new row into the scenario. The baseline itself is not changed.</div>'
     +Object.keys(LEVERS).map(function(l){ const lv=LEVERS[l]; return '<div class="sect" data-slever="'+esc(l)+'"><h3>'+esc(lv.title)+'</h3>'+lv.lists.map(function(list){ return scnListBlock(s,ap,list,editable); }).join('')+'</div>'; }).join('')
     +scnSetHtml(s,ap,editable)
-    +'<div id="scnOps">'+scnOpsHtml(s,editable)+'</div>'+scSectionHtml(s,editable)+'<div id="scnDiffBox"></div><div id="scnFindBox"></div>';
+    +'<div id="scnOps">'+scnOpsHtml(s,editable)+'</div>'+scSectionHtml(s,editable)+'<div id="scnDiffBox"></div><div id="scnFindBox"></div></div>'
+    +'<div id="scnResult" class="hidden"></div>';
 }
 function refreshScnResults(){
   const s=curScn(); if(!s) return; const d=document.getElementById('scnDiffBox'), f=document.getElementById('scnFindBox'); if(!d||!f) return;
   const ev=evaluateScenario(CUR,s); d.innerHTML=scnDiffHtml(ev); f.innerHTML=scnFindHtml(ev); refreshSC();
+  const rr=document.getElementById('scnResult'); if(rr) rr.innerHTML=resultHtml(s,scenarioResult(CUR,s));
+}
+function applyScnTab(){
+  const bar=document.getElementById('scnPageBar'); if(bar) bar.classList.toggle('hidden',!(VIEW==='scenarios'&&SCN_ID!==''));
+  const ed=document.getElementById('scnEditPane'), rs=document.getElementById('scnResult'); if(!ed||!rs) return;
+  ed.classList.toggle('hidden',SCN_TAB==='result'); rs.classList.toggle('hidden',SCN_TAB!=='result');
+  [['scnTabEdit','edit'],['scnTabResult','result']].forEach(function(p){ const b=document.getElementById(p[0]); if(b){ b.classList.toggle('on',SCN_TAB===p[1]); b.setAttribute('aria-selected',SCN_TAB===p[1]?'true':'false'); } });
 }
 function refreshScnOps(){ const s=curScn(), o=document.getElementById('scnOps'); if(s&&o) o.innerHTML=scnOpsHtml(s,s.status==='draft'); }
 function updateScnMarks(){
@@ -1702,10 +2029,10 @@ function renderScenarios(){
   const box=document.getElementById('scenView'); if(!box) return;
   if(!CUR){ box.innerHTML=''; return; }
   const s=curScn();
-  if(!s){ SCN_ID=''; box.innerHTML=scnListHtml(); return; }
+  if(!s){ SCN_ID=''; box.innerHTML=scnListHtml(); applyScnTab(); return; }
   box.innerHTML=scnEditorHtml(s);
   document.getElementById('scnStatements').appendChild(statementsEl(true));
-  refreshScnResults();
+  refreshScnResults(); applyScnTab();
 }
 /* The value a row's field holds in the scenario now; an edit that leaves it unchanged makes no change. */
 function scnCurrentValue(s,list,rowId,field,role){
@@ -1749,11 +2076,11 @@ async function onScnClick(e){
   const act=b.dataset.act, card=b.closest('[data-scn]'), id=card?card.dataset.scn:SCN_ID, s=findScenario(CUR,id);
   if(act==='snew'){
     const name=await window.uiPrompt('Name this scenario.',{ok:'Create',required:true}); if(name==null) return;
-    const n=createScenario(CUR,name); if(!n) return; SCN_ID=n.id; SCN_EDIT=Object.create(null); touch(); renderScenarios(); return; }
+    const n=createScenario(CUR,name); if(!n) return; SCN_ID=n.id; SCN_TAB='edit'; SCN_EDIT=Object.create(null); touch(); renderScenarios(); return; }
   if(act==='scconfirm'){ if(!s||s.status!=='draft') return; if(confirmSubstanceCheck(CUR,s.id)){ touch(); refreshScnResults(); toast('Substance check confirmed for this version.'); } else toast('Answer every question, with a note for each Yes or Unsure, before confirming.'); return; }
-  if(act==='sback'){ SCN_ID=''; renderScenarios(); return; }
+  if(act==='sback'){ SCN_ID=''; SCN_TAB='edit'; renderScenarios(); return; }
   if(!s) return;
-  if(act==='sopen'){ SCN_ID=s.id; SCN_EDIT=Object.create(null); renderScenarios(); return; }
+  if(act==='sopen'){ SCN_ID=s.id; SCN_TAB='edit'; SCN_EDIT=Object.create(null); renderScenarios(); return; }
   if(act==='srename'){ const name=await window.uiPrompt('New name for this scenario.',{ok:'Rename',required:true,value:s.name}); if(name!=null&&renameScenario(CUR,s.id,name)){ touch(); renderScenarios(); } return; }
   if(act==='saside'){ if(setAsideScenario(CUR,s.id,s.status!=='set aside')){ touch(); renderScenarios(); } return; }
   if(act==='sdel'){
