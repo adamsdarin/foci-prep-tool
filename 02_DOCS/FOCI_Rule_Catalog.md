@@ -2,7 +2,7 @@
 
 Generated from `FOCI_Prep_Tool_v0.1.0.HTM` by `01_TOOL/make_rule_catalog.py`. Do not edit by hand; the check fails if this file and the build disagree.
 
-Form: SF 328 (Rev. 7/2026). 58 rules: 12 errors, 17 warnings, 29 notes.
+Form: SF 328 (Rev. 7/2026). 68 rules: 22 errors, 17 warnings, 29 notes.
 
 - **Error**: blocks adoption (and so export); the result is shown as provisional.
 - **Warning**: needs a human decision; can be marked reviewed with a note kept on the record.
@@ -124,3 +124,18 @@ Each rule's reason and reference are the text the tool shows beside the finding.
 | ID | Severity | Rule | Why | Reference |
 |---|---|---|---|---|
 | ADP-03 | Error | Every change still applies to the baseline | A change that cannot be applied leaves the scenario state unknown. | Tool data check |
+
+### Substance check
+
+| ID | Severity | Rule | Why | Reference |
+|---|---|---|---|---|
+| SC-00 | Error | Every substance-check question answered for the current version of the scenario | The check guards against foreign control kept outside the recorded structure; answers given for an earlier version do not cover the current one. | Product safeguard; S05 Encl. 3 para 3.a; S03 §117.11(c)(1) [reg_117_foci.md §1, §2] |
+| SC-01 | Error | A side letter or understanding is recorded as an arrangement | Q5 names side letters, understandings and arrangements, written or oral. | S01 Q5; S01 Definitions "Arrangement", "Understanding" [sf328.md §3, §5] |
+| SC-02 | Error | A veto or consent right is recorded as a control right | Q4 covers the power to control or direct any decisions, by contract or other means (OD-5). | S01 Q4; S01 Instructions Q4 NOTE [sf328.md §3, §4] |
+| SC-03 | Error | An observer with influence is recorded and reflected in Question 4 or 9 | "Influence" covers overt and covert efforts affecting decision-making; no source addresses observers (OD-4). | S01 Definitions "Influence"; S01 Q9; foci_sources.md G11, OQ-6 [sf328.md §5] |
+| SC-04 | Error | A nominee or proxy arrangement names the foreign principal | Q1 covers beneficial ownership; a seat or office held for a foreign person is a power under Q4. | S01 Q1; S01 Definitions "Beneficial Owner", "Nominee Share", "Proxy"; S12 §800.224(b) [sf328.md §5] |
+| SC-05 | Error | Funding dependence is recorded | Q6 and Q7 cover foreign debt and revenue; 117.11 lists financial viability independent of foreign interests as a measure and requires a VT or PA entity to be financed to operate independently. | S01 Q6, Q7; S03 §117.11(d)(1)(iii), (d)(2)(iv)(C) [sf328.md §3; reg_117_foci.md §3, §4] |
+| SC-06 | Error | A reporting line to a foreign person is recorded | Q4 covers the power to direct decisions; Q8 covers managers who hold positions with or represent foreign persons. | S01 Q4, Q8 [sf328.md §3] |
+| SC-07 | Error | Control kept while its form changes is reflected in Question 4 or 9 | FOCI is power, direct or indirect, whether or not exercised, by securities, contract or other means; an entity controlled by a foreign person is a foreign person. | S05 Encl. 3 para 3.a; S01 Instructions Q4 NOTE; S01 Definitions "Influence"; S12 §800.224(b) [reg_117_foci.md §1; lever_map.md §2] |
+| SC-08 | Error | A contingent or springing right is recorded | Q1 includes subscription; the Q6 instructions ask about convertible debentures; Q4 counts power whether or not exercised. | S01 Q1; S01 Instructions Q4 NOTE, Q6 [sf328.md §3, §4] |
+| SC-09 | Error | No substance-check answer left Unsure | The SF 328 is certified under 18 U.S.C. 1001; partial answers are within the penalty notice. Unsure also blocks Negated (DESIGN.md section 5). | S01 PENALTY NOTICE [sf328.md §8] |

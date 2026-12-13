@@ -270,7 +270,7 @@ function normalizeScenario(s){
     ['lever','list','rowId','path'].forEach(function(k){ q[k]=p[k]==null?'':String(p[k]); });
     q.row=plainObj(p.row)?p.row:null; q.fields=plainObj(p.fields)?p.fields:null; if(q.value==null) q.value=''; return q; });
   const sc=plainObj(s.sc)?s.sc:{};
-  o.sc=Object.assign({},sc,{answers:plainObj(sc.answers)?sc.answers:{},notes:plainObj(sc.notes)?sc.notes:{},confirmedRevision:(typeof sc.confirmedRevision==='number')?sc.confirmedRevision:null,confirmedAt:sc.confirmedAt==null?'':String(sc.confirmedAt)});
+  o.sc=Object.assign({},sc,{answers:plainObj(sc.answers)?sc.answers:{},notes:plainObj(sc.notes)?sc.notes:{},confirmedRevision:(typeof sc.confirmedRevision==='number')?sc.confirmedRevision:null,confirmedAt:sc.confirmedAt==null?'':String(sc.confirmedAt),confirmedKey:typeof sc.confirmedKey==='string'?sc.confirmedKey:''});
   o.dismissed=plainObj(s.dismissed)?s.dismissed:{};
   o.adoption=plainObj(s.adoption)?s.adoption:null;
   o.audit=Array.isArray(s.audit)?s.audit.filter(plainObj):[];
@@ -914,6 +914,155 @@ rule('ADP-03','error',A_ADP,'Every change still applies to the baseline','A chan
   ap.refused.forEach(function(x){ out.push({msg:'Change '+(x.index+1)+(x.field?' (field "'+x.field+'")':'')+' cannot be applied: '+x.reason+'.',key:x.opId+':refused:'+(x.field||'')}); });
   return out; });
 
+/* ── substance check (DESIGN.md section 6; rules SC-00 to SC-09) ──────────
+   Eight questions about facts, asked of every scenario. Answers are Yes, No or Unsure; a note is required for Yes and Unsure.
+   The check is tied to what it was answered against: the scenario's revision and a key over the scenario's changes, the baseline and the
+   profile. When either differs the check is stale, and a stale (or unconfirmed) check counts as not answered for every purpose. */
+const A_SC='Substance check';
+const SC_VALUES=['yes','no','unsure'];
+const SC_LABEL={yes:'Yes',no:'No',unsure:'Unsure'};
+const SC_QUESTIONS=[
+  {id:'SC-1',rule:'SC-01',text:'Alongside this scenario, does any side letter, understanding (written or oral, express or implied) or other arrangement with a foreign person exist or is one proposed, including one that keeps, restores or compensates for something the scenario removes?',yes:'An arrangement within Q5\'s own words exists.',basis:'S01 Q5; Definitions "Arrangement", "Understanding"'},
+  {id:'SC-2',rule:'SC-02',text:'After these changes, does any foreign person hold a right, in governance documents, a contract, an investor or lender agreement or informally, to veto, block, approve or consent to any decision of the entity, or to require it to act or not act?',yes:'A power over decisions exists.',basis:'S01 Q4; Instructions Q4 and NOTE; OD-5'},
+  {id:'SC-3',rule:'SC-03',text:'Does any foreign person, or anyone appointed by or acting for one, attend governing-body or committee meetings or receive board materials as an observer, adviser or similar, and could that person affect the entity\'s decisions (for example by being consulted, or able to delay, recommend or object)?',yes:'Influence through a seat that is not a vote.',basis:'S01 Definitions "Influence"; Q9; G11; OD-4'},
+  {id:'SC-4',rule:'SC-04',text:'Does any person hold shares, votes, a board seat or an office as nominee, proxy, trustee or agent for a foreign person, or under a foreign person\'s direction?',yes:'Ownership or a position is held for a foreign principal.',basis:'S01 Q1; Definitions "Beneficial Owner", "Nominee Share", "Proxy"; S12 §800.224(b)'},
+  {id:'SC-5',rule:'SC-05',text:'Does the entity depend on a foreign person for funding, credit, guarantees, revenue or other financial support it needs to operate, including support proposed to replace what the scenario removes?',yes:'Financial dependence on a foreign person.',basis:'S01 Q6, Q7; S03 §117.11(d)(1)(iii), (d)(2)(iv)(C)'},
+  {id:'SC-6',rule:'SC-06',text:'Does any U.S. officer, director, manager or employee report to, take direction from, or need the approval of a foreign person (including officers of a foreign parent or affiliate) on the entity\'s business?',yes:'A foreign person can direct the entity\'s people.',basis:'S01 Q4, Q8'},
+  {id:'SC-7',rule:'SC-07',text:'Do any of this scenario\'s changes move a foreign person\'s power or interest into a different form (for example shares into debt, options or a trust; a board seat into an observer or adviser role; a direct holding into an intermediary; an office into a consulting agreement) while that person keeps the ability to direct or influence the entity?',yes:'Foreign control kept in a new form.',basis:'S05 Encl. 3 para 3.a; S01 Instructions Q4 NOTE; S12 §800.224(b)'},
+  {id:'SC-8',rule:'SC-08',text:'Does any foreign person hold an option, warrant, conversion right, buy-back, reversion or other right that would give, restore or increase ownership or control on an event or at its choice?',yes:'Contingent control or ownership.',basis:'S01 Q1 ("subscribe"); Instructions Q4 NOTE, Q6'}
+];
+const SC_IDS=SC_QUESTIONS.map(function(q){ return q.id; });
+function scQuestion(id){ return SC_QUESTIONS.find(function(q){ return q.id===id; })||null; }
+/* A canonical string (sorted keys) and a 53-bit hash of it: a change detector, not a security measure. */
+function stableString(v){
+  if(v===null||typeof v!=='object') return JSON.stringify(v===undefined?null:v);
+  if(Array.isArray(v)) return '['+v.map(stableString).join(',')+']';
+  return '{'+Object.keys(v).sort().map(function(k){ return JSON.stringify(k)+':'+stableString(v[k]); }).join(',')+'}';
+}
+function hash53(str){
+  let h1=0xdeadbeef,h2=0x41c6ce57;
+  for(let i=0;i<str.length;i++){ const c=str.charCodeAt(i); h1=Math.imul(h1^c,2654435761); h2=Math.imul(h2^c,1597334677); }
+  h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);
+  h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);
+  return (4294967296*(2097151&h2)+(h1>>>0)).toString(16);
+}
+/* The staleness key: what the answers were given against (the scenario's changes, the baseline, the profile). */
+function scKey(record,s){
+  if(!record||!s) return '';
+  return hash53(stableString({o:Array.isArray(s.ops)?s.ops:[],b:record.baseline||null,e:record.entity||null}));
+}
+function scAnswersOf(s){
+  const a=(s&&s.sc&&plainObj(s.sc.answers))?s.sc.answers:{}, out={};
+  SC_IDS.forEach(function(id){ const v=hasOwn(a,id)?a[id]:''; out[id]=SC_VALUES.indexOf(v)>=0?v:''; });
+  return out;
+}
+function scNoteOf(s,id){ const n=(s&&s.sc&&plainObj(s.sc.notes)&&hasOwn(s.sc.notes,id))?s.sc.notes[id]:''; return txt(n); }
+function scConfirmed(s){ return !!(s&&s.sc&&typeof s.sc.confirmedRevision==='number'); }
+function scCurrent(record,s){
+  if(!scConfirmed(s)) return false;
+  return s.sc.confirmedRevision===s.revision&&txt(s.sc.confirmedKey)!==''&&s.sc.confirmedKey===scKey(record,s);
+}
+/* The answers that count: all of them when the check is current, none otherwise. Rules SC-01 to SC-09 read only these. */
+function scEffective(record,s){ const a=scAnswersOf(s), out={}, cur=scCurrent(record,s); SC_IDS.forEach(function(id){ out[id]=cur?a[id]:''; }); return out; }
+/* Is a Yes reflected in the recorded structure (section 6, column "Must be reflected as")? r is a record-shaped state; it holds its ten items. */
+const SC_RIGHT={veto:'Veto or consent over decisions',observer:'Observer or attendance right',elect:'Elect or appoint directors',binding:'Binding authority to act for the entity'};
+const SC_REFLECT={
+  'SC-1':function(r,it){ return it['5'].answer==='yes'; },
+  'SC-2':function(r){ return foreignRightsOf(r,[SC_RIGHT.veto]).length>0; },
+  'SC-3':function(r,it){ return foreignRightsOf(r,[SC_RIGHT.observer]).length>0&&(it['4'].answer==='yes'||it['9'].answer==='yes'); },
+  'SC-4':function(r){ return rows(r,'baseline.owners').some(function(x){ return x.nominee===true&&txt(x.beneficialOwner)!==''; })||foreignRightsOf(r,[SC_RIGHT.elect,SC_RIGHT.binding]).length>0; },
+  'SC-5':function(r,it){ return ['5','6','7a','7b','9'].some(function(k){ return it[k].answer==='yes'; }); },
+  'SC-6':function(r){ return rows(r,'baseline.people').some(function(x){ return x.reportsToForeign===true||txt(x.foreignRole)!==''; }); },
+  'SC-7':function(r,it){ return it['4'].answer==='yes'||it['9'].answer==='yes'; },
+  'SC-8':function(r){ return rows(r,'baseline.owners').some(function(x){ return txt(x.contingent)!==''; })||rows(r,'baseline.debts').some(function(x){ return x.convertible===true; }); }
+};
+function scRecOf(record,state){ const base=Object.assign({},state); delete base.entity; base.complete=(record&&record.baseline&&record.baseline.complete)||{}; return {entity:state.entity||{},baseline:base,scenarios:[],dismissed:{}}; }
+/* substanceCheck(record, scenario) -> the state of the check, for the outcome (S8) and adoption (S10). Pure; reads, never writes.
+   answered: every question has an answer and each Yes or Unsure a note. current: confirmed for this revision and this key.
+   complete: answered and current (the condition SC-00 tests). blocksNegated: true unless the check is complete and every answer is No.
+   questions[i].reflected: for a Yes, whether the recorded structure reflects it (true or false), otherwise null; it is computed from the
+   answer as given. counted: the answer counts (the check is current). blocksAdoption: not complete, any Unsure, or a Yes not reflected. */
+function substanceCheck(record,s){
+  const ans=scAnswersOf(s), cur=scCurrent(record,s), conf=scConfirmed(s), key=scKey(record,s);
+  const missing=[], needNote=[];
+  SC_IDS.forEach(function(id){ if(ans[id]==='') missing.push(id); else if(ans[id]!=='no'&&scNoteOf(s,id)==='') needNote.push(id); });
+  const answered=missing.length===0&&needNote.length===0, stale=conf&&!cur, complete=answered&&cur;
+  let rec=null, items=null;
+  if(record&&record.baseline&&s){ try{ rec=scRecOf(record,applyScenario(record,s).state); items=itemsOf(rec); }catch(e){ rec=null; items=null; } }
+  const questions=SC_QUESTIONS.map(function(q){
+    const a=ans[q.id]; let refl=null;
+    if(a==='yes'){ try{ refl=(rec&&items)?!!SC_REFLECT[q.id](rec,items):false; }catch(e){ refl=false; } }
+    return {id:q.id,rule:q.rule,answer:a,note:scNoteOf(s,q.id),reflected:refl,counted:cur};
+  });
+  const yes=SC_IDS.filter(function(id){ return ans[id]==='yes'; }), unsure=SC_IDS.filter(function(id){ return ans[id]==='unsure'; });
+  const unreflected=questions.filter(function(x){ return x.reflected===false; }).map(function(x){ return x.id; });
+  const causes=[];
+  if(missing.length) causes.push({code:'blank',ids:missing.slice(),msg:plural(missing.length,'substance-check question')+' not answered ('+missing.join(', ')+').'});
+  if(needNote.length) causes.push({code:'note',ids:needNote.slice(),msg:'A note is missing for '+needNote.join(', ')+' (a Yes or Unsure needs one).'});
+  if(stale) causes.push({code:'stale',ids:[],msg:'The answers were given for an earlier version of this scenario or of the baseline.'});
+  else if(!conf&&answered) causes.push({code:'unconfirmed',ids:[],msg:'The answers have not been confirmed for this version of the scenario.'});
+  const reasons=[];
+  if(!complete) reasons.push({code:'incomplete',msg:'The check is not complete and current, so it counts as not answered.'});
+  else { yes.forEach(function(id){ reasons.push({code:'yes',id:id,msg:id+' is Yes.'}); }); unsure.forEach(function(id){ reasons.push({code:'unsure',id:id,msg:id+' is Unsure.'}); }); }
+  const adopt=[];
+  if(!complete) adopt.push({code:'incomplete',msg:'The check is not complete and current.'});
+  unsure.forEach(function(id){ adopt.push({code:'unsure',id:id,msg:id+' is Unsure.'}); });
+  unreflected.forEach(function(id){ adopt.push({code:'unreflected',id:id,msg:id+' is Yes and is not reflected in the recorded structure.'}); });
+  return {total:SC_IDS.length,answeredCount:SC_IDS.length-missing.length,missing:missing,needNote:needNote,answered:answered,confirmed:conf,current:cur,stale:stale,complete:complete,key:key,
+    questions:questions,yes:yes,unsure:unsure,unreflected:unreflected,causes:causes,
+    blocksNegated:reasons.length>0,blockReasons:reasons,blocksAdoption:adopt.length>0,adoptionReasons:adopt};
+}
+/* Change APIs, on the user's own action; a draft only. An edit to an answer or a note withdraws the confirmation. */
+function scBlank(){ return {answers:{},notes:{},confirmedRevision:null,confirmedAt:'',confirmedKey:''}; }
+function scWithdraw(s){ s.sc.confirmedRevision=null; s.sc.confirmedKey=''; s.sc.confirmedAt=''; }
+function setScAnswer(r,scId,qid,value){
+  const s=findScenario(r,scId); if(!s||s.status!=='draft'||!scQuestion(qid)) return false;
+  const v=value==null?'':String(value); if(v!==''&&SC_VALUES.indexOf(v)<0) return false;
+  if(!plainObj(s.sc)) s.sc=scBlank();
+  if(!plainObj(s.sc.answers)) s.sc.answers={};
+  if(scAnswersOf(s)[qid]===v) return true;
+  if(v==='') delete s.sc.answers[qid]; else s.sc.answers[qid]=v;
+  scWithdraw(s); scnAudit(s,'Substance check answered',qid+': '+(v?SC_LABEL[v]:'cleared')); r.updated=nowIso(); return true;
+}
+function setScNote(r,scId,qid,text){
+  const s=findScenario(r,scId); if(!s||s.status!=='draft'||!scQuestion(qid)) return false;
+  if(!plainObj(s.sc)) s.sc=scBlank();
+  if(!plainObj(s.sc.notes)) s.sc.notes={};
+  const t=text==null?'':String(text); if(hasOwn(s.sc.notes,qid)?s.sc.notes[qid]===t:t==='') return true;
+  s.sc.notes[qid]=t; scWithdraw(s); s.updated=nowIso(); r.updated=nowIso(); return true;
+}
+function confirmSubstanceCheck(r,scId){
+  const s=findScenario(r,scId); if(!s||s.status!=='draft') return false;
+  if(!substanceCheck(r,s).answered) return false;
+  s.sc.confirmedRevision=s.revision; s.sc.confirmedKey=scKey(r,s); s.sc.confirmedAt=nowIso();
+  scnAudit(s,'Substance check confirmed','revision '+s.revision); r.updated=nowIso(); return true;
+}
+/* Rules: scenario evaluation only. SC-00 reads the check as given; SC-01 to SC-09 read only the answers that count (a stale or unconfirmed check gives none). */
+function scScenarioCtx(ctx){ return (ctx&&ctx.scenario&&ctx.record)?ctx.scenario:null; }
+rule('SC-00','error',A_SC,'Every substance-check question answered for the current version of the scenario','The check guards against foreign control kept outside the recorded structure; answers given for an earlier version do not cover the current one.','Product safeguard; S05 Encl. 3 para 3.a; S03 §117.11(c)(1) [reg_117_foci.md §1, §2]',function(r,ctx){
+  const s=scScenarioCtx(ctx); if(!s) return [];
+  const sc=substanceCheck(ctx.record,s);
+  return sc.causes.map(function(c){ return {msg:c.msg,go:c.ids.length?'sc-q-'+c.ids[0]:'scnSC',key:c.code}; }); });
+function scConsistency(n,id,title,why,ref,msg){
+  rule(id,'error',A_SC,title,why,ref,function(r,ctx){
+    const s=scScenarioCtx(ctx); if(!s) return [];
+    const qid='SC-'+n; if(scEffective(ctx.record,s)[qid]!=='yes') return [];
+    if(SC_REFLECT[qid](r,itemsOf(r))) return [];
+    return [{msg:msg,go:'sc-q-'+qid,key:qid}]; });
+}
+scConsistency(1,'SC-01','A side letter or understanding is recorded as an arrangement','Q5 names side letters, understandings and arrangements, written or oral.','S01 Q5; S01 Definitions "Arrangement", "Understanding" [sf328.md §3, §5]','SC-1 is Yes and Question 5 is not Yes.');
+scConsistency(2,'SC-02','A veto or consent right is recorded as a control right','Q4 covers the power to control or direct any decisions, by contract or other means (OD-5).','S01 Q4; S01 Instructions Q4 NOTE [sf328.md §3, §4]','SC-2 is Yes and no foreign right of kind veto or consent exists.');
+scConsistency(3,'SC-03','An observer with influence is recorded and reflected in Question 4 or 9','"Influence" covers overt and covert efforts affecting decision-making; no source addresses observers (OD-4).','S01 Definitions "Influence"; S01 Q9; foci_sources.md G11, OQ-6 [sf328.md §5]','SC-3 is Yes and either no observer right is recorded or neither Question 4 nor Question 9 is Yes.');
+scConsistency(4,'SC-04','A nominee or proxy arrangement names the foreign principal','Q1 covers beneficial ownership; a seat or office held for a foreign person is a power under Q4.','S01 Q1; S01 Definitions "Beneficial Owner", "Nominee Share", "Proxy"; S12 §800.224(b) [sf328.md §5]','SC-4 is Yes and no owner is recorded as nominee with a beneficial owner filled, and no foreign elect/appoint or binding-authority right exists.');
+scConsistency(5,'SC-05','Funding dependence is recorded','Q6 and Q7 cover foreign debt and revenue; 117.11 lists financial viability independent of foreign interests as a measure and requires a VT or PA entity to be financed to operate independently.','S01 Q6, Q7; S03 §117.11(d)(1)(iii), (d)(2)(iv)(C) [sf328.md §3; reg_117_foci.md §3, §4]','SC-5 is Yes and none of Question 5, 6, 7a, 7b or 9 is Yes.');
+scConsistency(6,'SC-06','A reporting line to a foreign person is recorded','Q4 covers the power to direct decisions; Q8 covers managers who hold positions with or represent foreign persons.','S01 Q4, Q8 [sf328.md §3]','SC-6 is Yes and no person is recorded as reporting to a foreign person or as holding a position with one.');
+scConsistency(7,'SC-07','Control kept while its form changes is reflected in Question 4 or 9','FOCI is power, direct or indirect, whether or not exercised, by securities, contract or other means; an entity controlled by a foreign person is a foreign person.','S05 Encl. 3 para 3.a; S01 Instructions Q4 NOTE; S01 Definitions "Influence"; S12 §800.224(b) [reg_117_foci.md §1; lever_map.md §2]','SC-7 is Yes and neither Question 4 nor Question 9 is Yes.');
+scConsistency(8,'SC-08','A contingent or springing right is recorded','Q1 includes subscription; the Q6 instructions ask about convertible debentures; Q4 counts power whether or not exercised.','S01 Q1; S01 Instructions Q4 NOTE, Q6 [sf328.md §3, §4]','SC-8 is Yes and no owner has a contingent right filled and no debt is convertible.');
+rule('SC-09','error',A_SC,'No substance-check answer left Unsure','The SF 328 is certified under 18 U.S.C. 1001; partial answers are within the penalty notice. Unsure also blocks Negated (DESIGN.md section 5).','S01 PENALTY NOTICE [sf328.md §8]',function(r,ctx){
+  const s=scScenarioCtx(ctx); if(!s) return [];
+  const a=scEffective(ctx.record,s);
+  return SC_IDS.filter(function(id){ return a[id]==='unsure'; }).map(function(id){ return {msg:id+' is Unsure.',go:'sc-q-'+id,key:id}; }); });
+
 /* LEV-01 runs on the baseline (a scenario inherits the confirmations and cannot change them). LEV-02 reads the ten items through itemsOf(), which does not run the findings, so it cannot recurse into validate(). */
 rule('LEV-01','error',A_DATA,'Each area that decides an answer is confirmed complete','An empty table cannot show that nothing exists. Until the area is confirmed, an answer it decides that would otherwise be No is Undetermined. Omission and partial answers are within the penalty notice.','S01 PENALTY NOTICE; S01 Provisions 8 [sf328.md §2, §8]',function(r,ctx){
   if(ctx&&ctx.scenario) return [];
@@ -1090,7 +1239,7 @@ function findScenario(r,id){ return (r&&Array.isArray(r.scenarios))?(r.scenarios
 function blankScenario(name,description){
   const t=nowIso();
   return {id:uid('scn'),name:txt(name),description:description==null?'':String(description),created:t,updated:t,status:'draft',revision:0,ops:[],
-    sc:{answers:{},notes:{},confirmedRevision:null,confirmedAt:''},dismissed:{},adoption:null,audit:[{ts:t,action:'Created',detail:''}]};
+    sc:{answers:{},notes:{},confirmedRevision:null,confirmedAt:'',confirmedKey:''},dismissed:{},adoption:null,audit:[{ts:t,action:'Created',detail:''}]};
 }
 function scnAudit(s,action,detail){ if(!Array.isArray(s.audit)) s.audit=[]; s.audit.push({ts:nowIso(),action:action,detail:detail||''}); s.updated=nowIso(); }
 function createScenario(r,name,description){
@@ -1500,6 +1649,34 @@ function scnFindHtml(ev){
   return '<h3>Cross-checks for this scenario</h3><div class="counts">'+countChips(t)+(t.info?'<span class="chip info">'+esc(plural(t.info,'note'))+'</span>':'')+'</div>'
     +f.map(function(x){ return '<div class="find '+esc(x.sev)+'" data-rule="'+esc(x.rule)+'"><div class="fh">'+esc(x.title)+'</div><div>'+esc(x.msg)+'</div><div class="fr">'+esc(x.rule)+' · '+esc(x.ref)+'</div></div>'; }).join('');
 }
+/* Substance check on the scenario page (DESIGN.md section 12, item 6). The questions ask about facts; the page states what the answers
+   are and whether the recorded structure reflects a Yes. It proposes nothing. */
+function scSectionHtml(s,editable){
+  const ans=scAnswersOf(s);
+  return '<div class="sect" id="scnSC"><h3>Substance check</h3>'
+    +'<div class="hint">Asked about the structure as it would stand after this scenario\'s changes, including when there are none. Answer each question Yes, No or Unsure; a Yes or Unsure needs a note. The answers are kept for this version of the scenario and of the baseline.</div>'
+    +'<div class="find error hidden" id="scStale" role="alert"><div class="fh">These answers are out of date</div><div>The answers were given for an earlier version of this scenario or of the baseline. They count as not answered until they are confirmed again.</div></div>'
+    +SC_QUESTIONS.map(function(q){
+      return '<div class="srow" id="sc-q-'+esc(q.id)+'" data-scqrow="'+esc(q.id)+'"><div class="sh"><b>'+esc(q.id)+'</b><span>'+esc(q.text)+'</span></div>'
+        +'<div class="hint">A Yes means: '+esc(q.yes)+' Basis: '+esc(q.basis)+'.</div>'
+        +'<div class="scn-actions" role="radiogroup" aria-label="'+esc(q.id)+'">'+SC_VALUES.map(function(v){
+          const id='sc-'+q.id+'-'+v;
+          return '<label class="cbf" for="'+esc(id)+'"><input type="radio" id="'+esc(id)+'" name="scq-'+esc(q.id)+'" value="'+esc(v)+'" data-scq="'+esc(q.id)+'"'+(ans[q.id]===v?' checked':'')+(editable?'':' disabled')+'> '+esc(SC_LABEL[v])+'</label>'; }).join('')+'</div>'
+        +'<div class="field"><label for="sc-note-'+esc(q.id)+'">Note (required for Yes and Unsure)</label><textarea id="sc-note-'+esc(q.id)+'" data-scnote="'+esc(q.id)+'"'+(editable?'':' disabled')+'>'+esc(scNoteOf(s,q.id))+'</textarea></div>'
+        +'<div class="small" id="sc-ref-'+esc(q.id)+'"></div></div>'; }).join('')
+    +'<div class="scn-actions"><button class="btn primary" type="button" id="scConfirm" data-act="scconfirm"'+(editable?'':' disabled')+'>Confirm these answers</button><span class="small" id="scStatus"></span></div></div>';
+}
+function refreshSC(){
+  const s=curScn(); if(!s||!CUR) return; const box=document.getElementById('scnSC'); if(!box) return;
+  const c=substanceCheck(CUR,s);
+  const st=document.getElementById('scStale'); if(st) st.classList.toggle('hidden',!c.stale);
+  const sl=document.getElementById('scStatus');
+  if(sl) sl.textContent=c.complete?('Confirmed for this version of the scenario ('+c.answeredCount+' of '+c.total+' answered).'):(c.causes.length?c.causes.map(function(x){ return x.msg; }).join(' '):'');
+  c.questions.forEach(function(q){
+    const el=document.getElementById('sc-ref-'+q.id); if(!el) return;
+    el.innerHTML=q.reflected===true?'<span class="chip ok" data-reflected="yes">Reflected in the recorded structure</span>'
+      :q.reflected===false?'<span class="chip err" data-reflected="no">Not reflected in the recorded structure</span> <span class="muted">'+esc(q.rule)+'</span>':''; });
+}
 function scnEditorHtml(s){
   const ap=applyScenario(CUR,s), editable=s.status==='draft';
   return '<div class="entbar"><button class="btn" type="button" id="scnBack" data-act="sback">All scenarios</button><h2 id="scnTitle" style="margin:0">'+esc(txt(s.name)||'(unnamed scenario)')+'</h2>'+scnChip(s)+'</div>'
@@ -1510,11 +1687,11 @@ function scnEditorHtml(s){
     +'<div class="hint">The baseline rows are listed with Change and Remove; Add puts a new row into the scenario. The baseline itself is not changed.</div>'
     +Object.keys(LEVERS).map(function(l){ const lv=LEVERS[l]; return '<div class="sect" data-slever="'+esc(l)+'"><h3>'+esc(lv.title)+'</h3>'+lv.lists.map(function(list){ return scnListBlock(s,ap,list,editable); }).join('')+'</div>'; }).join('')
     +scnSetHtml(s,ap,editable)
-    +'<div id="scnOps">'+scnOpsHtml(s,editable)+'</div><div id="scnDiffBox"></div><div id="scnFindBox"></div>';
+    +'<div id="scnOps">'+scnOpsHtml(s,editable)+'</div>'+scSectionHtml(s,editable)+'<div id="scnDiffBox"></div><div id="scnFindBox"></div>';
 }
 function refreshScnResults(){
   const s=curScn(); if(!s) return; const d=document.getElementById('scnDiffBox'), f=document.getElementById('scnFindBox'); if(!d||!f) return;
-  const ev=evaluateScenario(CUR,s); d.innerHTML=scnDiffHtml(ev); f.innerHTML=scnFindHtml(ev);
+  const ev=evaluateScenario(CUR,s); d.innerHTML=scnDiffHtml(ev); f.innerHTML=scnFindHtml(ev); refreshSC();
 }
 function refreshScnOps(){ const s=curScn(), o=document.getElementById('scnOps'); if(s&&o) o.innerHTML=scnOpsHtml(s,s.status==='draft'); }
 function updateScnMarks(){
@@ -1557,6 +1734,8 @@ function scnEditSet(s,el){
 function onScnInput(e){
   const el=e.target, d=el&&el.dataset; if(!d||!CUR) return;
   const s=curScn(); if(!s||s.status!=='draft') return;
+  if(d.scq){ if(el.checked&&setScAnswer(CUR,s.id,d.scq,el.value)){ touch(); refreshScnResults(); } return; }
+  if(d.scnote){ if(setScNote(CUR,s.id,d.scnote,el.value)){ touch(); refreshScnResults(); } return; }
   if(d.snote){ const no=s.ops.find(function(o){ return o&&o.id===d.snote; }); if(no&&no.note!==txt(el.value)&&scenarioUpdateOp(CUR,s.id,d.snote,{note:el.value})) touch(); return; }
   if(d.sdesc){ if(s.description!==el.value&&setScenarioDescription(CUR,s.id,el.value)) touch(); return; }
   if(d.sname){ if(e.type==='change'&&txt(el.value)&&renameScenario(CUR,s.id,el.value)){ touch(); document.getElementById('scnTitle').textContent=txt(s.name); } return; }
@@ -1565,11 +1744,13 @@ function onScnInput(e){
   if(changed){ touch(); refreshScnOps(); refreshScnResults(); updateScnMarks(); }
 }
 async function onScnClick(e){
-  const b=e.target.closest('button'); if(!b||!CUR||!b.dataset.act) return;
+  const b=e.target.closest('button'); if(!b||!CUR) return;
+  if(!b.dataset.act) return;
   const act=b.dataset.act, card=b.closest('[data-scn]'), id=card?card.dataset.scn:SCN_ID, s=findScenario(CUR,id);
   if(act==='snew'){
     const name=await window.uiPrompt('Name this scenario.',{ok:'Create',required:true}); if(name==null) return;
     const n=createScenario(CUR,name); if(!n) return; SCN_ID=n.id; SCN_EDIT=Object.create(null); touch(); renderScenarios(); return; }
+  if(act==='scconfirm'){ if(!s||s.status!=='draft') return; if(confirmSubstanceCheck(CUR,s.id)){ touch(); refreshScnResults(); toast('Substance check confirmed for this version.'); } else toast('Answer every question, with a note for each Yes or Unsure, before confirming.'); return; }
   if(act==='sback'){ SCN_ID=''; renderScenarios(); return; }
   if(!s) return;
   if(act==='sopen'){ SCN_ID=s.id; SCN_EDIT=Object.create(null); renderScenarios(); return; }

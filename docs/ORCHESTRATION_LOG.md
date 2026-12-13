@@ -34,3 +34,6 @@ This log records each delegated task: its date, what was done, which agent and m
 | 2026-12-12 | S6 scenario engine (apply, diff, evaluate), scenario editor, ADP-03, Q4-02/Q7-02/ORG-01 wired to real scenarios, setComplete audit fix | implementer | sonnet | done, about 199k tokens | none |
 | 2026-12-13 | S6 tests: T5 engine, scenario integration and lifecycle UI, T10 basics (838 pass). Run interrupted by a session restart and resumed. Note: it deleted its own temp copy through Python after a delete-confirmation hook; packets now say stop on any hook | test-writer | sonnet | done | none |
 | 2026-12-13 | S6 verify and commit | mechanic | haiku | done | none |
+| 2026-12-13 | S7 substance check: SC-1 to SC-9 questions, SC-00 to SC-09 rules, staleness key, blocking function for Negated and adoption, scenario-page UI | implementer | sonnet | done, about 117k tokens; stopped correctly when a hook blocked a cleanup delete | none |
+| 2026-12-13 | S7 tests: T3 for SC rules, T6 blocking and staleness, reflected status, UI, T10 phrase lint (988 pass) | test-writer | sonnet | done | none |
+| 2026-12-13 | S7 verify and commit | mechanic | haiku | done | none |
