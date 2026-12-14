@@ -6,4 +6,4 @@ A standalone, offline, single-file HTML tool for preparing a Foreign Ownership, 
 
 **Drafting aid only.** DCSA decides whether an entity is under FOCI and how it must be mitigated. The SF 328 is certified under 18 U.S.C. § 1001, and its answers must reflect the structure actually adopted.
 
-License: MIT.
+License: MIT, for the code, markup and stylesheets written for this project. It does not cover the SF 328 itself, which is a work of the U.S. Government.

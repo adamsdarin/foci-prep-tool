@@ -19,10 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-This licence covers the application code, markup and stylesheets written for
-this project. It does not cover the third-party components embedded in the
-shipped HTML file, which keep their own licences (see THIRD_PARTY_NOTICES.md).
-It does not cover the SF 328 itself, which is a work of the U.S. Government.
