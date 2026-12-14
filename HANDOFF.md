@@ -1,10 +1,10 @@
 # HANDOFF — FOCI Prep Tool
 
-Last updated: 2026-12-13 by Claude
+Last updated: 2026-12-14 by Claude (v0.1.0 public and released; LICENSE trimmed to plain MIT, PR #1)
 
 ## Current State
 
-Status: Gate 2 approved by the owner on 2026-12-13 (full release: public repository, merge into `main`, push, tag `v0.1.0`, GitHub release with the tool and the demo). OD-7 closed: DCSA pages read 2026-12-13, no rule change needed. Pre-release commit made locally on `build/v1`; nothing pushed yet.
+Status: RELEASED. Gate 2 approved by the owner on 2026-12-13; `adamsdarin/foci-prep-tool` is public, `build/v1` is on `main`, tag `v0.1.0`, and the GitHub release "FOCI Prep Tool v0.1.0" (2026-12-13 23:58 UTC) carries `FOCI_Prep_Tool_v0.1.0.HTM` and `FOCI_Prep_Tool_v0.1.0_DEMO.HTM`. On 2026-12-14 PR #1 (`claude/license-mit-only`) merged as `402b10d`: LICENSE is the plain MIT text, so GitHub detects it as MIT; `verify` passed. OD-7 closed: DCSA pages read 2026-12-13, no rule change needed.
 
 Repository at `the repository root`. Status before the release: all twelve build slices (S1 to S12, DESIGN.md section 15), the build-review fixes and the re-check fixes are committed on local branch `build/v1`. Gate 1 passed on 2026-12-12: the owner approved `docs/DESIGN.md` with all twelve recommendations (OD-1 to OD-12, section 16). On 2026-12-13 the owner decided OD-13 to OD-15 for the build review, and OD-16 to OD-18 and DQ-9 for the re-check.
 
@@ -16,13 +16,13 @@ Research and design are committed on `design/gate-1` (off `main`); the Gate 1 ap
 - `docs/research/` holds four files (foci_sources, sf328, reg_117_foci, lever_map) with 17 open research questions. dcsa.mil pages read 2026-12-13 and the rules re-checked (`docs/research/od7_recheck_2026-12-13.md`); no rule changes needed; B items await the owner. No citable cost figures were found, so none are in the design.
 - `docs/DESIGN.md` and `docs/design/rules.md` hold the design (106 rules) and the owner decisions OD-1 to OD-18.
 
-Nothing is pushed. No GitHub repository exists. The build is complete locally; the build review's fixes are re-checked and the reviewer's final check is done. The build is ready for Gate 2.
+The build review's fixes are re-checked, the reviewer's final check is done, and v0.1.0 is published (see Status).
 
 Gate 0 decisions (confirmed 2026-12-12): new public MIT repo `adamsdarin/foci-prep-tool`, separate from `sf328-interactive-source`; users are uncleared and cleared entities; the tool works through nine mitigation levers; cost tiers only where a cited source supports them; build in this folder with the SF 328 reference clone at `../sf328-ref` (read-only). Six agents are in `.claude/agents/`; orchestration rules are in `CLAUDE.md`; delegated tasks are in `docs/ORCHESTRATION_LOG.md`.
 
 ## Next
 
-1. Publish v0.1.0 (Gate 2 approved): create the public repository `adamsdarin/foci-prep-tool`, merge `build/v1` into `main`, push, tag `v0.1.0`, and create the GitHub release with the tool and the demo.
+1. Website parity, so fsotools.ai can publish `/foci-prep/` (held back in fsotools-website until this tool has a release that passes its parity check): the release needs a `SHA256SUMS.txt` naming the one `*_DEMO.HTM` file, and the demo must be served from this repository's GitHub Pages byte for byte, as SF328 Interactive does. v0.1.0 has neither (no checksum asset; Pages not enabled). Owner decides whether to add them to v0.1.0 or ship them in the next release; then the website records the release in `scripts/content/tool-demos.js` and drops `'foci-prep'` from `HELD_BACK`.
 
 ## Open Questions
 
@@ -31,6 +31,8 @@ Gate 0 decisions (confirmed 2026-12-12): new public MIT repo `adamsdarin/foci-pr
 - Gate 3: the SF 328 importer. Not started; owner approval required first. Note for that work: the SF 328 tool's own 100% check counts indirect parent rows, so an exported two-tier chain trips it (DQ-8).
 
 ## Log
+
+- 2026-12-14 Claude — Recorded the v0.1.0 publication this handoff had not caught up with (repository public, tag and release 2026-12-13). PR #1 opened and merged at the owner's word ("Merge my pre-launch work. I've approved"): LICENSE kept to the plain MIT text so GitHub detects it; `verify` passed on the PR and on `main`. Found: the release has no `SHA256SUMS.txt` and Pages is not enabled, which the website's demo parity check needs (see Next).
 
 - 2026-12-13 — Gate 2 approved by the owner. OD-7 closed: DCSA pages read 2026-12-13 and the 106 rules re-checked (no rule change). Pre-release wording and path cleanup committed locally. Checks: suite 2109 pass, 0 fail; browser smoke passes on release and demo; all build and check scripts pass. Nothing pushed. Next: publish v0.1.0.
 
