@@ -12,6 +12,7 @@ playwright-report/
 export/
 exports/
 dist/
+/site/
 build/
 
 # Python
@@ -25,6 +26,7 @@ __pycache__/
 
 # Claude Code local settings
 .claude/settings.local.json
+.claude/worktrees/
 
 # OS
 Thumbs.db

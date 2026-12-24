@@ -1,0 +1,142 @@
+# Cut a release, attach signed provenance to what it ships, and deploy the
+# demonstration build to GitHub Pages.
+#
+# Adapted from the SF 328 tool's release.yml (MIT, same author). A SHA-256 the
+# author publishes about the author's own file proves only that it was not
+# altered in transit. The attestation answers who built it and from what
+# source: GitHub signs a statement binding the file to this repository, this
+# commit and this workflow run. A reviewer verifies it with
+#
+#     gh attestation verify FOCI_Prep_Tool_vX.Y.Z.HTM --repo OWNER/REPO
+#
+# Trigger: git tag vX.Y.Z && git push origin vX.Y.Z, only with the owner's
+# approval (CLAUDE.md, Gate 2). One-time setup is in SETUP.md: Pages source
+# "GitHub Actions", and a tag rule v* on the github-pages environment.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write        # create the release
+      id-token: write        # sign the attestation
+      attestations: write    # record it
+      pages: read            # confirm Pages is on before publishing
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      # Every action is pinned by full commit SHA (DESIGN.md section 13, T15).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+
+      # First, and before the slow checks: a tag that disagrees with the build
+      # stops here, and so does a document that names another version.
+      - name: Stage the release for this tag
+        id: stage
+        run: |
+          python3 01_TOOL/package_release.py --tag "$GITHUB_REF_NAME"
+          python3 01_TOOL/package_release.py --locate >> "$GITHUB_OUTPUT"
+
+      # A release whose demo cannot be deployed would leave the website's
+      # parity check failing, so find out before anything is published.
+      - name: Pages is set to deploy from GitHub Actions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TYPE="$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type || true)"
+          [ "$TYPE" = "workflow" ] || {
+            echo "::error::GitHub Pages is not set to deploy from GitHub Actions; see SETUP.md"; exit 1; }
+
+      # A release must not ship something the verify workflow would reject.
+      # Re-run the checks here rather than trust that a green run exists
+      # somewhere in the history for some other commit.
+      - name: Install test harness
+        run: npm ci --ignore-scripts
+
+      - name: Re-run every check
+        timeout-minutes: 20
+        # Same reason as verify.yml: a hosted runner cannot give Chrome a
+        # usable sandbox, and the smoke test is the one step that needs it.
+        env:
+          FOCI_BROWSER_CI: '1'
+          BUILD: ${{ steps.stage.outputs.build }}
+          DEMO: ${{ steps.stage.outputs.demo }}
+        run: |
+          python3 01_TOOL/check_scripts.py
+          python3 01_TOOL/build_release.py --check
+          python3 01_TOOL/make_demo.py --check
+          python3 01_TOOL/make_rule_catalog.py --check
+          python3 01_TOOL/package_release.py --check
+          npm test
+          node 01_TOOL/browser_smoke.js "$BUILD"
+          node 01_TOOL/browser_smoke.js "$DEMO"
+
+      # Only the two HTML files are attested: they are what people run.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'dist/FOCI_Prep_Tool_v*.HTM'
+
+      # Uploaded before the release is created, so a failed upload does not
+      # leave a published release with no demo to deploy.
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+      # gh is preinstalled on the runner. Using it rather than a third-party
+      # release action keeps the number of outside parties with write access
+      # to this repository at zero.
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ steps.stage.outputs.build }}
+        run: |
+          TAG="$GITHUB_REF_NAME"
+          FILE="$(basename "$BUILD")"
+          REPO_URL="https://github.com/$GITHUB_REPOSITORY"
+          PAGES="https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/"
+          cat > "$RUNNER_TEMP/notes.md" <<NOTES
+          **Download** \`$FILE\` below and open it in Chrome or Edge. It runs locally: no install, no account, no network.
+
+          Trying it out? The demonstration build, with fictitious data, runs in your browser: $PAGES
+
+          **Verify it before you rely on it**; see [VERIFY.md]($REPO_URL/blob/$TAG/VERIFY.md):
+          \`\`\`
+          gh attestation verify $FILE --repo $GITHUB_REPOSITORY
+          \`\`\`
+          Hashes are in \`SHA256SUMS.txt\`. What changed is in [CHANGELOG.md]($REPO_URL/blob/$TAG/01_TOOL/CHANGELOG.md).
+
+          A drafting aid only. DCSA decides whether an entity is under foreign ownership, control or influence. Not affiliated with, endorsed by or approved by DCSA or any U.S. Government agency.
+          NOTES
+          gh release create "$TAG" dist/* --verify-tag \
+            --title "FOCI Prep Tool $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+
+  # Deploys exactly the demo file this release attested, as index.html.
+  pages:
+    needs: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

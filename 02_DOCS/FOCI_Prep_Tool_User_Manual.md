@@ -1,6 +1,6 @@
 # FOCI Prep Tool: user manual
 
-FOCI Prep Tool v0.1.0. For the Facility Security Officer or other preparer
+FOCI Prep Tool v0.1.1. For the Facility Security Officer or other preparer
 working on the SF 328, *Certificate Pertaining to Foreign Interests*
 (REV. 7/2026) [S01], for a cleared entity or an uncleared entity (including one
 in the facility clearance process).
