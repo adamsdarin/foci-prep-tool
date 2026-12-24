@@ -1,8 +1,12 @@
 # HANDOFF — FOCI Prep Tool
 
-Last updated: 2026-12-14 by Claude (v0.1.0 public and released; LICENSE trimmed to plain MIT, PR #1)
+Last updated: 2026-12-24 by Claude (v0.1.1 prepared on `release/v0.1.1`, not pushed; decision sheet for the owner)
 
 ## Current State
+
+v0.1.1 is PREPARED on local branch `release/v0.1.1` (worktree `.claude/worktrees/release-v0.1.1`), not pushed, tagged or released. It is a packaging release: the application differs from v0.1.0 only in the version it shows and the script hash in its CSP. New: `.github/workflows/release.yml` (every check, `SHA256SUMS.txt`, provenance attestation, release, demo to GitHub Pages), `01_TOOL/package_release.py` (the staging rules, also run by `verify` on every push), `VERIFY.md` and `SETUP.md`. The matching website change is on local branch `feature/foci-prep-publish` of `fsotools-website`, for merging only after the release and the live demo exist. Checked 2026-12-24: suite 2111 pass, 0 fail (with the SF 328 cross-tool checks); browser smoke passes on release and demo; every `--check` script passes; the website's own parity check passes against the locally staged files. Not testable before a push: the attestation, the release creation and the Pages deploy.
+
+The last published state is v0.1.0:
 
 Status: RELEASED. Gate 2 approved by the owner on 2026-12-13; `adamsdarin/foci-prep-tool` is public, `build/v1` is on `main`, tag `v0.1.0`, and the GitHub release "FOCI Prep Tool v0.1.0" (2026-12-13 23:58 UTC) carries `FOCI_Prep_Tool_v0.1.0.HTM` and `FOCI_Prep_Tool_v0.1.0_DEMO.HTM`. On 2026-12-14 PR #1 (`claude/license-mit-only`) merged as `402b10d`: LICENSE is the plain MIT text, so GitHub detects it as MIT; `verify` passed. OD-7 closed: DCSA pages read 2026-12-13, no rule change needed.
 
@@ -22,15 +26,20 @@ Gate 0 decisions (confirmed 2026-12-12): new public MIT repo `adamsdarin/foci-pr
 
 ## Next
 
-1. Website parity, so fsotools.ai can publish `/foci-prep/` (held back in fsotools-website until this tool has a release that passes its parity check): the release needs a `SHA256SUMS.txt` naming the one `*_DEMO.HTM` file, and the demo must be served from this repository's GitHub Pages byte for byte, as SF328 Interactive does. v0.1.0 has neither (no checksum asset; Pages not enabled). Owner decides whether to add them to v0.1.0 or ship them in the next release; then the website records the release in `scripts/content/tool-demos.js` and drops `'foci-prep'` from `HELD_BACK`.
+1. **Owner's yes needed (Gate 2)** to push, tag v0.1.1 and turn on GitHub Pages. Then, in this order (`SETUP.md` has the commands): turn on Pages with source GitHub Actions; add the tag rule `v*` to the `github-pages` environment; merge `release/v0.1.1` to `main` and wait for `verify`; push tag `v0.1.1`; check the release and the live page with `VERIFY.md` steps 1 and 3.
+2. Then the website: in `fsotools-website`, `npm run check-demos` must pass on `feature/foci-prep-publish` before it is merged. Merging it publishes `/foci-prep/`.
+3. The owner answers `docs/OWNER_DECISIONS_2026-12-24.md` (14 items). None holds up v0.1.1.
 
 ## Open Questions
 
+- All of the open items below are on one sheet with a recommendation each: `docs/OWNER_DECISIONS_2026-12-24.md`.
 - Open for a later release: the B items and OQ-18 to OQ-23 in `docs/research/od7_recheck_2026-12-13.md`.
 - Owner questions DQ-5, DQ-7, DQ-8, and the rest of DQ-6, in `docs/DESIGN.md` section 17.4.
 - Gate 3: the SF 328 importer. Not started; owner approval required first. Note for that work: the SF 328 tool's own 100% check counts indirect parent rows, so an exported two-tier chain trips it (DQ-8).
 
 ## Log
+
+- 2026-12-24 Claude — Prepared v0.1.1 so the website can publish `/foci-prep/`: release workflow, packaging script and check, `VERIFY.md` (the website links to it and it did not exist), `SETUP.md`, README brought up to date (it still said "in design"), and `verify` now finds the build by the source's version because two releases are in `01_TOOL`. Wrote the owner's decision sheet; nothing on it is implemented. Gate 3 not started. Nothing pushed.
 
 - 2026-12-14 Claude — Recorded the v0.1.0 publication this handoff had not caught up with (repository public, tag and release 2026-12-13). PR #1 opened and merged at the owner's word ("Merge my pre-launch work. I've approved"): LICENSE kept to the plain MIT text so GitHub detects it; `verify` passed on the PR and on `main`. Found: the release has no `SHA256SUMS.txt` and Pages is not enabled, which the website's demo parity check needs (see Next).
 

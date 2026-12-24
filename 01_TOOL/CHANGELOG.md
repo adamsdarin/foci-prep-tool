@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.1.1
+
+A packaging release. The application is unchanged from v0.1.0 except for the
+version it shows: no rule, wording, calculation or record format differs, and
+v0.1.0 backups import as before.
+
+- **Verifiable release.** Releases are now cut by a workflow
+  (`.github/workflows/release.yml`) that repeats every check, attaches
+  `SHA256SUMS.txt`, and signs a build-provenance attestation for the release and
+  the demo. New `VERIFY.md` says how to check a download.
+- **Live demo.** The same workflow serves the demo build, byte for byte, at
+  <https://adamsdarin.github.io/foci-prep-tool/>.
+- **Packaging check.** `01_TOOL/package_release.py` stages a release the same way
+  locally, in CI and in the release workflow, and refuses a tag, document or demo
+  that does not belong to the build.
+- **Documents.** The README no longer says the tool is in design. `SETUP.md`
+  describes how a release is made.
+
 ## v0.1.0 (released 2026-12-13)
 
 First version, built in twelve slices (S1 to S12), released on 2026-12-13.

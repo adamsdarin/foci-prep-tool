@@ -1,6 +1,6 @@
 # FOCI Prep Tool: security fact sheet
 
-FOCI Prep Tool v0.1.0.
+FOCI Prep Tool v0.1.1.
 
 An offline, single-user drafting aid for working out how changes to an
 entity's structure would affect the answers on the SF 328, *Certificate
@@ -150,7 +150,11 @@ The release `FOCI_Prep_Tool_vX.Y.Z.HTM` is built from one source,
    more than one script block, or if the source holds `<script src`,
    `href="http`, `url(http` or `@import`.
 3. Compute the SHA-256 of the file you were given and compare it with the one
-   the regression suite prints first for the file it tested.
+   that check prints.
+4. `gh attestation verify FOCI_Prep_Tool_vX.Y.Z.HTM --repo adamsdarin/foci-prep-tool`
+   shows which commit and workflow run packaged the file.
+
+`VERIFY.md` in the repository gives every step.
 
 ## Boundaries
 

@@ -1,6 +1,6 @@
 # FOCI Prep Tool: how it is tested
 
-Adapted from the SF 328 tool's RUN_TESTS.md. Two suites and four build checks,
+Adapted from the SF 328 tool's RUN_TESTS.md. Two suites and five build checks,
 each a different kind of evidence.
 
 | Check | Runs in | Proves |
@@ -11,6 +11,7 @@ each a different kind of evidence.
 | `build_release.py --check` | Python | the release is the byte-for-byte build of `src/foci_app.html`, and its CSP carries the SHA-256 of its one script block |
 | `make_demo.py --check` | Python | the demo is the release plus `demo_seed.html`, with the seed script's hash added to the CSP |
 | `make_rule_catalog.py --check` | Node and Python | `02_DOCS/FOCI_Rule_Catalog.md` matches the rules in the build |
+| `package_release.py --check` | Python | a release stages with `SHA256SUMS.txt` naming one demo, the GitHub Pages page is that demo byte for byte, and each packaging check can fail |
 
 ## Running them
 
@@ -22,9 +23,10 @@ python 01_TOOL/check_scripts.py
 python 01_TOOL/build_release.py --check
 python 01_TOOL/make_demo.py --check
 python 01_TOOL/make_rule_catalog.py --check
+python 01_TOOL/package_release.py --check
 npm test
-node 01_TOOL/browser_smoke.js 01_TOOL/FOCI_Prep_Tool_v0.1.0.HTM
-node 01_TOOL/browser_smoke.js 01_TOOL/FOCI_Prep_Tool_v0.1.0_DEMO.HTM
+node 01_TOOL/browser_smoke.js 01_TOOL/FOCI_Prep_Tool_v0.1.1.HTM
+node 01_TOOL/browser_smoke.js 01_TOOL/FOCI_Prep_Tool_v0.1.1_DEMO.HTM
 ```
 
 The full suite takes two to three minutes. Each command exits 0 when everything
@@ -98,7 +100,7 @@ two scenarios of which one is adopted, and the demonstration banner.
 ## The demo
 
 `demo_seed.html` is appended to the release by `make_demo.py` to make
-`FOCI_Prep_Tool_v0.1.0_DEMO.HTM`. Every name in it is invented ("Freedonia" is
+`FOCI_Prep_Tool_v0.1.1_DEMO.HTM`. Every name in it is invented ("Freedonia" is
 a made-up country). It builds its records by calling the tool's own functions,
 so the adopted scenario carries the tool's own frozen snapshot. It seeds only
 an empty store. The main release is never changed by it.

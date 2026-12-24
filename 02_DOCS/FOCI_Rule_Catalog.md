@@ -1,6 +1,6 @@
-# FOCI Prep Tool v0.1.0: rule catalog
+# FOCI Prep Tool v0.1.1: rule catalog
 
-Generated from `FOCI_Prep_Tool_v0.1.0.HTM` by `01_TOOL/make_rule_catalog.py`. Do not edit by hand; the check fails if this file and the build disagree.
+Generated from `FOCI_Prep_Tool_v0.1.1.HTM` by `01_TOOL/make_rule_catalog.py`. Do not edit by hand; the check fails if this file and the build disagree.
 
 Form: SF 328 (Rev. 7/2026). 106 rules: 26 errors, 28 warnings, 52 notes.
 
