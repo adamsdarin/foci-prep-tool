@@ -4,7 +4,7 @@ Last updated: 2026-12-24 by Claude (v0.1.1 released, demo live on GitHub Pages)
 
 ## Current State
 
-v0.1.1 is RELEASED (2026-12-24, owner's yes): PR #2 merged as `32cc4f1`, signed tag `v0.1.1`, release workflow run 51675441832. It is a packaging release: the application differs from v0.1.0 only in the version it shows and the script hash in its CSP. Checked on the published files: every line of `SHA256SUMS.txt`, both provenance attestations (they name `v0.1.1` and `32cc4f1`), and <https://adamsdarin.github.io/foci-prep-tool/> is the demo byte for byte. GitHub Pages deploys from GitHub Actions, with `main` and tags `v*` allowed. The website's `npm run check-demos` passes for this tool; `/foci-prep/` is not published yet (local branch `feature/foci-prep-publish` of `fsotools-website`).
+v0.1.1 is RELEASED (2026-12-24, owner's yes): PR #2 merged as `32cc4f1`, signed tag `v0.1.1`, release workflow run 51675441832. It is a packaging release: the application differs from v0.1.0 only in the version it shows and the script hash in its CSP. Checked on the published files: every line of `SHA256SUMS.txt`, both provenance attestations (they name `v0.1.1` and `32cc4f1`), and <https://adamsdarin.github.io/foci-prep-tool/> is the demo byte for byte. GitHub Pages deploys from GitHub Actions, with `main` and tags `v*` allowed. The website's `npm run check-demos` passes for this tool; <https://fsotools.ai/foci-prep/> was published the same day (fsotools-website PR #203).
 
 The state before it, v0.1.0:
 
@@ -26,8 +26,7 @@ Gate 0 decisions (confirmed 2026-12-12): new public MIT repo `adamsdarin/foci-pr
 
 ## Next
 
-1. The website: merge `feature/foci-prep-publish` in `fsotools-website` once the owner says so. Merging it publishes `/foci-prep/`.
-2. The owner answers `docs/OWNER_DECISIONS_2026-12-24.md` (14 items). None holds up v0.1.1.
+1. The owner answers `docs/OWNER_DECISIONS_2026-12-24.md` (14 items). None holds up v0.1.1.
 
 ## Open Questions
 
